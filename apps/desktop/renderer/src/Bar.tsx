@@ -6,10 +6,12 @@ import {
   type BridgeState,
   type MicStatus,
   type ScreenSharing,
+  type TranscriptEvent,
 } from "../../shared/ipc";
 import { sharingLine } from "../../shared/sharing";
 import { startCapture } from "./mic/capture";
 import { startPlayback } from "./speech/playback";
+import { addTranscriptEvent, Transcript } from "./transcript";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import logo from "../../../../assets/icons/bitbot-64.png";
@@ -38,9 +40,12 @@ export function Bar() {
   const [notice, setNotice] = useState("");
   const [lastLine, setLastLine] = useState("");
   const [text, setText] = useState("");
+  const [transcriptEvents, setTranscriptEvents] = useState<TranscriptEvent[]>([]);
   const [about, setAbout] = useState("");
   const [bridgeOk, setBridgeOk] = useState(true);
   const [mic, setMic] = useState<MicStatus>({ state: "off", to: "local" });
+  // True while queued speech is still playing, which can outlast the task.
+  const [speaking, setSpeaking] = useState(false);
   // Read by the audio callback, so Mute takes effect before React re-renders.
   const muted = useRef(false);
   const running = state === "listening" || state === "working";
@@ -58,7 +63,10 @@ export function Bar() {
     const offs = [
       window.bitbot.onState((s) => {
         setState(s);
-        if (s === "starting") setNotice("");
+        if (s === "starting") {
+          setNotice("");
+          setTranscriptEvents([]);
+        }
       }),
       window.bitbot.onMicStatus((value) => {
         micUpdated = true;
@@ -70,6 +78,7 @@ export function Bar() {
         setSharing(value);
       }),
       window.bitbot.onTranscript((e) => {
+        setTranscriptEvents((current) => addTranscriptEvent(current, e));
         if (e.role === "model" && e.final) setLastLine(e.text);
       }),
       window.bitbot.onSpeech((e) => setLastLine(e.text)),
@@ -120,12 +129,31 @@ export function Bar() {
   useEffect(() => {
     if (!inSession) return;
     const playback = startPlayback();
+    // Main sends no "speech ended" event, so estimate when the queued audio
+    // runs out: 24 kHz 16-bit mono is 48 bytes per millisecond.
+    let speakingUntil = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const quiet = () => {
+      clearTimeout(timer);
+      speakingUntil = 0;
+      setSpeaking(false);
+    };
     const off = window.bitbot.onSpeechAudio((event) => {
-      if (event.kind === "flush") playback.flush();
-      else if (event.kind === "chunk") playback.push(event.pcm);
+      if (event.kind === "flush") {
+        playback.flush();
+        quiet();
+      } else if (event.kind === "chunk") {
+        playback.push(event.pcm);
+        const now = performance.now();
+        speakingUntil = Math.max(now, speakingUntil) + event.pcm.byteLength / 48;
+        clearTimeout(timer);
+        timer = setTimeout(quiet, speakingUntil - now);
+        setSpeaking(true);
+      }
     });
     return () => {
       off();
+      quiet();
       playback.close();
     };
   }, [inSession]);
@@ -147,11 +175,34 @@ export function Bar() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const micOff = mic.state === "off";
   const toggleMute = () => {
+    // Same rule as the Mute button: nothing to mute without the mic.
+    if (micOff) return;
     const next = !muted.current;
     muted.current = next;
     window.bitbot.setMuted(next).catch(() => setNotice("The mic could not be muted."));
   };
+
+  // Ctrl+M mutes/unmutes, but not while typing in the request box.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.code !== "KeyM" && event.key.toLowerCase() !== "m") return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        (active instanceof HTMLElement && active.isContentEditable)
+      )
+        return;
+      event.preventDefault();
+      toggleMute();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleMute]);
+
   const line = sharingLine(sharing, mic);
 
   const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
@@ -225,7 +276,7 @@ export function Bar() {
           id="stop"
           size="sm"
           variant="destructive"
-          disabled={!running}
+          disabled={state !== "working" && !speaking}
           title="Stop the current task and silence BitBot"
           onClick={() => void window.bitbot.stopTask()}
         >
@@ -255,6 +306,8 @@ export function Bar() {
           <Send />
         </Button>
       </form>
+
+      <Transcript events={transcriptEvents} />
 
       <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
         {lastLine}
