@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `QUICKSTART.md` and `DEVELOPMENT.md` for contributors, a `.env.example` for the Gemini API key, a quickstart demo input for the fake worker session, and a test that keeps that input valid.
+
 ## [0.1.0] - 2026-12-15
 
 First planning and foundation release. BitBot does not run as an assistant yet: the desktop app and the real Gemini Live connection are still to come.

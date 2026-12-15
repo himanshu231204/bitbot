@@ -23,6 +23,8 @@ Start with the [implementation handoff](README.md#implementation-handoff) to see
 
 ## Set up
 
+The fastest path is [QUICKSTART.md](QUICKSTART.md). [DEVELOPMENT.md](DEVELOPMENT.md) covers the architecture, Windows notes, API keys, debugging and common problems. The short version:
+
 You need Git, Node.js 22 or newer and Python 3.11 or newer. Windows 11 is the target platform, but the contract and worker tests also run on Linux and macOS.
 
 ```bash

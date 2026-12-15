@@ -1,0 +1,3 @@
+{"protocol_version":0,"type":"request","task_id":"t-1","payload":{"input":{"kind":"text","text":"Mic se model tak ka flow draw karo"}}}
+{"protocol_version":0,"type":"tool_result","task_id":"t-1","payload":{"call_id":"call-flow","ok":true}}
+{"protocol_version":0,"type":"shutdown","task_id":null,"payload":{}}
