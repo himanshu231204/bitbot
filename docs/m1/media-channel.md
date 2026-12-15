@@ -84,7 +84,7 @@ Reading: buffer incoming data, wait until 5 bytes are there, read the length, wa
 `apps/desktop/main/media-client.ts` is the Electron side (#10). Main creates a `MediaClient` when the worker bridge reports `ready.media`, and closes it when the session ends.
 
 - `connect()` opens `127.0.0.1:<port>` and writes `HELLO` with the token before anything else.
-- `sendAudio(pcm)` writes one `AUDIO_IN` record. It refuses empty chunks and odd byte counts, and drops audio instead of queueing it once 64 KiB is waiting to be written.
+- `sendAudio(pcm)` writes one `AUDIO_IN` record. It refuses empty chunks and odd byte counts, and drops audio instead of queueing it once 64 KiB of audio is waiting to be written. Frames don't count toward that limit.
 - `sendFrame(frameId, jpeg)` writes one `FRAME` record. It refuses data that is not a JPEG and drops the frame while the previous one is still being written.
 - Incoming `AUDIO_OUT` reaches the `audio` callback only if `canPlay(taskId)` is true when it arrives. Main answers from `WorkerBridge.canPlay`: the active task, or the task that just completed until Stop or a newer request. Playback (#13) plugs into that callback in `main.ts`.
 - Any other record kind, a record over 8 MiB or a broken tag from the worker closes the channel. The client reports a channel that closes while in use through `lost`, and main ends the session with a recoverable error. The worker takes no new media connection once the first one has gone, so the client does not reconnect.
