@@ -35,3 +35,7 @@ Thumbs.db
 
 # Local Open Code Review output (npm run review)
 .ocr/
+
+# Superpowers skill workspaces: brainstorm mockups and their session key,
+# plan workspaces (.claude/skills)
+.superpowers/

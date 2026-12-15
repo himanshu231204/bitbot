@@ -33,6 +33,8 @@ The [Superpowers](https://github.com/obra/superpowers) skills give Claude Code a
 
 These are project skills, so Claude Code lists them by their plain names. The skills refer to each other with the plugin prefix (for example `superpowers:writing-plans`), which means the skill of the same name in this folder. If you also have the Superpowers plugin installed, you will see both copies. The plugin's session-start hook is not included, so `using-superpowers` loads only when Claude picks it.
 
+The brainstorming visual companion keeps its mockups and session key in `.superpowers/`, which git ignores here. Its page loads the Superpowers logo from primeradiant.com, which upstream counts as telemetry; set `SUPERPOWERS_DISABLE_TELEMETRY=1` (or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`) to stop that request. `systematic-debugging/find-polluter.sh` assumes `npm test <file>` runs one file, which BitBot's root `npm test` does not, so run a single test directly instead.
+
 BitBot's own rules come first: [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](../../CONTRIBUTING.md) still apply, including the Open Code Review step before every PR.
 
 ## Source and license
