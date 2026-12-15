@@ -196,6 +196,7 @@ export class WorkerBridge {
     if (this.stateValue !== "listening" && this.stateValue !== "working") return null;
     if (this.stopping) return null; // Shutdown has started; the worker will not read it.
     if (this.active) this.write("cancel", this.active, { reason: "superseded" });
+    // A new request also silences the last completed task's speech that is still arriving.
     this.finished = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;

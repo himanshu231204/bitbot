@@ -76,6 +76,8 @@ export function decodeTagged(body: Buffer): { tag: string; payload: Buffer } | n
 /**
  * Reassembles records from a byte stream. TCP can split or join records
  * anywhere, so push() keeps partial data until a whole record is there.
+ * A record over MAX_BODY throws RangeError; MediaClient treats that as a
+ * broken channel and closes it.
  */
 export class RecordReader {
   private buffered: Buffer = Buffer.alloc(0);
@@ -113,7 +115,10 @@ export interface MediaClientEvents {
 export interface MediaClientOptions {
   port: number;
   token: string;
-  /** Whether speech tagged with this task may play now. Main asks the worker bridge. */
+  /**
+   * Whether speech tagged with this task may play now. Main asks the worker bridge.
+   * Called for every speech chunk as it arrives, so keep it fast and synchronous.
+   */
   canPlay(taskId: string): boolean;
   events: Partial<MediaClientEvents>;
   /** Defaults to DEFAULT_CONNECT_TIMEOUT_MS. */
@@ -226,6 +231,8 @@ export class MediaClient {
   sendFrame(frameId: string, jpeg: Buffer): boolean {
     if (!this.connected || !this.socket) return false;
     if (typeof frameId !== "string" || !frameId) return false;
+    // A cheap guard against sending the wrong buffer (JPEG start-of-image marker),
+    // not a full JPEG check; the worker passes the bytes on as they are.
     if (!Buffer.isBuffer(jpeg) || jpeg.length < 2 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8)
       return false;
     if (this.frameInFlight) {
