@@ -83,6 +83,19 @@ Use a monotonic clock to record mic endpoint, final transcript, first playable a
 
 [Moonshine Voice](https://github.com/moonshine-ai/moonshine) · [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) · [Moshi](https://github.com/kyutai-labs/moshi) · [Ollama preloading](https://docs.ollama.com/faq#how-can-i-preload-a-model-into-ollama-to-get-faster-response-times) · [Skydive engineering reference](https://openai.com/index/meet-skydive/)
 
+### Visible cursor and user takeover
+
+For Windows desktop actions, the ADK agent selects a named control. The local worker resolves its current screen bounds through Windows UI Automation and moves the visible system pointer with PyAutoGUI. Immediately before clicking, the worker checks the active task, foreground window and target again. Pointer movement runs locally without a model call for each step. See the [PyAutoGUI Windows implementation](https://github.com/asweigart/pyautogui/blob/master/pyautogui/_pyautogui_win.py) and [Microsoft UFO's Windows UI executor](https://github.com/microsoft/UFO/blob/main/documents/docs/mcp/servers/app_ui_executor.md).
+
+For Brave page actions, use a Playwright locator and draw a temporary, click-through mint ring around the target element. Anchor the ring to the element so it follows scrolling. Clear it on navigation, completion or interruption. The user's system pointer can stay parked. See [Playwright mouse coordinates](https://playwright.dev/docs/api/class-mouse).
+
+**Acceptance test on Windows 11 (planned).** Say “Brave mein YouTube kholo aur video play karo,” then interrupt with “YouTube cancel karo, X kholo.”
+
+- Interrupt before Play is clicked. Invalidate the old task immediately, clear its ring and open X. A delayed model result or tool retry from that task must produce zero further clicks.
+- Interrupt after playback starts. Pause the video BitBot started, verify it is paused, then switch to X.
+- Move the physical mouse during a desktop action. BitBot yields before its next click. Its own pointer movement must not trigger takeover. Repeat on a scaled display and a second monitor to check that the visible target matches the actual click.
+- If the new instruction includes a tweet, open the composer and draft it. Follow the existing publish confirmation flow and verify the result before reporting success.
+
 ## Windows distribution
 
 Build the Windows desktop app in **TypeScript with Electron**. Use the Electron main process for app lifecycle and the trusted desktop bridge. Keep the renderer sandboxed and expose only narrowly scoped operations through a preload bridge. Keep the v1 **Google ADK + Ollama** agent in a private Python worker. The desktop app launches it with separate typed request, event, and cancellation messages. Bundle the worker for public releases so users install BitBot without setting up Python or Node.js.
