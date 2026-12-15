@@ -8,7 +8,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Re
 
 BitBot is early. The [README](README.md) holds the product decisions, and [docs/skydive-parity.md](docs/skydive-parity.md) holds the longer architecture plan. What exists: the v0 message contract, and a Python worker that runs either against a scripted fake session or against Gemini Live through Google ADK, with a loopback media channel for frames and audio. The Electron app is a scaffold (see [docs/m1](docs/m1/README.md)), and the Gemini Live path has not been run against the real service.
 
-The [roadmap](ROADMAP.md) lists every planned piece of work as a GitHub issue, grouped into milestones. Pick an issue from the current milestone, comment that you're taking it, and read the [implementation handoff](README.md#implementation-handoff) for the first milestone's acceptance cases.
+The [roadmap](ROADMAP.md) lists every planned piece of work as a GitHub issue, grouped into milestones. Pick an issue from the current milestone, comment `/claim` on it to take it, and read the [implementation handoff](README.md#implementation-handoff) for the first milestone's acceptance cases.
 
 ## Repository layout
 
@@ -94,7 +94,7 @@ These come from [AGENTS.md](AGENTS.md) and apply to people and AI agents alike.
 
 1. Open an issue first for anything bigger than a small fix, so the approach can be agreed before you write code.
 2. Make sure all three test commands pass locally.
-3. **Run Open Code Review on your branch before you open the PR. This is required.** See [Code review before you open a PR](#code-review-before-you-open-a-pr).
+3. **Run Open Code Review on your branch before you open the PR. This is required**, except on your first pull request here and on pull requests a maintainer labels `good first issue`. See [Code review before you open a PR](#code-review-before-you-open-a-pr).
 4. Open the PR against `main` and fill in the template. Every implementation PR must include:
    - the exact setup and test commands,
    - what ran, and on which OS,
@@ -105,7 +105,7 @@ These come from [AGENTS.md](AGENTS.md) and apply to people and AI agents alike.
 
 ## Code review before you open a PR
 
-Every pull request needs a local [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) run on its branch. OCR reads your diff against `main` and reports likely bugs, security problems and missed edge cases, so the obvious ones get fixed before a maintainer looks.
+Every pull request needs a local [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) run on its branch. Two kinds are exempt, so a first change doesn't wait on setting up OCR: your first pull request to BitBot, and any pull request a maintainer labels `good first issue`. The CI check passes for those without the summary, and a maintainer reviews them. OCR reads your diff against `main` and reports likely bugs, security problems and missed edge cases, so the obvious ones get fixed before a maintainer looks.
 
 1. Install the CLI once: `npm install -g @alibaba-group/open-code-review@1.14.14`
 2. Pick a mode. Neither one costs money:
@@ -131,7 +131,7 @@ Every pull request needs a local [Open Code Review](https://github.com/alibaba/o
 3. Fix what it finds, or say why not. OCR reviews committed changes only, so commit your fixes before you run it again.
 4. Paste the block that `npm run review` prints into the **Open Code Review** section of the PR description, and tick the box.
 
-The **Open Code Review summary** CI check fails until that section is filled in. It checks the summary is there; it can't prove the run happened, so please be honest about it. CI also runs OCR on PRs from branches in this repository once the `NVIDIA_API_KEY` secret is set; it does not run automatically on PRs from forks. Bots such as Dependabot are exempt.
+The **Open Code Review summary** CI check fails until that section is filled in, unless the pull request is exempt as described above. It checks the summary is there; it can't prove the run happened, so please be honest about it. CI also runs OCR on PRs from branches in this repository once the `NVIDIA_API_KEY` secret is set; it does not run automatically on PRs from forks. Bots such as Dependabot are exempt.
 
 ## AI-assisted contributions
 
@@ -169,7 +169,7 @@ If none of the open issues fits, open one describing what you'd like to work on 
 - **`size: S/M/L`** is a rough effort guide: a day, a few days, a week or more.
 - **`needs: windows`** means the work must be built or checked on a real Windows 11 machine. **`needs: api key`** means it needs your own Gemini or provider account; never commit or paste the key. **`needs: design`** means the approach should be agreed in the issue before code is written.
 
-To take an issue, comment on it. If you stop, say so, so someone else can pick it up.
+To take an issue, comment `/claim` on it and it is assigned to you. If you stop, comment `/release` so someone else can pick it up. A maintainer can assign someone else with `/assign @login`. If an issue is already taken, pick another one or ask on the issue.
 
 ## Reporting bugs and suggesting features
 

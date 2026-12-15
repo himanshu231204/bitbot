@@ -20,6 +20,15 @@ BitBot is a proposed open-source, voice-first Windows assistant. Speak a goal wh
 
 **Contributing:** BitBot is open source and contributions are welcome. Start with the [quickstart](QUICKSTART.md) to run the code in a few minutes, see the [development guide](DEVELOPMENT.md) for how it fits together, read the [contributing guide](CONTRIBUTING.md) before a pull request, follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md).
 
+## Contribute in 10 minutes
+
+You don't need Windows, an API key or a microphone to help. The contracts and the Python worker run on Windows, macOS and Linux against a fake Gemini Live session.
+
+1. Clone and install, as in steps 1 and 2 of the [quickstart](QUICKSTART.md).
+2. Run the tests and the demo (quickstart steps 3 and 4). The worker turns a Hinglish request into a diagram.
+3. Pick an issue labelled [`good first issue`](https://github.com/himanshu231204/bitbot/labels/good%20first%20issue) or [`help wanted`](https://github.com/himanshu231204/bitbot/labels/help%20wanted), and comment `/claim` on it to take it.
+4. Open a pull request. On your first one, the local Open Code Review step is optional.
+
 ## Skydive baseline
 
 Reviewed 15 December 2026. Skydive is the macOS interaction reference and is available only in the ChatGPT desktop app for Mac. The Windows behaviors below are BitBot requirements. OpenAI publishes the input streams, interaction model, user controls and safeguard architecture. Frame rate, capture scope, absolute latency, review pause length, the list of reviewed actions and retention periods are not disclosed in the cited material.

@@ -8,10 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Contributor onboarding: a "Contribute in 10 minutes" section near the top of the README; `/claim`, `/release` and `/assign @login` issue comments that assign issues through a GitHub Actions workflow (`.github/workflows/issue-claim.yml`, logic in `.github/scripts/issue-claim.mjs` with tests); and a welcome comment on a contributor's first pull request (`.github/workflows/welcome.yml`).
 - Windows whole-desktop capture in Electron main. After the user confirms sharing, BitBot combines the displays into in-memory JPEGs at up to one frame per second, sends matching display metadata to the worker, and shows when sharing is active (#11).
 
 ### Changed
 
+- The Open Code Review summary check no longer requires the summary on an author's first pull request or on pull requests labelled `good first issue`, and it re-runs when labels change. The contributing guide, `AGENTS.md` and the PR template say so.
 - The release workflow uses the version's changelog section as the release notes when none are written, and runs on current GitHub Actions versions (#69).
 
 ## [0.2.0] - 2026-12-16
