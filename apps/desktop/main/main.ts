@@ -150,9 +150,12 @@ function hardenSession(): void {
 
 let contracts: Promise<Contracts> | null = null;
 
-/** @bitbot/contracts is an ES module; load it once, on first use. */
+/** @bitbot/contracts is an ES module; load it once, on first use. A failed load is retried. */
 function loadContracts(): Promise<Contracts> {
-  contracts ??= import("@bitbot/contracts");
+  contracts ??= import("@bitbot/contracts").catch((err: unknown) => {
+    contracts = null;
+    throw err;
+  });
   return contracts;
 }
 

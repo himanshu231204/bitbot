@@ -62,8 +62,10 @@ export function Bar() {
   const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
 
   const toggleSession = () => {
-    if (running || state === "starting") void window.bitbot.endSession();
-    else void window.bitbot.startSession();
+    const ending = running || state === "starting";
+    (ending ? window.bitbot.endSession() : window.bitbot.startSession()).catch(() =>
+      setNotice(ending ? "The session could not be ended." : "The session could not be started."),
+    );
   };
 
   const submit = (event: FormEvent) => {
