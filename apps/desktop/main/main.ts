@@ -152,6 +152,7 @@ function runSmokeTest(win: BrowserWindow): void {
  */
 /** The M1 request; the fake session's script (diagram-flow.json) answers it with a 3-box diagram. */
 const SMOKE_REQUEST = "Mic se model tak ka flow draw karo";
+const SMOKE_SPEECH_REQUEST = "say hello";
 
 async function smokeWorker(win: BrowserWindow): Promise<unknown> {
   // BITBOT_SMOKE_TIMEOUT_MS gives a slow machine longer for the round trip.
@@ -177,9 +178,9 @@ async function smokeWorker(win: BrowserWindow): Promise<unknown> {
       } else if (s === "listening" && phase === 1 && seen.diagramNodes !== null) {
         phase = 2;
         seen.flushesBeforeSpeech = flushes();
-        window.bitbot.sendText("say hello").then((ok) => { seen.secondSent = ok; });
+        window.bitbot.sendText(${JSON.stringify(SMOKE_SPEECH_REQUEST)}).then((ok) => { seen.secondSent = ok; });
       } else if (s === "listening" && phase === 2) {
-        phase = 3; // the "say hello" turn completed
+        phase = 3; // the speech request turn completed
       }
     });
     window.bitbot.onTranscript(() => { seen.transcripts++; });

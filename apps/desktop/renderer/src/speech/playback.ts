@@ -56,7 +56,12 @@ export function startPlayback(): SpeechPlayback {
         for (const samples of pending) post(node, { type: "push", samples }, [samples.buffer]);
         pending = [];
       })
-      .catch(() => {});
+      .catch(() => {
+        // Without the worklet, stop holding chunks for a node that will never exist.
+        closed = true;
+        pending = [];
+        void context.close().catch(() => {});
+      });
   } catch {
     void context.close().catch(() => {});
     return { push() {}, flush() {}, close() {} };
