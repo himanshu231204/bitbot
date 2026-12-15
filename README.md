@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="assets/readme-header.svg" alt="BitBot: a voice-first desktop assistant for Windows. Speak a goal, and BitBot answers out loud, then points, draws or clicks for you." width="100%" />
+<h1>
+<a id="bitbot-desktop"></a>
+<img src="assets/readme-header.svg" alt="BitBot Desktop: a voice-first desktop assistant for Windows. Speak a goal, and BitBot answers out loud, then points, draws or clicks for you." width="100%" />
+</h1>
 
 [![CI](https://github.com/himanshu231204/bitbot/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu231204/bitbot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
