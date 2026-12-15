@@ -6,10 +6,12 @@ import {
   type BridgeState,
   type MicStatus,
   type ScreenSharing,
+  type TranscriptEvent,
 } from "../../shared/ipc";
 import { sharingLine } from "../../shared/sharing";
 import { startCapture } from "./mic/capture";
 import { startPlayback } from "./speech/playback";
+import { Transcript } from "./transcript";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import logo from "../../../../assets/icons/bitbot-64.png";
@@ -38,11 +40,13 @@ export function Bar() {
   const [notice, setNotice] = useState("");
   const [lastLine, setLastLine] = useState("");
   const [text, setText] = useState("");
+  const [transcriptEvents, setTranscriptEvents] = useState<TranscriptEvent[]>([]);
   const [about, setAbout] = useState("");
   const [bridgeOk, setBridgeOk] = useState(true);
   const [mic, setMic] = useState<MicStatus>({ state: "off", to: "local" });
   // Read by the audio callback, so Mute takes effect before React re-renders.
   const muted = useRef(false);
+  const askTextRef = useRef<HTMLInputElement>(null);
   const running = state === "listening" || state === "working";
   const inSession = running || state === "starting";
 
@@ -58,7 +62,10 @@ export function Bar() {
     const offs = [
       window.bitbot.onState((s) => {
         setState(s);
-        if (s === "starting") setNotice("");
+        if (s === "starting") {
+          setNotice("");
+          setTranscriptEvents([]);
+        }
       }),
       window.bitbot.onMicStatus((value) => {
         micUpdated = true;
@@ -70,6 +77,7 @@ export function Bar() {
         setSharing(value);
       }),
       window.bitbot.onTranscript((e) => {
+        setTranscriptEvents((current) => [...current, e]);
         if (e.role === "model" && e.final) setLastLine(e.text);
       }),
       window.bitbot.onSpeech((e) => setLastLine(e.text)),
@@ -152,6 +160,25 @@ export function Bar() {
     muted.current = next;
     window.bitbot.setMuted(next).catch(() => setNotice("The mic could not be muted."));
   };
+
+  // Ctrl+M mutes/unmutes, but not while typing in the request box.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.key !== "m") return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLButtonElement
+      )
+        return;
+      event.preventDefault();
+      toggleMute();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleMute]);
+
   const line = sharingLine(sharing, mic);
 
   const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
@@ -225,7 +252,7 @@ export function Bar() {
           id="stop"
           size="sm"
           variant="destructive"
-          disabled={!running}
+          disabled={state !== "working"}
           title="Stop the current task and silence BitBot"
           onClick={() => void window.bitbot.stopTask()}
         >
@@ -239,6 +266,7 @@ export function Bar() {
         </label>
         <Input
           id="ask-text"
+          ref={askTextRef}
           placeholder={running ? "Type a request" : "Start a session to type a request"}
           maxLength={MAX_TEXT_LENGTH}
           value={text}
@@ -255,6 +283,8 @@ export function Bar() {
           <Send />
         </Button>
       </form>
+
+      <Transcript events={transcriptEvents} />
 
       <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
         {lastLine}
