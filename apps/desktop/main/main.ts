@@ -16,6 +16,7 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
   type IpcMainInvokeEvent,
 } from "electron";
 import { writeFileSync } from "node:fs";
@@ -28,15 +29,20 @@ import {
   EVENTS,
   type AppInfo,
   type BridgeState,
+  type MicDestination,
+  type MicFailure,
+  type MicStatus,
   type ScreenSharing,
 } from "../shared/ipc";
+import { consentPrompt, type Consent } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { MediaClient } from "./media-client";
+import { MicSession } from "./mic";
 import { handleSquirrelEvent } from "./squirrel";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
 import {
-  ALLOWED_PERMISSIONS,
+  allowsPermission,
   CONTENT_SECURITY_POLICY,
   isAllowedNavigation,
   secureWebPreferences,
@@ -104,8 +110,24 @@ function runSmokeTest(win: BrowserWindow): void {
         }), 500))`,
       );
       if (process.env.BITBOT_SMOKE_WORKER === "1") shown.worker = await smokeWorker(win);
+      if (shown.worker && SMOKE_MIC) {
+        const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        await wait(2500);
+        await win.webContents.executeJavaScript(`window.bitbot.setMuted(true)`);
+        const before = smokeMic.chunks;
+        await wait(500);
+        shown.mic = {
+          chunks: before,
+          badSize: smokeMic.badSize,
+          hz: Math.round((smokeMic.crossings * 16000) / smokeMic.samples),
+          afterMute: smokeMic.chunks - before,
+        };
+      }
       if (shown.worker) await new Promise((r) => setTimeout(r, 200)); // let the bar repaint
       shown.cspViolations = cspViolations;
+      if (process.platform !== "linux") {
+        shown.micAccess = systemPreferences.getMediaAccessStatus("microphone");
+      }
       const shot = process.env.BITBOT_SMOKE_SCREENSHOT;
       if (shot) writeFileSync(shot, (await win.webContents.capturePage()).toPNG());
       if (shown.worker) {
@@ -151,18 +173,39 @@ async function smokeWorker(win: BrowserWindow): Promise<unknown> {
     });
     window.bitbot.onTranscript(() => { seen.transcripts++; });
     window.bitbot.onDiagram((e) => { seen.diagramNodes = e.diagram.nodes.length; });
-    window.bitbot.onError((e) => { seen.errors.push(e.code); done(); });
+    window.bitbot.onError((e) => {
+      seen.errors.push(e.code === "mic_unavailable" ? e.code + " (" + e.message + ")" : e.code);
+      done();
+    });
     window.bitbot.startSession();
     setTimeout(done, ${timeoutMs});
   })`);
 }
 
-function hardenSession(): void {
+function hardenSession(bar: () => BrowserWindow | null, mic: MicSession): void {
   const ses = session.defaultSession;
-  ses.setPermissionRequestHandler((_wc, permission, callback) => {
-    callback(ALLOWED_PERMISSIONS.has(permission));
+  const allowed = (
+    wc: Electron.WebContents | null,
+    permission: string,
+    mediaTypes: readonly string[],
+    url: string,
+  ) =>
+    allowsPermission({
+      permission,
+      mediaTypes,
+      url,
+      pageUrl: PAGE_URL,
+      fromBar: wc !== null && wc === bar()?.webContents,
+      micAllowed: mic.allowed,
+    });
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const types = (details as { mediaTypes?: string[] }).mediaTypes ?? [];
+    callback(allowed(wc, permission, types, details.requestingUrl));
   });
-  ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+  ses.setPermissionCheckHandler((wc, permission, _origin, details) => {
+    const types = details.mediaType ? [details.mediaType] : [];
+    return allowed(wc, permission, types, details.requestingUrl ?? "");
+  });
   ses.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {
@@ -189,6 +232,35 @@ function loadContracts(): Promise<Contracts> {
  * plugs in here; until then the checked audio is discarded.
  */
 function playSpeech(_taskId: string, _pcm: Buffer): void {}
+
+const GEMINI = process.env.BITBOT_SESSION === "gemini_live";
+const MIC_TO: MicDestination = GEMINI ? "gemini" : "local";
+/** `npm run smoke` cannot click a dialog. Never applies to a Gemini session. */
+const SMOKE_MIC =
+  !GEMINI && process.env.BITBOT_SMOKE_TEST === "1" && process.env.BITBOT_SMOKE_MIC === "1";
+
+const MIC_ERROR: Record<MicFailure, string> = {
+  blocked:
+    "Turn on microphone access in Settings > Privacy & security > Microphone, then start a new session. You can keep typing.",
+  missing: "Connect a microphone, then start a new session. You can keep typing.",
+  ended: "The microphone stopped. Start a new session to use it again. You can keep typing.",
+};
+
+/** Sizes and tone frequency of accepted chunks, for `npm run smoke`. No audio is kept. */
+const smokeMic = { chunks: 0, badSize: 0, crossings: 0, samples: 0 };
+
+function measureSmokeChunk(pcm: Buffer): void {
+  smokeMic.chunks++;
+  if (pcm.length !== 3200) smokeMic.badSize++;
+  const at = (i: number) => pcm.readInt16LE(i * 2);
+  let energy = 0;
+  for (let i = 0; i < pcm.length / 2; i++) energy += at(i) ** 2;
+  if (Math.sqrt(energy / (pcm.length / 2)) < 500) return; // too quiet to measure
+  for (let i = 1; i < pcm.length / 2; i++) {
+    if (at(i - 1) < 0 && at(i) >= 0) smokeMic.crossings++;
+    smokeMic.samples++;
+  }
+}
 
 function screenShareTarget(): ScreenSharing {
   // Windows 10 2004 introduced full window exclusion; BitBot targets Windows 11.
@@ -234,6 +306,8 @@ function createBridge(
   validators: Contracts,
   shareTarget: ScreenSharing,
   setSharing: (value: ScreenSharing) => void,
+  mic: MicSession,
+  consent: () => Consent,
 ): WorkerBridge {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -244,6 +318,7 @@ function createBridge(
   let media: MediaClient | null = null;
   let capture: DesktopCapture | null = null;
   const closeMedia = () => {
+    mic.disconnect();
     if (capture) {
       capture.stop();
       capture = null;
@@ -274,7 +349,27 @@ function createBridge(
     // connect() logs why it failed; a failure main did not cause ends the session.
     client.connect().then(
       () => {
-        if (media !== client || !shareTarget) return;
+        if (media !== client) return;
+        mic.connect((pcm) => {
+          if (SMOKE_MIC) measureSmokeChunk(pcm);
+          return client.sendAudio(pcm);
+        });
+        // Windows says up front when its privacy setting blocks the mic. The smoke
+        // test's fake microphone does not go through Windows (CI reports "denied").
+        if (
+          !SMOKE_MIC &&
+          mic.allowed &&
+          process.platform !== "linux" &&
+          systemPreferences.getMediaAccessStatus("microphone") === "denied"
+        ) {
+          mic.fail();
+          send(EVENTS.error, {
+            code: "mic_unavailable",
+            message: MIC_ERROR.blocked,
+            recoverable: true,
+          });
+        }
+        if (!shareTarget || !consent().screen) return;
         capture = new DesktopCapture({
           capture: captureWindowsDesktop,
           send: (metadata, jpeg) =>
@@ -296,7 +391,7 @@ function createBridge(
     cwd,
     env: workerEnv(),
     contracts: validators,
-    requireMedia: shareTarget !== null,
+    requireMedia: shareTarget !== null || GEMINI,
     events: {
       state: (state) => {
         // The media channel lives only as long as the session.
@@ -317,10 +412,11 @@ function createBridge(
   return bridge;
 }
 
-function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } {
+function registerIpc(bar: BrowserWindow, mic: MicSession): { bridge: () => WorkerBridge | null } {
   let bridge: WorkerBridge | null = null;
   let starting: Promise<void> | null = null;
   let sharing: ScreenSharing = null;
+  let consent: Consent = { screen: false, mic: false };
   const shareTarget = screenShareTarget();
   const setSharing = (value: ScreenSharing) => {
     sharing = value;
@@ -338,24 +434,25 @@ function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } 
   }));
   const startSession = async () => {
     if (bridge && bridge.state !== "idle" && bridge.state !== "error") return;
-    if (shareTarget) {
+    let answer: Consent = { screen: false, mic: SMOKE_MIC };
+    const prompt = consentPrompt(shareTarget, GEMINI);
+    if (prompt) {
       const { response } = await dialog.showMessageBox(bar, {
         type: "question",
-        message: "Share all displays for this session?",
-        detail:
-          shareTarget === "gemini"
-            ? "BitBot sends images of every display to Google Gemini Live until you end the session. Gemini Live usage may be billed while the session is open."
-            : "BitBot sends images of every display to the local test worker until you end the session.",
-        buttons: ["Cancel", "Share displays"],
+        message: prompt.message,
+        detail: prompt.detail,
+        buttons: prompt.buttons,
         defaultId: 0,
         cancelId: 0,
       });
-      if (response !== 1 || bar.isDestroyed()) return;
+      const choice = prompt.choices[response];
+      if (!choice || bar.isDestroyed()) return;
+      answer = choice;
     }
     try {
       const validators = await loadContracts();
       if (bar.isDestroyed()) return;
-      bridge ??= createBridge(bar, validators, shareTarget, setSharing);
+      bridge ??= createBridge(bar, validators, shareTarget, setSharing, mic, () => consent);
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
       if (bar.isDestroyed()) return;
@@ -367,7 +464,10 @@ function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } 
       return;
     }
     if (bridge.state === "error") await bridge.shutdown();
-    if (!bar.isDestroyed()) bridge.start();
+    if (bar.isDestroyed()) return;
+    consent = answer;
+    mic.begin(answer.mic);
+    bridge.start();
   };
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
@@ -393,6 +493,26 @@ function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } 
     if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return false;
     return bridge.sendText(text) !== null;
   });
+  ipcMain.handle(CHANNELS.micStatus, (event): MicStatus => ({
+    state: fromBar(event) ? mic.state : "off",
+    to: MIC_TO,
+  }));
+  ipcMain.handle(CHANNELS.setMuted, (event, muted: unknown) => {
+    if (fromBar(event) && typeof muted === "boolean") mic.setMuted(muted);
+  });
+  ipcMain.on(CHANNELS.micAudio, (event, chunk: unknown) => {
+    if (!bar.isDestroyed() && event.sender === bar.webContents) mic.accept(chunk);
+  });
+  ipcMain.handle(CHANNELS.micFailed, (event, reason: unknown) => {
+    if (!fromBar(event) || !mic.allowed) return;
+    if (reason !== "blocked" && reason !== "missing" && reason !== "ended") return;
+    mic.fail();
+    bar.webContents.send(EVENTS.error, {
+      code: "mic_unavailable",
+      message: MIC_ERROR[reason],
+      recoverable: true,
+    });
+  });
   return { bridge: () => bridge };
 }
 
@@ -405,9 +525,15 @@ if (handleSquirrelEvent(() => app.quit())) {
     contents.on("will-attach-webview", (event) => event.preventDefault());
   });
   app.whenReady().then(() => {
-    hardenSession();
-    const bar = createBar();
-    const ipc = registerIpc(bar);
+    let window: BrowserWindow | null = null;
+    const mic = new MicSession((state) => {
+      if (window && !window.isDestroyed()) {
+        window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
+      }
+    });
+    hardenSession(() => window, mic);
+    const bar = (window = createBar());
+    const ipc = registerIpc(bar, mic);
     // Send shutdown to the worker and wait for it before quitting.
     let quitting = false;
     app.on("before-quit", (event) => {
