@@ -18,12 +18,14 @@ Run from the repository root with `-w @bitbot/desktop`, or from this folder with
 | --- | --- |
 | `npm run build -w @bitbot/desktop` | Compiles main, preload and renderer into `dist/` and copies the HTML, CSS and icons |
 | `npm run typecheck -w @bitbot/desktop` | Type-checks without writing files |
-| `npm test -w @bitbot/desktop` | Builds, then runs the security and bridge tests |
-| `npm run smoke -w @bitbot/desktop` | Builds, launches Electron, checks the bar loaded, exits. On Linux without a display: `xvfb-run -a npm run smoke -w @bitbot/desktop` |
+| `npm test -w @bitbot/desktop` | Builds, then runs the security, preload and worker bridge tests. One bridge test runs the Python worker and is skipped if Python can't import it |
+| `npm run smoke -w @bitbot/desktop` | Builds, launches Electron, checks the bar loaded, runs one task through the Python worker's fake session, exits. On Linux without a display: `xvfb-run -a npm run smoke -w @bitbot/desktop`. Set `BITBOT_SMOKE_WORKER=0` to skip the worker |
 | `npm start -w @bitbot/desktop` | Builds and opens the app |
 | `npm run make -w @bitbot/desktop` | Builds the Windows Squirrel installer and a zip in `out/make` |
 
 Set `BITBOT_SMOKE_SCREENSHOT=<path.png>` with `npm run smoke` to save a picture of the bar.
+
+The app starts the worker from `workers/agent` in this checkout, so install its test requirements first (`python -m pip install -r workers/agent/requirements-dev.txt`). **Start session** uses the fake session and the M1 script by default; [docs/m1/architecture.md](../../docs/m1/architecture.md#worker-lifecycle) lists the settings.
 
 ## Layout
 

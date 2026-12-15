@@ -6,13 +6,41 @@
  * Expose single operations, never ipcRenderer itself.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
-import type { AppInfo, BitBotApi } from "../shared/ipc";
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type { AppInfo, BitBotApi, Unsubscribe } from "../shared/ipc";
 
 const APP_INFO = "bitbot:app-info";
+const START_SESSION = "bitbot:start-session";
+const END_SESSION = "bitbot:end-session";
+const STOP_TASK = "bitbot:stop-task";
+const SEND_TEXT = "bitbot:send-text";
+
+const STATE = "bitbot:state";
+const TRANSCRIPT = "bitbot:transcript";
+const SPEECH = "bitbot:speech";
+const DIAGRAM = "bitbot:diagram";
+const ERROR = "bitbot:error";
+
+/** Subscribe to one main → renderer event; the callback never sees the IPC event object. */
+function on<T>(channel: string, cb: (value: T) => void): Unsubscribe {
+  const listener = (_event: IpcRendererEvent, value: T) => cb(value);
+  ipcRenderer.on(channel, listener);
+  return () => {
+    ipcRenderer.removeListener(channel, listener);
+  };
+}
 
 const api: BitBotApi = {
   appInfo: () => ipcRenderer.invoke(APP_INFO) as Promise<AppInfo>,
+  startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
+  endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
+  stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,
+  sendText: (text) => ipcRenderer.invoke(SEND_TEXT, text) as Promise<boolean>,
+  onState: (cb) => on(STATE, cb),
+  onTranscript: (cb) => on(TRANSCRIPT, cb),
+  onSpeech: (cb) => on(SPEECH, cb),
+  onDiagram: (cb) => on(DIAGRAM, cb),
+  onError: (cb) => on(ERROR, cb),
 };
 
 contextBridge.exposeInMainWorld("bitbot", api);

@@ -2,17 +2,19 @@
  * Electron main: app lifecycle and the BitBot bar window.
  *
  * Main is the trusted side. It owns tasks, cancellation and dispatch, and it
- * will start the Python worker (#9). The renderer only shows state and sends
- * requests through the preload bridge.
+ * runs the Python worker through WorkerBridge (#9). The renderer only shows
+ * state and sends requests through the preload bridge.
  */
 
-import { app, BrowserWindow, ipcMain, session, shell } from "electron";
+import { app, BrowserWindow, ipcMain, session, shell, type IpcMainInvokeEvent } from "electron";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { CHANNELS, type AppInfo } from "../shared/ipc";
+import { CHANNELS, EVENTS, type AppInfo } from "../shared/ipc";
 import { handleSquirrelEvent } from "./squirrel";
+import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
+import { workerCommand, workerEnv } from "./worker-config";
 import {
   ALLOWED_PERMISSIONS,
   CONTENT_SECURITY_POLICY,
@@ -23,12 +25,13 @@ import {
 const DIST = path.join(__dirname, "..");
 const PAGE = path.join(DIST, "renderer", "index.html");
 const PAGE_URL = pathToFileURL(PAGE).toString();
+const REPO_ROOT = path.resolve(app.getAppPath(), "..", "..");
 const ICON = path.join(DIST, "assets", process.platform === "win32" ? "bitbot.ico" : "bitbot-256.png");
 
 function createBar(): BrowserWindow {
   const win = new BrowserWindow({
     width: 560,
-    height: 220,
+    height: 280,
     minWidth: 420,
     minHeight: 160,
     title: "BitBot",
@@ -76,15 +79,53 @@ function runSmokeTest(win: BrowserWindow): void {
           background: getComputedStyle(document.body).backgroundColor,
         }), 500))`,
       );
+      if (process.env.BITBOT_SMOKE_WORKER === "1") shown.worker = await smokeWorker(win);
+      if (shown.worker) await new Promise((r) => setTimeout(r, 200)); // let the bar repaint
       shown.cspViolations = cspViolations;
       const shot = process.env.BITBOT_SMOKE_SCREENSHOT;
       if (shot) writeFileSync(shot, (await win.webContents.capturePage()).toPNG());
+      if (shown.worker) {
+        // The screenshot above shows the finished task; end the session and read the last state.
+        shown.worker = await win.webContents.executeJavaScript(
+          `window.bitbot.endSession().then(() => new Promise((r) => setTimeout(() => r(window.__smoke), 100)))`,
+        );
+      }
       console.log(`BITBOT_SMOKE ${JSON.stringify(shown)}`);
       code = 0;
     } finally {
       app.exit(code);
     }
   });
+}
+
+/**
+ * Drive one task through the real preload API and the fake worker: start a
+ * session, ask for the M1 diagram, and report what reached the renderer.
+ * The caller ends the session.
+ */
+async function smokeWorker(win: BrowserWindow): Promise<unknown> {
+  return win.webContents.executeJavaScript(`new Promise((resolve) => {
+    const seen = { states: [], transcripts: 0, diagramNodes: null, errors: [] };
+    window.__smoke = seen;
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      resolve(seen);
+    };
+    window.bitbot.onState((s) => {
+      seen.states.push(s);
+      if (s === "listening" && seen.states.length === 2) {
+        window.bitbot.sendText("Mic se model tak ka flow draw karo").then((ok) => { seen.sent = ok; });
+      }
+      if (s === "listening" && seen.diagramNodes !== null) done();
+    });
+    window.bitbot.onTranscript(() => { seen.transcripts++; });
+    window.bitbot.onDiagram((e) => { seen.diagramNodes = e.diagram.nodes.length; });
+    window.bitbot.onError((e) => { seen.errors.push(e.code); done(); });
+    window.bitbot.startSession();
+    setTimeout(done, 20000);
+  })`);
 }
 
 function hardenSession(): void {
@@ -103,13 +144,78 @@ function hardenSession(): void {
   });
 }
 
-function registerIpc(): void {
+let contracts: Promise<Contracts> | null = null;
+
+/** @bitbot/contracts is an ES module; load it once, on first use. */
+function loadContracts(): Promise<Contracts> {
+  contracts ??= import("@bitbot/contracts");
+  return contracts;
+}
+
+function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
+  const send = (channel: string, value: unknown) => {
+    if (!bar.isDestroyed()) bar.webContents.send(channel, value);
+  };
+  const { command, args, cwd } = workerCommand(REPO_ROOT);
+  return new WorkerBridge({
+    command,
+    args,
+    cwd,
+    env: workerEnv(),
+    contracts: validators,
+    events: {
+      state: (state) => send(EVENTS.state, state),
+      transcript: (event) => send(EVENTS.transcript, event),
+      speech: (event) => send(EVENTS.speech, event),
+      diagram: (event) => send(EVENTS.diagram, event),
+      error: (error) => send(EVENTS.error, error),
+      media: () => {
+        // The media client (#10) connects here. The port and token stay in main.
+      },
+      log: (line) => console.error(`[bitbot] ${line}`),
+    },
+  });
+}
+
+function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } {
+  let bridge: WorkerBridge | null = null;
+  // Only the bar's own page may call these.
+  const fromBar = (event: IpcMainInvokeEvent) => !bar.isDestroyed() && event.sender === bar.webContents;
+
   ipcMain.handle(CHANNELS.appInfo, (): AppInfo => ({
     name: app.getName(),
     version: app.getVersion(),
     electron: process.versions.electron ?? "",
     platform: process.platform,
   }));
+  ipcMain.handle(CHANNELS.startSession, async (event) => {
+    if (!fromBar(event)) return;
+    try {
+      bridge ??= createBridge(bar, await loadContracts());
+    } catch (err) {
+      console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
+      bar.webContents.send(EVENTS.error, {
+        code: "session_failed",
+        message: "BitBot could not load its message checks, so no session was started.",
+        recoverable: false,
+      });
+      return;
+    }
+    if (bridge.state === "error") await bridge.shutdown();
+    bridge.start();
+  });
+  ipcMain.handle(CHANNELS.endSession, async (event) => {
+    if (fromBar(event)) await bridge?.shutdown();
+  });
+  ipcMain.handle(CHANNELS.stopTask, (event) => {
+    if (fromBar(event)) bridge?.stopTask();
+  });
+  ipcMain.handle(CHANNELS.sendText, (event, text: unknown): boolean => {
+    if (!fromBar(event) || !bridge) return false;
+    if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return false;
+    return bridge.sendText(text) !== null;
+  });
+  return { bridge: () => bridge };
 }
 
 if (handleSquirrelEvent(() => app.quit())) {
@@ -122,8 +228,17 @@ if (handleSquirrelEvent(() => app.quit())) {
   });
   app.whenReady().then(() => {
     hardenSession();
-    registerIpc();
     const bar = createBar();
+    const ipc = registerIpc(bar);
+    // Send shutdown to the worker and wait for it before quitting.
+    let quitting = false;
+    app.on("before-quit", (event) => {
+      const bridge = ipc.bridge();
+      if (quitting || !bridge || bridge.state === "idle") return;
+      event.preventDefault();
+      quitting = true;
+      void bridge.shutdown().finally(() => app.quit());
+    });
     app.on("second-instance", () => {
       if (bar.isMinimized()) bar.restore();
       bar.focus();

@@ -1,0 +1,207 @@
+// WorkerBridge against a scripted fake worker, and once against the real
+// Python worker's fake session.
+import { afterEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as contracts from "@bitbot/contracts";
+
+const app = fileURLToPath(new URL("../", import.meta.url));
+const repo = join(app, "..", "..");
+const require = createRequire(import.meta.url);
+const { WorkerBridge } = require(join(app, "dist/main/worker-bridge.js"));
+const { workerCommand, workerEnv } = require(join(app, "dist/main/worker-config.js"));
+const FAKE = fileURLToPath(new URL("./fixtures/fake-worker.mjs", import.meta.url));
+
+// Shut every worker down after each test, even one that failed part way.
+const bridges = [];
+afterEach(async () => {
+  await Promise.all(bridges.splice(0).map((b) => b.shutdown().catch(() => {})));
+});
+
+/** A bridge on the fake worker that records everything it emits. */
+function harness(scenario, options = {}) {
+  const seen = { states: [], transcripts: [], speech: [], diagrams: [], errors: [], media: [], logs: [], sent: [] };
+  const waiters = [];
+  const record = (kind) => (value) => {
+    seen[kind].push(value);
+    if (kind === "logs" && value.startsWith("worker: recv ")) seen.sent.push(JSON.parse(value.slice(13)));
+    for (const w of [...waiters]) if (w.check()) { waiters.splice(waiters.indexOf(w), 1); w.resolve(); }
+  };
+  const bridge = new WorkerBridge({
+    command: process.execPath,
+    args: [FAKE, scenario],
+    contracts,
+    shutdownTimeoutMs: 500,
+    events: {
+      state: record("states"), transcript: record("transcripts"), speech: record("speech"),
+      diagram: record("diagrams"), error: record("errors"), media: record("media"), log: record("logs"),
+    },
+    ...options,
+  });
+  bridges.push(bridge);
+  const until = (check, ms = 5000) =>
+    check() ? Promise.resolve() : new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timed out; seen ${JSON.stringify(seen)}`)), ms);
+      waiters.push({ check, resolve: () => { clearTimeout(timer); resolve(); } });
+    });
+  return { bridge, seen, until };
+}
+
+async function started(scenario) {
+  const h = harness(scenario);
+  h.bridge.start();
+  await h.until(() => h.bridge.state === "listening");
+  return h;
+}
+
+test("valid flow: transcripts, a checked diagram and speech reach the renderer, then the task completes", async () => {
+  const { bridge, seen, until } = await started("flow");
+  assert.deepEqual(seen.media, [{ port: 40000, token: "0123456789abcdef0123456789abcdef" }]);
+  const taskId = bridge.sendText("  Mic se model tak  ");
+  assert.equal(taskId, "t-1");
+  await until(() => seen.states.at(-1) === "listening" && seen.speech.length === 1);
+  assert.deepEqual(seen.states, ["starting", "listening", "working", "listening"]);
+  assert.deepEqual(seen.transcripts.map((t) => [t.taskId, t.role, t.text]), [["t-1", "user", "Mic se model tak"], ["t-1", "model", "Drawing it."]]);
+  assert.equal(seen.diagrams.length, 1);
+  assert.equal(seen.diagrams[0].taskId, "t-1");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.deepEqual(result, { protocol_version: 0, type: "tool_result", task_id: "t-1", payload: { call_id: "call-1", ok: true } });
+  assert.equal(bridge.activeTask, null);
+  await bridge.shutdown();
+  assert.equal(bridge.state, "idle");
+  assert.ok(seen.sent.some((m) => m.type === "shutdown"));
+});
+
+test("every message the bridge sends passes the contract", async () => {
+  const { bridge, seen, until } = await started("flow");
+  bridge.sendText("first");
+  bridge.sendText("second");
+  bridge.stopTask();
+  await bridge.shutdown();
+  await until(() => seen.sent.some((m) => m.type === "shutdown"));
+  for (const m of seen.sent) assert.deepEqual(contracts.validateMessage(m), [], JSON.stringify(m));
+  assert.deepEqual(seen.sent.map((m) => [m.type, m.task_id]).slice(0, 4),
+    [["request", "t-1"], ["cancel", "t-1"], ["request", "t-2"], ["cancel", "t-2"]]);
+});
+
+test("a line that is not JSON, a message that fails the schema and a desktop-only type are dropped", async () => {
+  const { bridge, seen, until } = await started("malformed");
+  bridge.sendText("go");
+  await until(() => bridge.activeTask === null);
+  assert.deepEqual(seen.speech.map((s) => s.text), ["still here"]);
+  assert.equal(bridge.dropped.malformed, 1);
+  assert.equal(bridge.dropped.invalid, 2);
+  assert.ok(!seen.logs.some((l) => l.includes("this is not json")), "dropped text must not reach the log");
+  await bridge.shutdown();
+});
+
+test("messages for a task that is not active are dropped, and Stop invalidates the task at once", async () => {
+  const { bridge, seen, until } = await started("stale");
+  bridge.sendText("go");
+  await until(() => seen.speech.length === 1);
+  assert.deepEqual(seen.speech.map((s) => s.text), ["current"]);
+  assert.equal(seen.errors.length, 0, "an error for an old task is dropped");
+  bridge.stopTask();
+  assert.equal(bridge.activeTask, null);
+  assert.equal(bridge.state, "listening");
+  // The fake worker answers cancel with a late speech line and a late diagram.
+  await until(() => bridge.dropped.stale >= 4);
+  assert.deepEqual(seen.speech.map((s) => s.text), ["current"]);
+  assert.equal(seen.diagrams.length, 0);
+  assert.ok(!seen.sent.some((m) => m.type === "tool_result"), "no tool_result for a stale proposal");
+  await bridge.shutdown();
+});
+
+test("a diagram with a dangling edge is refused: tool_result ok false, a recoverable error, nothing drawn", async () => {
+  const { bridge, seen, until } = await started("bad-diagram");
+  bridge.sendText("draw a broken one");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.equal(result.payload.ok, false);
+  assert.match(result.payload.detail, /speaker/);
+  assert.equal(seen.diagrams.length, 0);
+  assert.deepEqual(seen.errors.map((e) => [e.code, e.recoverable]), [["invalid_diagram", true]]);
+  await bridge.shutdown();
+});
+
+test("a worker crash ends the session with a recoverable error and no restart loop", async () => {
+  const { bridge, seen, until } = await started("crash");
+  bridge.sendText("go");
+  await until(() => bridge.state === "error");
+  assert.equal(bridge.activeTask, null);
+  assert.deepEqual(seen.errors.map((e) => [e.code, e.recoverable]), [["session_failed", true]]);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(seen.states.filter((s) => s === "starting").length, 1, "the bridge does not restart by itself");
+  assert.equal(bridge.sendText("again"), null, "no task without a session");
+  await bridge.shutdown();
+  assert.equal(bridge.state, "idle");
+  bridge.start();
+  await until(() => seen.states.filter((s) => s === "starting").length === 2);
+  await bridge.shutdown().catch(() => {});
+});
+
+test("session_failed from the worker shows a recoverable error", async () => {
+  const { bridge, seen, until } = harness("session-failed");
+  bridge.start();
+  await until(() => bridge.state === "error");
+  assert.deepEqual(seen.errors.map((e) => e.code), ["session_failed"]);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(seen.errors.length, 1, "the exit that follows does not report twice");
+  assert.equal(bridge.state, "error");
+});
+
+test("a worker that cannot be started reports session_failed", async () => {
+  const { bridge, seen, until } = harness("flow", { command: join(app, "no-such-python") });
+  bridge.start();
+  await until(() => bridge.state === "error");
+  assert.equal(seen.errors[0].code, "session_failed");
+});
+
+test("shutdown kills a worker that ignores it", async () => {
+  const { bridge } = await started("hang");
+  const t0 = Date.now();
+  await bridge.shutdown();
+  assert.equal(bridge.state, "idle");
+  assert.ok(Date.now() - t0 >= 400, "waited for the timeout before killing");
+});
+
+test("sendText refuses empty, too long and non-string input", async () => {
+  const { bridge } = await started("flow");
+  assert.equal(bridge.sendText("   "), null);
+  assert.equal(bridge.sendText("x".repeat(2001)), null);
+  assert.equal(bridge.sendText(42), null);
+  await bridge.shutdown();
+});
+
+test("worker command: fake by default with the M1 script, gemini_live on request", () => {
+  const fake = workerCommand("/repo", {}, "linux");
+  assert.equal(fake.command, "python3");
+  assert.deepEqual(fake.args, ["-m", "bitbot_worker", "--session", "fake", "--script", join("/repo", "tests/fixtures/live/diagram-flow.json")]);
+  assert.equal(fake.cwd, join("/repo", "workers/agent"));
+  const live = workerCommand("/repo", { BITBOT_SESSION: "gemini_live", BITBOT_PYTHON: "py" }, "win32");
+  assert.deepEqual([live.command, live.args], ["py", ["-m", "bitbot_worker", "--session", "gemini_live"]]);
+  assert.equal(workerCommand("/repo", {}, "win32").command, "python");
+});
+
+// The real worker, fake session. Skipped when Python cannot run bitbot_worker.
+const real = workerCommand(repo);
+const pythonOk = spawnSync(real.command, ["-c", "import bitbot_worker, jsonschema"], { cwd: real.cwd }).status === 0;
+
+test("runs the Python worker's fake session with the M1 diagram flow", { skip: !pythonOk && "Python worker not importable" }, async () => {
+  const { bridge, seen, until } = harness("unused", { ...real, env: workerEnv(), shutdownTimeoutMs: 3000 });
+  bridge.start();
+  await until(() => bridge.state === "listening", 15000);
+  assert.equal(seen.media.length, 1);
+  bridge.sendText("Mic se model tak ka flow draw karo");
+  await until(() => bridge.state === "listening" && seen.diagrams.length === 1, 15000);
+  assert.deepEqual(seen.diagrams[0].diagram.nodes.map((n) => n.id), ["mic", "live", "model"]);
+  assert.ok(seen.transcripts.some((t) => t.role === "model"));
+  assert.ok(seen.speech.length >= 1);
+  assert.equal(seen.errors.length, 0);
+  await bridge.shutdown();
+  assert.equal(bridge.state, "idle");
+});

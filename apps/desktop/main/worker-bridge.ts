@@ -1,0 +1,324 @@
+/**
+ * The bridge between Electron main and the Python worker (#9).
+ *
+ * Main starts the worker, owns the active task and treats everything the
+ * worker sends as a proposal: each line is parsed, checked against the v0
+ * message contract, and dropped unless it belongs to the active task. Only
+ * messages that pass reach the callbacks, and from there the renderer.
+ *
+ * This file does not import Electron, so node:test can drive it with a fake
+ * worker process.
+ */
+
+import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { createInterface } from "node:readline";
+
+import type { BridgeError, BridgeState, DiagramEvent, TextEvent, TranscriptEvent } from "../shared/ipc";
+
+export const PROTOCOL_VERSION = 0;
+
+/** Validators from @bitbot/contracts. */
+export interface Contracts {
+  validateMessage(message: unknown): string[];
+  diagramProblems(diagram: Diagram): string[];
+}
+
+export interface Diagram {
+  nodes: { id: string; label: string }[];
+  edges: { from: string; to: string; label?: string }[];
+}
+
+export interface MediaInfo {
+  port: number;
+  token: string;
+}
+
+export interface BridgeEvents {
+  state(state: BridgeState): void;
+  transcript(event: TranscriptEvent): void;
+  speech(event: TextEvent): void;
+  diagram(event: DiagramEvent): void;
+  error(error: BridgeError): void;
+  /** Loopback media channel for the media client (#10). Never sent to the renderer. */
+  media(info: MediaInfo): void;
+  /** Diagnostic lines: no message text, media or keys. */
+  log(line: string): void;
+}
+
+export interface BridgeOptions {
+  command: string;
+  args: string[];
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  contracts: Contracts;
+  events: Partial<BridgeEvents>;
+  shutdownTimeoutMs?: number;
+  spawn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+}
+
+interface Message {
+  protocol_version: 0;
+  type: string;
+  task_id: string | null;
+  payload: Record<string, unknown>;
+}
+
+/** Message types the worker may send; anything else from it is dropped. */
+const FROM_WORKER = new Set([
+  "ready",
+  "cancel_ack",
+  "transcript",
+  "speech",
+  "diagram_proposal",
+  "complete",
+  "interrupted",
+  "error",
+]);
+
+export const MAX_TEXT_LENGTH = 2000;
+
+export class WorkerBridge {
+  private child: ChildProcess | null = null;
+  private stateValue: BridgeState = "idle";
+  private active: string | null = null;
+  private nextTask = 1;
+  private stopping = false;
+  private exited: Promise<void> = Promise.resolve();
+  /** Messages dropped because they failed validation or were stale. */
+  readonly dropped = { malformed: 0, invalid: 0, stale: 0 };
+
+  constructor(private readonly options: BridgeOptions) {}
+
+  get state(): BridgeState {
+    return this.stateValue;
+  }
+
+  get activeTask(): string | null {
+    return this.active;
+  }
+
+  /** Start the worker. Does nothing if a session is already starting or running. */
+  start(): void {
+    if (this.child) return;
+    this.stopping = false;
+    this.active = null;
+    this.setState("starting");
+    const spawn = this.options.spawn ?? nodeSpawn;
+    const child = spawn(this.options.command, this.options.args, {
+      cwd: this.options.cwd,
+      env: this.options.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    this.child = child;
+    this.exited = new Promise((resolve) => child.once("close", () => resolve()));
+
+    createInterface({ input: child.stdout! }).on("line", (line) => this.onLine(line));
+    createInterface({ input: child.stderr! }).on("line", (line) => this.log(`worker: ${line}`));
+    child.stdin!.on("error", () => {
+      // The worker is gone; the close handler reports it.
+    });
+    child.once("error", (err) => {
+      this.log(`worker could not start: ${err.message}`);
+      this.fail("session_failed", "The worker could not start. Check the Python setup, then start a new session.");
+    });
+    child.once("close", (code, signal) => {
+      if (this.child === child) this.child = null;
+      if (this.stopping) {
+        // A failed session stays in "error" until the user starts again.
+        if (this.stateValue !== "error") this.setState("idle");
+        return;
+      }
+      if (this.stateValue !== "error") {
+        this.log(`worker exited (code ${code}, signal ${signal})`);
+        this.fail("session_failed", "The worker stopped. Start a new session to continue.");
+      }
+    });
+  }
+
+  /** Start a task for typed text. Returns its task ID, or null if no session is ready. */
+  sendText(text: string): string | null {
+    if (typeof text !== "string") return null;
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.length > MAX_TEXT_LENGTH) return null;
+    if (this.stateValue !== "listening" && this.stateValue !== "working") return null;
+    if (this.active) this.write("cancel", this.active, { reason: "superseded" });
+    const taskId = `t-${this.nextTask++}`;
+    this.active = taskId;
+    this.setState("working");
+    this.write("request", taskId, { input: { kind: "text", text: trimmed } });
+    return taskId;
+  }
+
+  /** Stop the active task. It is invalid at once; main does not wait for cancel_ack. */
+  stopTask(): void {
+    const taskId = this.active;
+    if (!taskId) return;
+    this.active = null;
+    this.setState("listening");
+    this.write("cancel", taskId, { reason: "stop" });
+  }
+
+  /** Send shutdown, wait for the worker to exit, then kill it if it has not. */
+  async shutdown(): Promise<void> {
+    const child = this.child;
+    if (!child) {
+      if (this.stateValue === "error") this.setState("idle");
+      return;
+    }
+    this.stopping = true;
+    this.active = null;
+    this.write("shutdown", null, {});
+    child.stdin?.end();
+    const timeout = this.options.shutdownTimeoutMs ?? 2000;
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), timeout);
+    });
+    const killed = await Promise.race([this.exited.then(() => false), timedOut]);
+    clearTimeout(timer);
+    if (killed) {
+      this.log("worker did not exit in time; killing it");
+      child.kill();
+      await this.exited;
+    }
+    this.setState("idle");
+  }
+
+  private onLine(line: string): void {
+    if (!line.trim()) return;
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      this.dropped.malformed++;
+      this.log(`dropped a line that is not JSON (${line.length} chars)`);
+      return;
+    }
+    const problems = this.options.contracts.validateMessage(message);
+    if (problems.length) {
+      this.dropped.invalid++;
+      this.log(`dropped an invalid message: ${problems.slice(0, 3).join("; ")}`);
+      return;
+    }
+    const msg = message as Message;
+    if (!FROM_WORKER.has(msg.type)) {
+      this.dropped.invalid++;
+      this.log(`dropped a ${msg.type} message, which only the desktop sends`);
+      return;
+    }
+    this.handle(msg);
+  }
+
+  private handle(msg: Message): void {
+    const p = msg.payload;
+    switch (msg.type) {
+      case "ready": {
+        if (this.stateValue !== "starting") return this.drop(msg, "ready outside startup");
+        const media = p.media as MediaInfo | undefined;
+        if (media) this.options.events.media?.(media);
+        this.setState("listening");
+        return;
+      }
+      case "cancel_ack":
+        return; // Main already invalidated the task when it sent cancel.
+      case "error":
+        return this.onError(msg);
+    }
+    if (msg.task_id === null || msg.task_id !== this.active) return this.drop(msg, "not the active task");
+    const taskId = msg.task_id;
+    switch (msg.type) {
+      case "transcript":
+        this.options.events.transcript?.({
+          taskId,
+          role: p.role as "user" | "model",
+          text: p.text as string,
+          final: p.final as boolean,
+        });
+        return;
+      case "speech":
+        this.options.events.speech?.({ taskId, text: p.text as string });
+        return;
+      case "diagram_proposal":
+        return this.onDiagram(taskId, p);
+      case "interrupted":
+        return; // Playback flushing belongs to the media client (#10).
+      case "complete":
+        this.active = null;
+        this.setState("listening");
+        return;
+    }
+  }
+
+  private onDiagram(taskId: string, p: Record<string, unknown>): void {
+    const callId = p.call_id as string;
+    const diagram = p.diagram as Diagram;
+    const problems = this.options.contracts.diagramProblems(diagram);
+    if (problems.length) {
+      const detail = `invalid diagram: ${problems.join("; ")}`;
+      this.write("tool_result", taskId, { call_id: callId, ok: false, detail });
+      this.options.events.error?.({ code: "invalid_diagram", message: "BitBot proposed a diagram with a broken arrow, so it was not drawn.", recoverable: true });
+      return;
+    }
+    this.write("tool_result", taskId, { call_id: callId, ok: true });
+    this.options.events.diagram?.({ taskId, diagram });
+  }
+
+  private onError(msg: Message): void {
+    const code = msg.payload.code as BridgeError["code"];
+    const recoverable = msg.payload.recoverable as boolean;
+    if (msg.task_id !== null && msg.task_id !== this.active && code !== "session_failed") {
+      return this.drop(msg, "error for a task that is not active");
+    }
+    if (code === "session_failed") {
+      this.log("worker reported session_failed");
+      this.fail("session_failed", "The live session could not run. Start a new session to try again.");
+      return;
+    }
+    // The worker's message text can quote model output; show a fixed line per code.
+    this.options.events.error?.({ code, message: ERROR_TEXT[code] ?? ERROR_TEXT.internal!, recoverable });
+  }
+
+  private fail(code: BridgeError["code"], message: string): void {
+    this.active = null;
+    this.setState("error");
+    this.options.events.error?.({ code, message, recoverable: true });
+    const child = this.child;
+    if (child && !this.stopping) {
+      this.stopping = true;
+      this.write("shutdown", null, {});
+      child.stdin?.end();
+      setTimeout(() => child.kill(), this.options.shutdownTimeoutMs ?? 2000).unref();
+    }
+  }
+
+  private drop(msg: Message, why: string): void {
+    this.dropped.stale++;
+    this.log(`dropped ${msg.type} for ${msg.task_id ?? "no task"}: ${why}`);
+  }
+
+  private write(type: string, taskId: string | null, payload: Record<string, unknown>): void {
+    const message: Message = { protocol_version: PROTOCOL_VERSION, type, task_id: taskId, payload };
+    const problems = this.options.contracts.validateMessage(message);
+    if (problems.length) throw new Error(`bridge built an invalid ${type} message: ${problems.join("; ")}`);
+    const stdin = this.child?.stdin;
+    if (stdin && !stdin.destroyed && stdin.writable) stdin.write(`${JSON.stringify(message)}\n`);
+  }
+
+  private setState(state: BridgeState): void {
+    if (state === this.stateValue) return;
+    this.stateValue = state;
+    this.options.events.state?.(state);
+  }
+
+  private log(line: string): void {
+    this.options.events.log?.(line);
+  }
+}
+
+const ERROR_TEXT: Partial<Record<BridgeError["code"], string>> = {
+  malformed_message: "The worker could not read a message from BitBot.",
+  invalid_diagram: "BitBot proposed a diagram with a broken arrow, so it was not drawn.",
+  unknown_tool: "BitBot asked for a tool it does not have.",
+  internal: "Something went wrong in the worker.",
+};
