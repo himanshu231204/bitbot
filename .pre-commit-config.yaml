@@ -5,7 +5,7 @@
 # CI runs the same hooks on every pull request (.github/workflows/ci.yml).
 # Update the pinned versions with: pre-commit autoupdate
 default_install_hook_types: [pre-commit]
-exclude: ^(package-lock\.json|assets/.*\.png)$
+exclude: ^assets/.*\.png$
 
 repos:
   # Basic hygiene
