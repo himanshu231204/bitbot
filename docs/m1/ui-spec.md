@@ -68,18 +68,18 @@ A single Esc does nothing, so it can't stop a task by accident.
 
 ## Colours
 
-From the mascot (`assets/bitbot-logo.png`):
+Black background, with accents from the mascot (`assets/bitbot-logo.png`):
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--background` | `#0b1210` | Window background |
-| `--card` | `#121c19` | Bar and canvas panels |
-| `--border` | `#22322d` | Borders, edges |
-| `--input` | `#2a3d37` | Text box border |
+| `--background` | `#000000` | Window background (black) |
+| `--card` | `#000000` | Bar and canvas panels (black) |
+| `--border` | `#262626` | Borders, edges |
+| `--input` | `#666666` | Text box and outline button borders (3.7:1 on black) |
 | `--foreground` | `#e8f3ef` | Main text |
 | `--muted-foreground` | `#9db3ab` | Secondary text, placeholders |
-| `--primary` / `--ring` / `--mint` | `#6ef0b4` | Primary buttons (dark text on it, 13:1), focus ring, sharing dot, selected node |
-| `--secondary` / `--accent` | `#1a2723` / `#1f2f2a` | Quiet buttons and hover |
-| `--destructive` | `#ff6b6b` | Stop (white text on a 60% fill, 5.8:1), errors |
+| `--primary` / `--ring` / `--mint` | `#6ef0b4` | Primary buttons (black text on it, 14.8:1), focus ring, sharing dot, selected node |
+| `--secondary` / `--accent` | `#141414` / `#1c1c1c` | Quiet buttons and hover |
+| `--destructive` | `#ff6b6b` | Stop (white text on a 60% fill, 6.6:1), errors |
 
 Font: Segoe UI (system font on Windows), falling back to system-ui.

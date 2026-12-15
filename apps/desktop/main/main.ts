@@ -32,7 +32,7 @@ function createBar(): BrowserWindow {
     minHeight: 160,
     title: "BitBot",
     icon: ICON,
-    backgroundColor: "#0b1210",
+    backgroundColor: "#000000",
     show: false,
     webPreferences: secureWebPreferences(path.join(DIST, "preload", "preload.js")),
   });

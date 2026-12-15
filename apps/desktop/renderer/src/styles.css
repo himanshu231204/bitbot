@@ -32,27 +32,27 @@
   --radius-xl: calc(var(--radius) * 1.4);
 }
 
-/* BitBot is dark only for now. */
+/* BitBot is dark only, on a black background. */
 :root {
   color-scheme: dark;
   --radius: 0.625rem;
-  --background: #0b1210;
+  --background: #000000;
   --foreground: #e8f3ef;
-  --card: #121c19;
+  --card: #000000;
   --card-foreground: #e8f3ef;
-  --popover: #121c19;
+  --popover: #0d0d0d;
   --popover-foreground: #e8f3ef;
   --primary: #6ef0b4;
-  --primary-foreground: #0b1210;
-  --secondary: #1a2723;
+  --primary-foreground: #000000;
+  --secondary: #141414;
   --secondary-foreground: #e8f3ef;
-  --muted: #1a2723;
+  --muted: #141414;
   --muted-foreground: #9db3ab;
-  --accent: #1f2f2a;
+  --accent: #1c1c1c;
   --accent-foreground: #e8f3ef;
   --destructive: #ff6b6b;
-  --border: #22322d;
-  --input: #2a3d37;
+  --border: #262626;
+  --input: #666666;
   --ring: #6ef0b4;
   --mint: #6ef0b4;
 }
