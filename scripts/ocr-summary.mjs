@@ -64,3 +64,20 @@ export function checkBody(body) {
   if (mode && !/^<.*>$/.test(mode) && !/^(native|delegate)\b/.test(mode)) problems.push('"Mode" must be native or delegate.');
   return problems;
 }
+
+// A first pull request, or one a maintainer has labelled `good first issue`,
+// does not need the local review: setting up OCR is too much for a first change.
+// Returns why it is exempt, or null when the summary is required.
+export const EXEMPT_ASSOCIATIONS = ["FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR"];
+export const EXEMPT_LABEL = "good first issue";
+
+export function exemptReason(pullRequest) {
+  if (EXEMPT_ASSOCIATIONS.includes(pullRequest?.author_association)) {
+    return "This is the author's first pull request here, so the local review is optional.";
+  }
+  const labels = (pullRequest?.labels || []).map((l) => l?.name);
+  if (labels.includes(EXEMPT_LABEL)) {
+    return `The pull request is labelled "${EXEMPT_LABEL}", so the local review is optional.`;
+  }
+  return null;
+}
