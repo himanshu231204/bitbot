@@ -1,0 +1,64 @@
+// Shared by scripts/ocr-review.mjs (writes the block) and
+// .github/scripts/check-ocr-summary.mjs (checks it in pull requests).
+export const START = "<!-- ocr-summary:start -->";
+export const END = "<!-- ocr-summary:end -->";
+export const CHECKBOX = /^\s*[-*]\s*\[[xX]\]\s*I ran Open Code Review/m;
+const SEVERITIES = ["critical", "high", "medium", "low"];
+
+export function summarizeResult(result) {
+  const comments = Array.isArray(result?.comments) ? result.comments : [];
+  const counts = Object.fromEntries(SEVERITIES.map((s) => [s, 0]));
+  for (const c of comments) {
+    const s = SEVERITIES.includes(c.severity) ? c.severity : "low";
+    counts[s] += 1;
+  }
+  const top = comments
+    .filter((c) => c.severity === "critical" || c.severity === "high")
+    .map((c) => ({
+      severity: c.severity,
+      path: c.path,
+      line: c.start_line,
+      text: String(c.content || "").split("\n")[0].slice(0, 120),
+    }));
+  return { counts, top };
+}
+
+export function formatSummary({ mode, ocrVersion, base, head, dirty, counts }) {
+  const findings = counts
+    ? SEVERITIES.map((s) => `${counts[s]} ${s}`).join(", ")
+    : "<fill in from your agent's report, e.g. 0 critical, 1 high, 2 medium, 0 low>";
+  return [
+    START,
+    `- Mode: ${mode}`,
+    `- OCR version: ${ocrVersion}`,
+    `- Range: ${base}..${head}${dirty ? " (plus uncommitted changes)" : ""}`,
+    `- Findings: ${findings}`,
+    `- What I did about them: <fixed, or why not>`,
+    END,
+    "",
+  ].join("\n");
+}
+
+// Returns a list of problems with a pull request body; empty means it passes.
+export function checkBody(body) {
+  const text = String(body || "").replace(/\r\n/g, "\n");
+  const problems = [];
+  if (!CHECKBOX.test(text)) {
+    problems.push('Tick the box "I ran Open Code Review on this branch" in the pull request description.');
+  }
+  const start = text.indexOf(START);
+  const end = text.indexOf(END);
+  if (start === -1 || end === -1 || end < start) {
+    problems.push("Paste the summary block from `npm run review` into the Open Code Review section.");
+    return problems;
+  }
+  const block = text.slice(start + START.length, end);
+  const field = (name) => (block.match(new RegExp(`^\\s*-\\s*${name}:\\s*(.+)$`, "m")) || [])[1]?.trim() || "";
+  for (const name of ["Mode", "OCR version", "Range", "Findings", "What I did about them"]) {
+    const value = field(name);
+    if (!value || /^<.*>$/.test(value)) problems.push(`Fill in "${name}" in the Open Code Review summary.`);
+  }
+  const mode = field("Mode");
+  if (mode && !/^<.*>$/.test(mode) && !/^(native|delegate)\b/.test(mode)) problems.push('"Mode" must be native or delegate.');
+  return problems;
+}

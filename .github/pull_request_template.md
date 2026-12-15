@@ -23,6 +23,20 @@ cd workers/agent && python -m unittest discover -s tests -t .
 - Windows hardware checks still needed: <!-- mic, speaker, cursor, multi-monitor, DPI, or "none" -->
 - Measured latency (if any), kept apart from targets: <!-- or "n/a" -->
 
+## Open Code Review
+
+<!-- Required. Run `npm run review` (or `npm run review -- --delegate`) on your branch and paste the block it prints below, replacing the placeholder. CI fails until this is filled in. See CONTRIBUTING.md. -->
+
+- [ ] I ran Open Code Review on this branch and dealt with its findings
+
+<!-- ocr-summary:start -->
+- Mode: <native or delegate>
+- OCR version: <from the block>
+- Range: <from the block>
+- Findings: <from the block>
+- What I did about them: <fixed, or why not>
+<!-- ocr-summary:end -->
+
 ## Checklist
 
 - [ ] Tests pass locally

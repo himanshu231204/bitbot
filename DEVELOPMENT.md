@@ -117,6 +117,29 @@ When you change a schema, add or update fixtures in `tests/fixtures/messages` so
 
 No linter or formatter is configured yet. Until one is added, match the style of the surrounding code, keep Python type hints, and run the tests before pushing. Adding a linter (for example Ruff for Python and ESLint for the JavaScript) would make a good first contribution; open an issue first so the settings can be agreed.
 
+## AI code review (Open Code Review)
+
+[Open Code Review](https://github.com/alibaba/open-code-review) (OCR, v1.14.14) reviews diffs with an LLM. BitBot uses it in three places:
+
+| Where | What runs | Needs |
+| --- | --- | --- |
+| Your machine | `npm run review` ([`scripts/ocr-review.mjs`](scripts/ocr-review.mjs)) reviews `origin/main..HEAD` and prints the summary block for the PR | the `ocr` CLI and a provider key, or `--delegate` with your coding agent |
+| PR check | [`ocr-summary.yml`](.github/workflows/ocr-summary.yml) fails a PR whose description lacks a filled-in summary | nothing; works on fork PRs |
+| PR review | [`ocr-review.yml`](.github/workflows/ocr-review.yml) runs OCR on Gemini and posts inline comments on PRs from branches in this repo; a collaborator can comment `/open-code-review` to run it again | the `OCR_GEMINI_API_KEY` repository secret; skipped when it isn't set |
+
+```bash
+npm install -g @alibaba-group/open-code-review@1.14.14
+npm run review                                # native mode, output in .ocr/
+npm run review -- --delegate                  # list files for your coding agent to review
+npm run review -- --base upstream/main        # compare against another base
+ocr review --from main --preview              # which files OCR would review, no model calls
+ocr rules check workers/agent/bitbot_worker/worker.py   # which review rule applies to a file
+```
+
+Project review rules are in [`.opencodereview/rule.json`](.opencodereview/rule.json): the worker's stdout protocol and key handling, the desktop app's Electron sandbox and CSP, and contract versioning. Test fixtures and assets are not reviewed. The Claude Code skills are in [`.claude/skills`](.claude/skills/README.md).
+
+**Maintainer setup for the PR review:** add a Gemini API key as the repository secret `OCR_GEMINI_API_KEY` (Settings → Secrets and variables → Actions). To change the model, set the repository variable `OCR_GEMINI_MODEL`; the default is `gemini-3.8-flash`. A free-tier key works, but large PRs can hit its rate limits, so the workflow runs two requests at a time with a 2M token cap. To make the summary check mandatory, add **OCR summary in PR description** as a required status check in the branch protection rule for `main`.
+
 ## Debugging
 
 - **Stdout is protocol only.** Print debug output to stderr (`print(..., file=sys.stderr)`), or Electron will treat it as a broken message.
@@ -135,6 +158,8 @@ No linter or formatter is configured yet. Until one is added, match the style of
 | `session_failed` ... `needs requirements-live.txt installed` | Install `workers/agent/requirements-live.txt` in your virtual environment. |
 | PowerShell won't activate the venv | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then open a new terminal. |
 | `<` doesn't work in PowerShell | Use `Get-Content file \| command`. |
+| `npm run review` says the ocr command was not found | `npm install -g @alibaba-group/open-code-review@1.14.14`, then open a new terminal. |
+| The Open Code Review summary check fails | Paste the block from `npm run review` into the PR description, fill in every line and tick the box. Editing the description re-runs the check. |
 
 ## Tested
 

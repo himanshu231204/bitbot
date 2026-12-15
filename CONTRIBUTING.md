@@ -83,13 +83,33 @@ These come from [AGENTS.md](AGENTS.md) and apply to people and AI agents alike.
 
 1. Open an issue first for anything bigger than a small fix, so the approach can be agreed before you write code.
 2. Make sure all three test commands pass locally.
-3. Open the PR against `main` and fill in the template. Every implementation PR must include:
+3. **Run Open Code Review on your branch before you open the PR. This is required.** See [Code review before you open a PR](#code-review-before-you-open-a-pr).
+4. Open the PR against `main` and fill in the template. Every implementation PR must include:
    - the exact setup and test commands,
    - what ran, and on which OS,
    - any hardware checks still needed on Windows (microphone, speaker, cursor, multiple monitors, DPI scaling),
    - measured latency, if any, kept apart from targets.
-4. CI must pass on both Ubuntu and Windows.
-5. A maintainer reviews and merges. Please don't merge your own PR.
+5. CI must pass on both Ubuntu and Windows, including the **Open Code Review summary** check.
+6. A maintainer reviews and merges. Please don't merge your own PR.
+
+## Code review before you open a PR
+
+Every pull request needs a local [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) run on its branch. OCR reads your diff against `main` and reports likely bugs, security problems and missed edge cases, so the obvious ones get fixed before a maintainer looks.
+
+1. Install the CLI once: `npm install -g @alibaba-group/open-code-review@1.14.14`
+2. Pick a mode. Neither one costs money:
+   - **Native:** OCR calls a model with your own key. A free Gemini API key from Google AI Studio works:
+     ```bash
+     ocr config set provider gemini
+     ocr config set providers.gemini.api_key "$GEMINI_API_KEY"
+     ocr config set model gemini-3.8-flash
+     ```
+     Then run `npm run review`.
+   - **Delegate:** your coding agent (Claude Code, Codex and others) does the reviewing with the subscription you already have, using the `open-code-review-delegate` skill in [`.claude/skills`](.claude/skills/README.md). Run `npm run review -- --delegate`, ask your agent to review the listed files with that skill, and fill in the findings line.
+3. Fix what it finds, or say why not.
+4. Paste the block that `npm run review` prints into the **Open Code Review** section of the PR description, and tick the box.
+
+The **Open Code Review summary** CI check fails until that section is filled in. It checks the summary is there; it can't prove the run happened, so please be honest about it. Maintainers also run OCR on every PR in CI. Bots such as Dependabot are exempt.
 
 ## AI-assisted contributions
 

@@ -31,3 +31,6 @@ crash-reports/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local Open Code Review output (npm run review)
+.ocr/
