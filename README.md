@@ -8,14 +8,20 @@ BitBot is a proposed open-source, voice-first Windows assistant. Speak a goal wh
 
 ## Skydive baseline
 
-| What OpenAI documents | What BitBot will build |
-| --- | --- |
-| Skydive streams microphone audio and live desktop video so it can observe the screen during actions. | Start locally with push-to-talk, an explicitly selected window, and fresh frames on demand. Add continuous capture and speech interruption after measuring the first release. |
-| It can speak, annotate the screen, and operate apps. | Provide speech output and a Windows overlay for pointers, arrows, boxes, and text. Use a separate editing tool for typing into an app. |
-| Users can interrupt the assistant and take back control. Safeguards can block actions before execution. | Keep Stop and cancellation in the desktop process. Reject stale actions before execution and show confirmation for consequential side effects. |
-| OpenAI describes opt-in screen and control permissions and its media retention policy. | Show the active capture target and mic state. Keep raw media in memory by default and make any recording or off-device transfer explicit. |
+Reviewed 15 December 2026. Skydive is the macOS interaction reference. The Windows behaviors below are BitBot requirements. OpenAI publishes the input streams, interaction model and safeguard architecture. Its desktop controller source, cursor implementation, inference scheduler and per-stage latency budget are undisclosed in the cited material.
 
-The reference is the publicly documented interaction model. BitBot has its own Windows implementation and performance targets.
+| Area | Published Skydive behavior | BitBot implementation and acceptance check |
+| --- | --- | --- |
+| Session | A shortcut opens the controls. Screen access, app control and microphone access are granted separately. Users can mute the mic and type. | Show capture target, listening state and Stop in the Electron bar. Test typed guidance with mic access denied, and pointing with control permission disabled. |
+| Perception during actions | The model receives desktop video continuously and spoken input as streaming audio tokens. It can observe a change while an action is running. | First milestone uses local transcription and selected-window frames. For continuous mode, timestamp both streams, discard superseded frames and observe updates while tools run. Move the target during a pending action and verify BitBot finds it again before clicking. |
+| Early action and steering | Users can switch between speech and text. Skydive can start the first step while the rest of a request is still being spoken. | Keep the local listener active during work. A complete “open Brave” clause can launch Brave while the user describes the destination. An incomplete phrase can prepare a tool. Test a spoken correction during launch and a typed correction during playback. |
+| Guidance and editing | Skydive can point, draw and display text over apps, clear annotations, or operate controls when asked. | “Show me Play” highlights the control without activating it. “Play it” clicks and verifies playback. “Clear that” removes the overlay. For editable drawings, write the shapes into the document and speak the explanation. |
+| Visible actions and takeover | Action speed is adjustable independently of model speed. Physical input can pause work and control can resume afterward. Stop ends the current task. | Offer a followable cursor speed and a fast setting. Yield on physical input. A local Stop button or double Escape within one second cancels the task. Reject its pending clicks, speech and retries even after the user stops moving. See the YouTube-to-X test below. |
+| Pre-action review | The system card describes fast synchronous checks with flagged cases escalated to a reasoning stage. Review can intervene before an action or response. | At dispatch, check the current task, target and permission. Route consequential actions to review. Test that canceling a tweet preview sends nothing and that an instruction displayed on a webpage cannot authorize publishing. |
+| Privacy | OpenAI describes zero retention of raw session media and possible retention of text or action records for flagged events. | Keep capture in memory by default. Expose the scope before any off-device transfer. Inspect normal logs and crash diagnostics after a test session for audio, screenshots and sensitive draft text. |
+| Speed and success | OpenAI measures both response to a screen change and complete task time. App rendering and network waits still affect completion. | On the target Windows laptop, record screen-change-to-correct-action latency, full task time, task success and stale clicks. Report cold and warm results separately. |
+
+**Integration sequence.** First ship the selected-window controller and pass the interruption tests below. Then add concurrent screen and speech input behind the same controller. Verify that a mid-action screen change, a voice correction and physical takeover each affect the next dispatch before calling the experience real-time. The streaming implementation and performance on Windows require end-to-end validation.
 
 - [OpenAI product and engineering announcement](https://openai.com/index/meet-skydive/)
 - [GPT-6.1 Terra system card, Skydive appendix](https://deploymentsafety.openai.com/gpt-6-1-terra/skydive)
