@@ -5,3 +5,38 @@ Read the [README](README.md) for product decisions and the [implementation hando
 Keep Electron main responsible for authorization, cancellation and desktop dispatch. Treat worker output as a proposal. Validate it against the active task and target before applying it. Put synthetic inputs in tests and keep private recordings, account data and credentials out of the repository.
 
 In each implementation PR, give the exact setup and test commands, report what ran and on which OS, and identify any remaining hardware checks. Keep measured latency separate from targets. Update the README when an interface or product decision changes.
+
+## Code review before every PR
+
+Run [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) on your branch before you open or update a pull request. It is required, and CI fails a PR whose description lacks the summary. Full details are in [CONTRIBUTING.md](CONTRIBUTING.md#code-review-before-you-open-a-pr).
+
+1. Install the CLI once:
+   ```bash
+   npm install -g @alibaba-group/open-code-review@1.14.14
+   ```
+2. Set up a provider once. Pick one; each needs a model with tool calling.
+   - NVIDIA, the same model the project's CI uses (key from build.nvidia.com):
+     ```bash
+     ocr config set provider nvidia
+     ocr config set custom_providers.nvidia.url https://integrate.api.nvidia.com/v1
+     ocr config set custom_providers.nvidia.protocol openai
+     ocr config set custom_providers.nvidia.model nvidia/nemotron-3-ultra-550b-a55b
+     ocr config set custom_providers.nvidia.extra_body '{"chat_template_kwargs":{"enable_thinking":false}}'
+     ocr config set custom_providers.nvidia.api_key "$NVIDIA_API_KEY"
+     ```
+   - Gemini (key from Google AI Studio):
+     ```bash
+     ocr config set provider gemini
+     ocr config set providers.gemini.api_key "$GEMINI_API_KEY"
+     ocr config set model gemini-3.8-flash
+     ```
+   - No key: use delegation mode in step 3. You review the files OCR lists, with the `open-code-review-delegate` skill in [`.claude/skills`](.claude/skills/README.md).
+3. Review the branch against `main`:
+   ```bash
+   npm run review                  # with a provider from step 2
+   npm run review -- --delegate    # no key: lists files and rules for you to review
+   ```
+4. Fix each finding, or say in the PR why you left it. Re-run after fixes.
+5. Paste the block printed between `<!-- ocr-summary:start -->` and `<!-- ocr-summary:end -->` into the **Open Code Review** section of the PR template, fill in every line, and tick the box.
+
+Report findings honestly. In delegation mode, say that you reviewed your own changes. Never put an API key in a file, command history you commit, or the PR description; keep it in your shell environment or OCR's user config.
