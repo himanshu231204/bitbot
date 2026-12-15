@@ -184,6 +184,12 @@ function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
     media = null; // first, so a close we asked for is never reported as lost
     client?.close();
   };
+  // The channel went away without main closing it: the session cannot go on.
+  const mediaGone = (client: MediaClient) => {
+    if (media !== client) return;
+    media = null;
+    bridge.mediaLost();
+  };
   const openMedia = (port: number, token: string) => {
     closeMedia();
     const client = new MediaClient({
@@ -192,21 +198,13 @@ function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
       canPlay: (taskId) => bridge.canPlay(taskId),
       events: {
         audio: (taskId, pcm) => playSpeech(taskId, pcm),
-        lost: () => {
-          if (media !== client) return;
-          media = null;
-          bridge.mediaLost();
-        },
+        lost: () => mediaGone(client),
         log,
       },
     });
     media = client;
-    client.connect().catch(() => {
-      // connect() logged why. A failure we did not cause ends the session.
-      if (media !== client) return;
-      media = null;
-      bridge.mediaLost();
-    });
+    // connect() logs why it failed; a failure main did not cause ends the session.
+    client.connect().catch(() => mediaGone(client));
   };
 
   const { command, args, cwd } = workerCommand(REPO_ROOT);

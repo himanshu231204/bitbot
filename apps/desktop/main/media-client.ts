@@ -32,7 +32,7 @@ export const MEDIA_HOST = "127.0.0.1";
 /** How long connecting may take before it counts as failed. */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 5000;
 
-/** Mic audio queued but not yet written past this many bytes is dropped instead of queued. */
+/** Mic audio waiting to be written past this many bytes is dropped instead of queued. */
 export const MAX_QUEUED_AUDIO_BYTES = 64 * 1024;
 
 const HEADER_SIZE = 5;
@@ -126,6 +126,8 @@ export class MediaClient {
   private socket: Socket | null = null;
   private status: Status = "new";
   private frameInFlight = false;
+  /** Mic audio bytes handed to the socket and not yet written. Frames are counted apart. */
+  private audioQueued = 0;
   private readonly reader = new RecordReader();
   /** Records refused or dropped since connect, for diagnostics. */
   readonly dropped = { staleAudio: 0, badAudio: 0, frames: 0, micAudio: 0 };
@@ -201,11 +203,17 @@ export class MediaClient {
     if (!this.connected || !this.socket) return false;
     if (!Buffer.isBuffer(pcm) || pcm.length === 0 || pcm.length % 2 !== 0) return false;
     if (pcm.length > MAX_BODY) return false;
-    if (this.socket.writableLength > MAX_QUEUED_AUDIO_BYTES) {
+    // Count only audio, so a large frame being written does not make the mic drop out.
+    const record = encodeRecord(RECORD.AUDIO_IN, pcm);
+    if (this.audioQueued + record.length > MAX_QUEUED_AUDIO_BYTES) {
       this.dropped.micAudio++;
       return false;
     }
-    this.socket.write(encodeRecord(RECORD.AUDIO_IN, pcm));
+    const socket = this.socket;
+    this.audioQueued += record.length;
+    socket.write(record, () => {
+      if (this.socket === socket) this.audioQueued -= record.length;
+    });
     return true;
   }
 
@@ -244,6 +252,7 @@ export class MediaClient {
     const wasConnecting = this.status === "connecting";
     this.status = "closed";
     this.frameInFlight = false;
+    this.audioQueued = 0;
     const socket = this.socket;
     this.socket = null;
     // While connecting, an error settles connect() at once instead of at its timeout.
@@ -282,6 +291,7 @@ export class MediaClient {
     if (this.status !== "open") return;
     this.status = "closed";
     this.frameInFlight = false;
+    this.audioQueued = 0;
     const socket = this.socket;
     this.socket = null;
     socket?.destroy();

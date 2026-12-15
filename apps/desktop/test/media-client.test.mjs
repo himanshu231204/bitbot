@@ -177,6 +177,23 @@ test("bad mic audio and bad frames are refused before anything is sent", async (
   );
 });
 
+test("mic audio is dropped, not queued, past 64 KiB waiting; a big frame does not count", async () => {
+  const { port } = await fakeServer();
+  const { c } = client(port);
+  await c.connect();
+  // A frame far larger than the audio limit is in flight; audio still goes.
+  assert.equal(c.sendFrame("f-big", Buffer.concat([JPEG, Buffer.alloc(512 * 1024)])), true);
+  assert.equal(c.sendAudio(Buffer.alloc(3200)), true);
+  // Fill the audio allowance in one call stack, before any write completes.
+  let sent = 1;
+  while (c.sendAudio(Buffer.alloc(3200))) sent++;
+  assert.equal(sent, Math.floor((64 * 1024) / (3200 + 5)));
+  assert.equal(c.dropped.micAudio, 1);
+  // Once written, the allowance is free again.
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(c.sendAudio(Buffer.alloc(3200)), true);
+});
+
 test("a frame is dropped, not queued, while the previous one is still being written", async () => {
   const { port, state } = await fakeServer();
   const { c } = client(port);
