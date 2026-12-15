@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BitBot · Integrations</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f2;color:#142e28;font:16px/1.5 "DM Sans",Segoe UI,sans-serif}header,main{max-width:940px;margin:auto;padding:26px}header{display:flex;align-items:center;gap:12px;border-bottom:1px solid #ccd8ce}header strong{font-size:22px}header small{margin-left:auto}b.icon{display:grid;place-items:center;width:46px;height:46px;border-radius:13px;background:#d6f4df;color:#234338}h1{font-size:clamp(36px,6vw,58px);letter-spacing:-.065em;line-height:1.08;margin:32px 0 14px}p{margin:6px 0;color:#496057}button,input,select{font:inherit;padding:9px 14px;border:1px solid #b4c8bc;border-radius:9px;background:white;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #29865a}button.primary{background:#164936;color:white;border-color:#164936}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:14px;margin:22px 0}article,dialog{background:#fff;border:1px solid #d3dfd5;border-radius:18px;padding:22px}article{display:flex;align-items:flex-start;flex-direction:column;gap:10px}article h2{margin:0}article button{margin-top:auto}dialog{width:min(420px,94vw)}dialog::backdrop{background:#18382a55}label{display:block;margin:14px 0}label input[type=text],select{display:block;width:100%}.bar{background:#193b30;color:white;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 20px;border-radius:16px}.bar span{flex:1}small{color:#51685b}footer{margin-top:28px}
+</style>
+<header><b class="icon">B</b><strong>BitBot</strong><small>Desktop design preview</small></header>
+<main><h1>Integrations</h1><p>Choose the tools BitBot can use on your behalf.</p><div class="cards" id="cards"></div>
+<footer class="bar"><span id="voice" aria-live="polite">● &nbsp; Voice idle</span><button id="talk">Try voice bar</button><button id="stop">Stop</button></footer>
+<dialog id="panel"><form id="form"><h2 id="title"></h2><p>Demo setup · no live credentials required.</p><label id="accountLabel">Account label<input id="account" type="text" required placeholder="Personal"></label><label id="endpointLabel" hidden>Server URL<input id="endpoint" type="url" placeholder="https://…"></label><fieldset><legend>Allow BitBot to</legend><div id="permissions"></div></fieldset><p id="msg" role="status"></p><p><button class="primary">Save connection</button> <button type="button" id="close">Close</button></p><button type="button" id="remove">Disconnect</button></form></dialog></main>
+<script>
+const byId=id=>document.getElementById(id);
+const tools=[
+ {name:'Gmail',icon:'M',desc:'Read messages and prepare replies.',scopes:['Read messages','Create drafts','Send after review']},
+ {name:'Buffer',icon:'≋',desc:'Prepare posts for your social channels.',scopes:['Read queue','Create drafts','Publish after review']},
+ {name:'Custom MCP',icon:'⌘',desc:'Add a remote server by URL.',scopes:['Discover tools','Use selected read tools']}
+];
+const saved=new Map();let active;
+function render(){
+ const cards=byId('cards');cards.replaceChildren();
+ for(const tool of tools){
+  const item=document.createElement('article');
+  const connection=saved.get(tool.name);
+  for(const [tag,value] of [['b',tool.icon],['h2',tool.name],['p',tool.desc],['small',connection?'Connected · '+connection.account:'Available']]){
+   const node=document.createElement(tag);node.textContent=value;if(tag==='b')node.className='icon';item.append(node);
+  }
+  const action=document.createElement('button');action.textContent=connection?'Manage':'Connect';action.onclick=()=>edit(tool);item.append(action);cards.append(item);
+ }
+}
+function edit(tool){
+ active=tool;const previous=saved.get(tool.name);byId('title').textContent=tool.name;byId('account').value=previous?.account||'';
+ const custom=tool.name==='Custom MCP';byId('endpointLabel').hidden=!custom;byId('endpoint').required=custom;byId('endpoint').value=previous?.endpoint||'';
+ byId('permissions').replaceChildren();for(const scope of tool.scopes){const label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.value=scope;box.checked=previous?.scopes.includes(scope)||false;label.append(box,' '+scope);byId('permissions').append(label)}
+ byId('remove').hidden=!previous;byId('msg').textContent='';byId('panel').showModal();
+}
+byId('form').onsubmit=e=>{e.preventDefault();const scopes=Array.from(byId('permissions').querySelectorAll('input:checked'),el=>el.value);if(!scopes.length){byId('msg').textContent='Select at least one permission.';return}saved.set(active.name,{account:byId('account').value,endpoint:byId('endpoint').value,scopes});byId('panel').close();render()};
+byId('close').onclick=()=>byId('panel').close();
+byId('remove').onclick=()=>{saved.delete(active.name);byId('panel').close();render()};
+byId('talk').onclick=()=>byId('voice').textContent='●   Listening · simulated';
+byId('stop').onclick=()=>byId('voice').textContent='●   Voice idle';
+render();
+</script></html>
