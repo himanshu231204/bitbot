@@ -12,6 +12,7 @@ import {
   desktopCapturer,
   dialog,
   ipcMain,
+  Menu,
   nativeImage,
   screen,
   session,
@@ -554,6 +555,11 @@ if (handleSquirrelEvent(() => app.quit())) {
     contents.on("will-attach-webview", (event) => event.preventDefault());
   });
   app.whenReady().then(() => {
+    // Electron's default menu binds Ctrl+M to Window > Minimize on Windows and
+    // Linux, which would swallow the bar's Mute shortcut (ui-spec). The bar has
+    // no menu of its own, and text fields keep their edit shortcuts without one.
+    // macOS keeps its menu: there Minimize is Cmd+M, and Edit needs the menu.
+    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
     let window: BrowserWindow | null = null;
     const mic = new MicSession((state) => {
       if (window && !window.isDestroyed()) {

@@ -38,6 +38,7 @@ let onStateCb: ((s: string) => void) | null;
 let onMicStatusCb: ((s: { state: string; to: string }) => void) | null;
 let onScreenSharingCb: ((s: string | null) => void) | null;
 let onTranscriptCb: ((e: any) => void) | null;
+let onSpeechAudioCb: ((e: any) => void) | null;
 
 function makeBitbot(): BitBot {
   return {
@@ -69,7 +70,10 @@ function makeBitbot(): BitBot {
       return vi.fn();
     }),
     onSpeech: vi.fn(() => vi.fn()),
-    onSpeechAudio: vi.fn(() => vi.fn()),
+    onSpeechAudio: vi.fn((cb) => {
+      onSpeechAudioCb = cb;
+      return vi.fn();
+    }),
     onDiagram: vi.fn(() => vi.fn()),
     onError: vi.fn(() => vi.fn()),
   };
@@ -79,6 +83,7 @@ const actState = (s: string) => act(() => onStateCb!(s));
 const actMic = (s: { state: string; to: string }) => act(() => onMicStatusCb!(s));
 const actSharing = (s: string | null) => act(() => onScreenSharingCb!(s));
 const actTranscript = (e: any) => act(() => onTranscriptCb!(e));
+const actSpeechAudio = (e: any) => act(() => onSpeechAudioCb!(e));
 
 beforeEach(() => {
   bitbot = makeBitbot();
@@ -86,11 +91,13 @@ beforeEach(() => {
   onMicStatusCb = null;
   onScreenSharingCb = null;
   onTranscriptCb = null;
+  onSpeechAudioCb = null;
   (window as any).bitbot = bitbot;
   vi.spyOn(performance, "now").mockImplementation(() => 0);
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -119,7 +126,7 @@ test("Start then End toggles session and input state", () => {
   expect(screen.getByRole("button", { name: /Start session/ })).toBeInTheDocument();
 });
 
-test("Stop is enabled only while a task is running", () => {
+test("Stop is enabled while a task is running", () => {
   render(<Bar />);
   actState("listening");
   expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
@@ -218,6 +225,75 @@ test("Ctrl+M mutes, but not while focused in the request box", () => {
   bitbot.setMuted.mockClear();
   const input = screen.getByLabelText(/Type a request/);
   act(() => input.focus());
+  fireEvent.keyDown(window, { key: "m", ctrlKey: true });
+  expect(bitbot.setMuted).not.toHaveBeenCalled();
+});
+
+test("Stop stays enabled while BitBot is still speaking after the task ends", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  render(<Bar />);
+  actState("working");
+  // One second of 24 kHz 16-bit mono speech.
+  actSpeechAudio({ kind: "chunk", taskId: "t-1", pcm: new Uint8Array(48000) });
+  actState("listening");
+  const stop = screen.getByRole("button", { name: /Stop/ });
+  expect(stop).not.toBeDisabled();
+  fireEvent.click(stop);
+  expect(bitbot.stopTask).toHaveBeenCalledTimes(1);
+  act(() => vi.advanceTimersByTime(1500));
+  expect(stop).toBeDisabled();
+});
+
+test("Stop is disabled once speech is flushed", () => {
+  render(<Bar />);
+  actState("working");
+  actSpeechAudio({ kind: "chunk", taskId: "t-1", pcm: new Uint8Array(48000) });
+  actState("listening");
+  actSpeechAudio({ kind: "flush" });
+  expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
+});
+
+test("Transcript: partials are replaced in place by later partials and the final", () => {
+  render(<Bar />);
+  actTranscript({ taskId: "t-1", role: "user", text: "Draw", final: false });
+  actTranscript({ taskId: "t-1", role: "user", text: "Draw the", final: false });
+  actTranscript({ taskId: "t-1", role: "user", text: "Draw the flow", final: true });
+  const lines = screen.getByRole("region", { name: "Transcript" }).querySelectorAll("p");
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toHaveTextContent("You: Draw the flow");
+  expect(lines[0]).toHaveAttribute("data-final", "true");
+});
+
+test("Transcript: cleared when a new session starts", () => {
+  render(<Bar />);
+  actTranscript({ taskId: "t-1", role: "user", text: "Draw the flow", final: true });
+  expect(screen.getByText(/You: Draw the flow/)).toBeInTheDocument();
+  actState("starting");
+  expect(screen.queryByText(/You: Draw the flow/)).not.toBeInTheDocument();
+});
+
+test("Ctrl+M still works after clicking a bar button", () => {
+  render(<Bar />);
+  const session = screen.getByRole("button", { name: /Start session/ });
+  act(() => session.focus());
+  fireEvent.click(session);
+  actState("listening");
+  actMic({ state: "live", to: "local" });
+  expect(document.activeElement).toBe(session);
+  fireEvent.keyDown(window, { key: "m", ctrlKey: true });
+  expect(bitbot.setMuted).toHaveBeenCalledWith(true);
+});
+
+test("Ctrl+M works with Caps Lock or Shift", () => {
+  render(<Bar />);
+  actState("listening");
+  actMic({ state: "live", to: "local" });
+  fireEvent.keyDown(window, { key: "M", code: "KeyM", ctrlKey: true });
+  expect(bitbot.setMuted).toHaveBeenCalledWith(true);
+});
+
+test("Ctrl+M does nothing while the mic is off", () => {
+  render(<Bar />);
   fireEvent.keyDown(window, { key: "m", ctrlKey: true });
   expect(bitbot.setMuted).not.toHaveBeenCalled();
 });

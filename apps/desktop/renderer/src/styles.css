@@ -71,6 +71,13 @@
   }
 }
 
+@layer components {
+  /* A partial transcript line is still being heard: dim it (ui-spec). */
+  .transcript__partial {
+    @apply text-muted-foreground italic;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
