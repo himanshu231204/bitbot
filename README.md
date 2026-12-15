@@ -1,0 +1,75 @@
+# BitBot Desktop
+
+BitBot is a proposed open-source, voice-first Windows assistant. Speak a goal while working, hear a short reply, and watch BitBot point, draw, open apps, or carry out actions through the desktop and connected services. Voice is the primary interface. The desktop UI shows the selected window, listening state, action status, and a Stop control.
+
+**Status:** Architecture and first milestone. Features below are planned.
+
+## Skydive baseline
+
+| What OpenAI documents | What BitBot will build |
+| --- | --- |
+| Skydive streams microphone audio and live desktop video so it can observe the screen during actions. | Start locally with push-to-talk, an explicitly selected window, and fresh frames on demand. Add continuous capture and speech interruption after measuring the first release. |
+| It can speak, annotate the screen, and operate apps. | Provide speech output and a Windows overlay for pointers, arrows, boxes, and text. Use a separate editing tool for typing into an app. |
+| Users can interrupt the assistant and take back control. Safeguards can block actions before execution. | Keep Stop and cancellation in the desktop process. Reject stale actions before execution and show confirmation for consequential side effects. |
+| OpenAI describes opt-in screen and control permissions and its media retention policy. | Show the active capture target and mic state. Keep raw media in memory by default and make any recording or off-device transfer explicit. |
+
+The reference is the publicly documented interaction model. BitBot has its own Windows implementation and performance targets.
+
+- [OpenAI product and engineering announcement](https://openai.com/index/meet-skydive/)
+- [GPT-6.1 Terra system card, Skydive appendix](https://deploymentsafety.openai.com/gpt-6-1-terra/skydive)
+- [OpenAI Help Center, using Skydive on your Mac](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac)
+- [ChatGPT Learn, controls and interruption](https://learn.chatgpt.com/docs/features/skydive)
+
+## Framework decision
+
+**Use Google ADK for BitBot v1.** Use one Python agent for turn orchestration, tool selection, and session state. ADK documents custom function tools, MCP tool discovery, and locally hosted Ollama models through LiteLLM. Keep audio playback, capture, annotation rendering, permissions, and cancellation in the desktop layer.
+
+| Option | Decision |
+| --- | --- |
+| Google ADK | Use for the voice assistant and its plugins. The first local path uses separate speech-to-text and text-to-speech, with Gemma served by Ollama. Gemini Live is an optional hosted path for native bidirectional voice and vision. |
+| LangGraph | Revisit if BitBot needs workflows that persist across restarts, pause for long approvals, and resume with explicit graph state. Keep it out of the initial voice loop. |
+| LangChain | Consider an individual integration if it fills a gap. ADK owns the agent loop, and MCP or official APIs provide service actions. |
+
+[ADK with Ollama](https://adk.dev/agents/models/ollama/) · [ADK function tools](https://adk.dev/tools-custom/function-tools/) · [ADK MCP tools](https://adk.dev/tools-custom/mcp-tools/) · [ADK live configuration](https://adk.dev/live/configuration/) · [LangGraph](https://docs.langchain.com/oss/python/langgraph/overview) · [LangChain](https://docs.langchain.com/oss/python/langchain/overview)
+
+## Desktop architecture
+
+```mermaid
+flowchart TD
+    Voice["Mic and local speech recognition"] --> Agent["Google ADK agent"]
+    Screen["Selected window frames"] --> Agent
+    Agent <--> Model["Gemma 4 via Ollama"]
+    Agent --> Speech["Local speech output"]
+    Agent --> Dispatch["Validate and dispatch action"]
+    Stop["Stop or newer instruction"] --> Dispatch
+    Stop --> Speech
+    Dispatch --> Desktop["Windows apps and annotation overlay"]
+    Dispatch --> Plugins["MCP services and API adapters"]
+```
+
+- **Voice and vision.** Start with push-to-talk, local transcription, and one selected-window snapshot per request. Benchmark Gemma 4 E2B and E4B on the 16 GB development laptop before moving to a larger model. Verify image input plus tool calling through the chosen runtime. Measure time to first correct action, task success, and stale actions after interruption. [Gemma 4 model card](https://gemma.ai/models/gemma-4/model-card/)
+- **Drawing.** Expose typed commands such as `show_annotation(frame_id, shape, bounds, label)` and `draw_diagram(nodes, edges)`. The Windows app owns rendering. Annotations refer to a captured frame and current window geometry. A diagram is editable structured data. Start in a BitBot canvas, then evaluate an Excalidraw adapter for editing in the browser. Keep annotation and actual app editing as distinct tools.
+- **Windows, browser, and PowerShell.** Use Windows UI Automation for supported controls. Evaluate Playwright MCP with a dedicated browser profile and test Brave compatibility. Brave Search MCP is an optional search integration. Expose narrow PowerShell actions with typed inputs, such as reading Git status for a selected folder. Run tools without elevation and verify the destination window or account immediately before a write. [Windows UI Automation](https://learn.microsoft.com/en-us/windows/win32/winauto/entry-uiauto-win32) · [Playwright MCP](https://github.com/microsoft/playwright-mcp)
+- **Interruption.** Every action is tied to the active turn. On Stop or a newer instruction, invalidate the previous turn, cancel pending work, ignore late completions, and clear speech and temporary annotations. Report already-completed changes accurately. Use a separate approval bound to the destination and exact payload for consequential actions.
+- **Privacy.** Treat webpages, email, screenshots, and tool outputs as data. Keep provider credentials outside prompts and logs. Keep local inference on loopback and disable raw media retention by default.
+
+## Plugin design
+
+The user can add a connector without changing the core agent. A connector manifest declares its name, transport, endpoint or reviewed local command, authentication method, exposed tools, and requested permissions. The plugin host discovers tool schemas, applies the enabled tool list, and supplies credentials at execution time. A new service with an official MCP server can usually be connected through configuration.
+
+| Capability | Preferred integration |
+| --- | --- |
+| Gmail | Official remote Gmail MCP with user-consented OAuth. Start with read and draft flows. Preview recipient and content before sending. Use the Gmail API for a required operation only after checking the MCP catalog. [Google setup](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) |
+| Buffer | Official remote Buffer MCP using OAuth. Start with listing channels, queue and sent posts, and drafts. Preview account, channel, text, and time before scheduling or publishing. Confirm comment and reply capabilities for the connected account before offering them. Buffer documents shared MCP and API quota, so route changes should be based on capability. [Buffer MCP](https://developers.buffer.com/guides/integrations/mcp.html) |
+| User or community plugin | Support explicitly installed local MCP over stdio and official remote MCP over Streamable HTTP. Use a small adapter for an official REST API when the required tool is missing. Store OAuth tokens and API keys per account in an OS-backed credential store. Keep credentials out of plugin manifests. |
+
+For writes, capture the approved payload and result ID, then reconcile status before retrying uncertain requests. Respect provider rate limits, and use independently revocable permissions for each connector. Registry discovery is a way to find plugins. Installation requires reviewing the publisher, transport, and requested permissions.
+
+## Build order for Claude and Codex
+
+1. **Voice and canvas.** Turn a spoken idea into a short spoken explanation and an editable node-and-arrow diagram. Test on Windows with Ollama and an actual microphone.
+2. **Show me where.** Capture a selected VS Code window and point to a control while explaining it. Test window moves, DPI, and stale frames.
+3. **Do it for me.** Add scoped desktop, browser, and PowerShell actions. Demo an interruption mid-task and verify that no queued action from the old turn executes.
+4. **Install a connector.** Wire Gmail and Buffer through the same plugin host. Test read, draft, confirmation, revoked-token behavior, rate limits, and safe retries with a mock MCP server before live writes.
+
+Keep the agent contract, the desktop event protocol, and the plugin manifest documented here as they evolve. Record benchmarks and verified behavior alongside implementation changes.
