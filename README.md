@@ -13,7 +13,7 @@ Reviewed 15 December 2026. Skydive is the macOS interaction reference. The Windo
 | Area | Published Skydive behavior | BitBot implementation and acceptance check |
 | --- | --- | --- |
 | Session | A shortcut opens the controls. Screen access, app control and microphone access are granted separately. Users can mute the mic and type. | Show capture target, listening state and Stop in the Electron bar. Test typed guidance with mic access denied, and pointing with control permission disabled. |
-| Perception during actions | The model receives desktop video continuously and spoken input as streaming audio tokens. It can observe a change while an action is running. | First milestone uses local transcription and selected-window frames. For continuous mode, timestamp both streams, discard superseded frames and observe updates while tools run. Move the target during a pending action and verify BitBot finds it again before clicking. |
+| Perception during actions | The model receives desktop video continuously and spoken input as streaming audio tokens. It can observe a change while an action is running. | BitBot works the same way from the first milestone. Selected-window frames and microphone audio stream for the whole session, including while an action runs. Both streams share one timestamp clock, and superseded frames are dropped. See [Continuous loop](#continuous-loop). Move the target during a pending action and verify BitBot finds it again before clicking. |
 | Early action and steering | Users can switch between speech and text. Skydive can start the first step while the rest of a request is still being spoken. | Keep the local listener active during work. A complete “open Brave” clause can launch Brave while the user describes the destination. An incomplete phrase can prepare a tool. Test a spoken correction during launch and a typed correction during playback. |
 | Guidance and editing | Skydive can point, draw and display text over apps, clear annotations, or operate controls when asked. | “Show me Play” highlights the control without activating it. “Play it” clicks and verifies playback. “Clear that” removes the overlay. For editable drawings, write the shapes into the document and speak the explanation. |
 | Visible actions and takeover | Action speed is adjustable independently of model speed. Physical input can pause work and control can resume afterward. Stop ends the current task. | Offer a followable cursor speed and a fast setting. Yield on physical input. A local Stop button or double Escape within one second cancels the task. Reject its pending clicks, speech and retries even after the user stops moving. See the YouTube-to-X test below. |
@@ -21,12 +21,28 @@ Reviewed 15 December 2026. Skydive is the macOS interaction reference. The Windo
 | Privacy | OpenAI describes zero retention of raw session media and possible retention of text or action records for flagged events. | Keep capture in memory by default. Expose the scope before any off-device transfer. Inspect normal logs and crash diagnostics after a test session for audio, screenshots and sensitive draft text. |
 | Speed and success | OpenAI measures both response to a screen change and complete task time. App rendering and network waits still affect completion. | On the target Windows laptop, record screen-change-to-correct-action latency, full task time, task success and stale clicks. Report cold and warm results separately. |
 
-**Integration sequence.** First ship the selected-window controller and pass the interruption tests below. Then add concurrent screen and speech input behind the same controller. Verify that a mid-action screen change, a voice correction and physical takeover each affect the next dispatch before calling the experience real-time. The streaming implementation and performance on Windows require end-to-end validation.
+**Integration sequence.** Build the selected-window controller on the continuous loop from the start, so screen and speech never pause while an action runs. Pass the interruption tests below. Verify that a mid-action screen change, a voice correction and physical takeover each affect the next dispatch before calling the experience real-time. The streaming implementation and performance on Windows require end-to-end validation.
 
 - [OpenAI product and engineering announcement](https://openai.com/index/meet-skydive/)
 - [GPT-6.1 Terra system card, Skydive appendix](https://deploymentsafety.openai.com/gpt-6-1-terra/skydive)
 - [OpenAI Help Center, using Skydive on your Mac](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac)
 - [ChatGPT Learn, controls and interruption](https://learn.chatgpt.com/docs/features/skydive)
+
+## Continuous loop
+
+BitBot follows the Skydive interaction model. Live video and live audio stream for the whole session, and the model acts while both streams keep running. Three lanes run in parallel on one monotonic clock.
+
+| Lane | What runs | Owner |
+| --- | --- | --- |
+| Live video | Capture the selected window at a steady rate and on every meaningful change. Keep a short in-memory ring of timestamped frames with IDs. Send the worker only the newest frame and drop superseded ones. Capture continues while actions run. | Electron main |
+| Live audio | Keep the mic open for the session, with mute and typed input in the same lane. Voice activity detection feeds streaming speech recognition, which emits timestamped partial and committed transcript segments. Listening continues while BitBot speaks or acts, so the user can barge in. | Electron main captures, worker transcribes |
+| Model | Take repeated decision steps. Each step reads the newest frame, transcript since the previous step, and the state of running actions, then proposes at most one action. A step starts on committed speech, a meaningful screen change, an action result, or a short tick while a task is active. The next step sees the result of the previous action in the live frames. | Worker proposes, Electron main dispatches |
+
+- **Acting while listening.** A complete clause such as “open Brave” can dispatch while the user is still describing the destination. Partial transcripts may only prepare work. A dispatch waits for a committed clause.
+- **Corrections.** A newer instruction or Stop advances the task epoch. Electron main rejects any proposal from an older epoch, and any proposal based on a frame whose target has moved or disappeared.
+- **Gap from Skydive.** Skydive's model consumes streaming audio tokens and desktop video directly. Gemma 4 through Ollama is called per step, so BitBot samples frames and transcript segments into each step. The user-facing behavior should match. Latency and how quickly BitBot notices a change must be measured on the target laptop. Gemini Live is the optional hosted path with native bidirectional audio and video streaming.
+- **Resource limits.** Frame rate, image resolution and step rate are configuration values. Benchmark them on the 16 GB laptop and record what keeps the model warm without falling behind the streams. When the model falls behind, skip to the newest frame. Never queue stale frames.
+- **Contract.** The desktop–worker protocol carries stream events (frame references, transcript segments with timestamps), action proposals that name the frame and epoch they were based on, and cancellation. Frames stay in memory and are passed by reference over a local channel, not embedded in stdout messages.
 
 ## Framework decision
 
@@ -55,7 +71,7 @@ flowchart TD
     Dispatch --> Plugins["MCP services and API adapters"]
 ```
 
-- **Voice and vision.** Start with push-to-talk, local transcription, and one selected-window snapshot per request. Benchmark Gemma 4 E2B and E4B on the 16 GB development laptop before moving to a larger model. Verify image input plus tool calling through the chosen runtime. Measure time to first correct action, task success, and stale actions after interruption. [Gemma 4 model card](https://gemma.ai/models/gemma-4/model-card/)
+- **Voice and vision.** Stream the selected window and the open microphone continuously, as described in [Continuous loop](#continuous-loop). Push-to-talk stays available as a setting. Benchmark Gemma 4 E2B and E4B on the 16 GB development laptop before moving to a larger model. Verify image input plus tool calling through the chosen runtime. Measure time to first correct action, task success, and stale actions after interruption. [Gemma 4 model card](https://gemma.ai/models/gemma-4/model-card/)
 - **Drawing.** Expose typed commands such as `show_annotation(frame_id, shape, bounds, label)` and `draw_diagram(nodes, edges)`. The Windows app owns rendering. Annotations refer to a captured frame and current window geometry. A diagram is editable structured data. Start in a BitBot canvas, then evaluate an Excalidraw adapter for editing in the browser. Keep annotation and actual app editing as distinct tools.
 - **Windows, browser, and PowerShell.** Use Windows UI Automation for supported controls. Evaluate Playwright MCP with a dedicated browser profile and test Brave compatibility. Brave Search MCP is an optional search integration. Expose narrow PowerShell actions with typed inputs, such as reading Git status for a selected folder. Run tools without elevation and verify the destination window or account immediately before a write. [Windows UI Automation](https://learn.microsoft.com/en-us/windows/win32/winauto/entry-uiauto-win32) · [Playwright MCP](https://github.com/microsoft/playwright-mcp)
 - **Interruption.** Every action is tied to the active turn. On Stop or a newer instruction, invalidate the previous turn, cancel pending work, ignore late completions, and clear speech and temporary annotations. Report already-completed changes accurately. Use a separate approval bound to the destination and exact payload for consequential actions.
@@ -79,9 +95,9 @@ Skydive is the interaction baseline. OpenAI streams audio and screen video while
 
 | Path | Local implementation |
 | --- | --- |
-| Listen | Capture mic audio with push-to-talk or voice activity detection. Benchmark Moonshine streaming for English. Benchmark multilingual faster-whisper on short chunks for Hindi/Hinglish before choosing a default. Moonshine documentation lists Hindi for TTS, while its current ASR list does not include Hindi. |
+| Listen | Keep the mic open for the session and segment speech with voice activity detection. Push-to-talk is an optional setting. Benchmark Moonshine streaming for English. Benchmark multilingual faster-whisper on short chunks for Hindi/Hinglish before choosing a default. Moonshine documentation lists Hindi for TTS, while its current ASR list does not include Hindi. |
 | Common actions | Route unambiguous, complete commands to validated Windows or browser tools. Examples include opening Calculator and reading the current tab title. Partial transcripts can warm models or prepare a lookup, while execution waits for a committed intent. Keep policy checks and approvals in this path. |
-| Reason and observe | Use ADK with a warm local Gemma 4 E2B through Ollama. Feed selected-window screenshots on demand or after a meaningful window change. Prefer accessibility state for known controls. Benchmark E4B on the same fixtures when the baseline misses an intent or screen target. Keep at most one large reasoning model active until measured memory headroom supports more. |
+| Reason and observe | Use ADK with a warm local Gemma 4 E2B through Ollama. Feed the newest frame from the live selected-window stream into each decision step. Prefer accessibility state for known controls. Benchmark E4B on the same fixtures when the baseline misses an intent or screen target. Keep at most one large reasoning model active until measured memory headroom supports more. |
 | Speak and interrupt | Play the first complete response phrase using local TTS while later phrases generate. Evaluate Moonshine TTS for Hindi and Pocket TTS for English. Stop playback and invalidate pending actions locally on interruption. Revalidate the window and turn before dispatch. |
 | Experimental full duplex | Test Moshi as an optional audio layer on suitable hardware. Its authors report low latency on an L4 GPU. It does not supply BitBot's screen understanding or action execution. Compare on the target laptop before considering it for the default installer. |
 
@@ -137,11 +153,11 @@ Run the contract checks with `npm test` and `python -m unittest discover -s test
 
 ## Implementation handoff
 
-**First PR — speak an idea and edit the resulting diagram.** An English or Hinglish utterance such as “Mic se model tak ka flow draw karo” produces a canvas with editable nodes and edges, plus a short spoken explanation. The user can move a node and interrupt the explanation. Browser control and publishing belong to later milestones in the build order above.
+**First PR — speak an idea and edit the resulting diagram.** An English or Hinglish utterance such as “Mic se model tak ka flow draw karo” produces a canvas with editable nodes and edges, plus a short spoken explanation. Mic and window capture stay live throughout. The user can keep talking while the diagram is drawn, correct it mid-explanation (“Ollama ko beech mein rakho”), move a node and interrupt the explanation. Browser control and publishing belong to later milestones in the build order above.
 
 | Contributor | First deliverable |
 | --- | --- |
-| Desktop track (suggested for Codex) | Build the TypeScript/Electron window, push-to-talk and Stop controls, editable canvas and typed preload bridge. Exercise the full interaction with a deterministic fake worker. |
+| Desktop track (suggested for Codex) | Build the TypeScript/Electron window, live window and mic capture, mute and Stop controls, editable canvas and typed preload bridge. Exercise the full interaction with a deterministic fake worker. |
 | Agent track (suggested for Claude) | Build the Python worker with a fixture transcript, then plug in local speech recognition, ADK/Ollama reasoning and a local speech output adapter. Return diagram data and an explanation for the desktop to validate. |
 | Integration | Agree on one versioned message schema in the first change, then run both tracks against its fixtures. A single contributor can take both tracks sequentially. |
 
