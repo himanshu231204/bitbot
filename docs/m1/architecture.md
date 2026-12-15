@@ -19,7 +19,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | Main | `main/` | Worker lifecycle, the active task, Stop, every check on worker proposals, the API key, screen and mic capture permissions, window creation | Trust anything the renderer or worker sends without checking it |
 | Preload | `preload/` | The `window.bitbot` API, built with `contextBridge`. One function per allowed action | Expose `ipcRenderer`, Node APIs or a generic `send(channel, ...)` |
-| Renderer | `renderer/` | The bar, the canvas, local editing of nodes. Displays what main tells it | Talk to the worker, hold the API key, load remote content |
+| Renderer | `renderer/` | The bar, the canvas, local editing of nodes, in React ([UI stack](ui-stack.md)). Displays what main tells it | Talk to the worker, hold the API key, load remote content |
 | Worker | `workers/agent` | The Gemini Live session, transcripts, speech, tool calls turned into proposals | Apply anything to the desktop itself |
 
 ## Security rules
@@ -90,7 +90,7 @@ stateDiagram-v2
 apps/desktop/
   main/        main process (TypeScript → dist/main, CommonJS)
   preload/     preload script (→ dist/preload, CommonJS, only requires electron)
-  renderer/    bar and canvas UI (→ dist/renderer, ES modules)
+  renderer/    bar and canvas UI: React + Vite + Tailwind + shadcn/ui (→ dist/renderer)
   overlay/     M2 pointer and drawing overlay (empty in M1)
   shared/      types and channel names shared by all three
   scripts/     build helpers

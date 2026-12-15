@@ -31,11 +31,21 @@ test("sandboxed preload loads no local modules at run time", () => {
   assert.deepEqual(required, ["electron"]);
 });
 
-test("the renderer page has no inline scripts or styles", () => {
-  const html = read("renderer/index.html");
-  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/);
-  assert.doesNotMatch(html, /\sstyle="/);
-  assert.doesNotMatch(html, /\son[a-z]+="/);
+test("the renderer page has no inline scripts or styles, before or after the build", () => {
+  for (const file of ["renderer/index.html", "dist/renderer/index.html"]) {
+    const html = read(file);
+    assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, file);
+    assert.doesNotMatch(html, /<style[\s>]/, file);
+    assert.doesNotMatch(html, /\sstyle="/, file);
+    assert.doesNotMatch(html, /\son[a-z]+="/, file);
+  }
+});
+
+test("the built renderer loads only local files", () => {
+  const html = read("dist/renderer/index.html");
+  for (const [, url] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
+    assert.match(url, /^\.\//, `${url} is not a relative local path`);
+  }
 });
 
 test("icons the app and installer need are in the build", () => {

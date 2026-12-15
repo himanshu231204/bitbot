@@ -31,7 +31,7 @@ Set `BITBOT_SMOKE_SCREENSHOT=<path.png>` with `npm run smoke` to save a picture 
 | --- | --- |
 | `main/` | Main process: windows, security, IPC handlers. Later: worker bridge, task state, capture |
 | `preload/` | The `window.bitbot` API. CommonJS, may only require `electron` |
-| `renderer/` | Bar UI (HTML, CSS, TypeScript as ES modules) |
+| `renderer/` | Bar UI in React, built by Vite with Tailwind and shadcn/ui components ([UI stack](../../docs/m1/ui-stack.md)) |
 | `overlay/` | M2 pointer and drawing overlay |
 | `shared/` | Channel names and types used by all three |
 | `scripts/` | Build helpers |

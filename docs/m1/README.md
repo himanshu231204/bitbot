@@ -8,6 +8,7 @@ Read these before you pick an M1 issue:
 | --- | --- |
 | [Desktop architecture](architecture.md) | Anything in `apps/desktop`: process model, security rules, IPC, task state, worker lifecycle |
 | [Bar and canvas UI spec](ui-spec.md) | The bar (#14), the canvas (#15), keyboard and accessibility |
+| [UI stack](ui-stack.md) | Which open-source React tools we use, their licenses, and how to add a component |
 | [Media channel guide](media-channel.md) | The media client (#10), screen capture (#11), mic (#12), playback (#13) |
 | [M1 test plan](test-plan.md) | Any PR: which automated tests to add, and the Windows manual checklist |
 

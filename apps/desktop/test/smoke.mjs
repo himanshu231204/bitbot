@@ -25,6 +25,8 @@ const shown = JSON.parse(line.slice("BITBOT_SMOKE ".length));
 const problems = [];
 if (!/^BitBot \d+\.\d+\.\d+ · Electron /.test(shown.about ?? "")) problems.push(`bridge did not answer: ${shown.about}`);
 if (shown.nodeVisible) problems.push("Node is visible in the renderer");
+if (shown.background !== "rgb(11, 18, 16)") problems.push(`stylesheet not applied (body background ${shown.background})`);
+for (const v of shown.cspViolations ?? []) problems.push(`CSP violation: ${v}`);
 if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);

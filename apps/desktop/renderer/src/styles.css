@@ -1,0 +1,81 @@
+/* BitBot bar. Tailwind v4 + shadcn/ui tokens, set to the mascot's colours.
+ * See docs/m1/ui-spec.md. Change tokens here, not in components. */
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Segoe UI", system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-mint: var(--mint);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+/* BitBot is dark only for now. */
+:root {
+  color-scheme: dark;
+  --radius: 0.625rem;
+  --background: #0b1210;
+  --foreground: #e8f3ef;
+  --card: #121c19;
+  --card-foreground: #e8f3ef;
+  --popover: #121c19;
+  --popover-foreground: #e8f3ef;
+  --primary: #6ef0b4;
+  --primary-foreground: #0b1210;
+  --secondary: #1a2723;
+  --secondary-foreground: #e8f3ef;
+  --muted: #1a2723;
+  --muted-foreground: #9db3ab;
+  --accent: #1f2f2a;
+  --accent-foreground: #e8f3ef;
+  --destructive: #ff6b6b;
+  --border: #22322d;
+  --input: #2a3d37;
+  --ring: #6ef0b4;
+  --mint: #6ef0b4;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    @apply h-full;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

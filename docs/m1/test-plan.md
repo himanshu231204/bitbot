@@ -23,7 +23,7 @@ On Linux without a display, run the smoke test as `xvfb-run -a npm run smoke -w 
 | --- | --- | --- | --- |
 | Security settings | Sandbox, context isolation, CSP, navigation and permission rules | `apps/desktop/test/security.test.mjs` | Done |
 | Preload bridge | Preload only requires `electron`; channel names match | `apps/desktop/test/bridge.test.mjs` | Done |
-| App launch | The bar loads, shows the version, Node is not visible to the page | `apps/desktop/test/smoke.mjs` | Done |
+| App launch | The bar loads with its stylesheet, shows the version, Node is not visible to the page, and no CSP violation is logged | `apps/desktop/test/smoke.mjs` | Done |
 | Worker bridge | Main starts the fake worker, waits for `ready`, sends a request and gets `complete` | #9 | To do |
 | Stale results | After Stop or a newer request, a late `diagram_proposal`, `speech` or `AUDIO_OUT` from the old task never reaches the renderer or speaker | #9, #13, #16 | To do |
 | Invalid diagram | An edge to a missing node is rejected with `tool_result ok:false`, a recoverable error shows, the previous diagram stays | #9, #15 | To do |

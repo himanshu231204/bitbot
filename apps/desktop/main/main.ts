@@ -58,6 +58,12 @@ function createBar(): BrowserWindow {
  * bridge, then quit. Proves main, preload and renderer start together.
  */
 function runSmokeTest(win: BrowserWindow): void {
+  // Chromium reports blocked scripts and styles as console messages.
+  const cspViolations: string[] = [];
+  win.webContents.on("console-message", (event) => {
+    const message = (event as { message?: string }).message ?? "";
+    if (message.includes("Content Security Policy")) cspViolations.push(message);
+  });
   win.webContents.once("did-finish-load", async () => {
     let code = 1;
     try {
@@ -66,8 +72,10 @@ function runSmokeTest(win: BrowserWindow): void {
           about: document.getElementById("about").textContent,
           status: document.getElementById("status").textContent,
           nodeVisible: typeof require !== "undefined" || typeof process !== "undefined",
+          background: getComputedStyle(document.body).backgroundColor,
         }), 500))`,
       );
+      shown.cspViolations = cspViolations;
       const shot = process.env.BITBOT_SMOKE_SCREENSHOT;
       if (shot) writeFileSync(shot, (await win.webContents.capturePage()).toPNG());
       console.log(`BITBOT_SMOKE ${JSON.stringify(shown)}`);

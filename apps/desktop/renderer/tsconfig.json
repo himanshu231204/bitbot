@@ -1,18 +1,19 @@
 {
-  // The sandboxed renderer: browser code only, no Node types.
+  // The sandboxed renderer: React in the browser, no Node types.
+  // Vite builds it; this file is for type-checking and editor support.
   "compilerOptions": {
     "module": "esnext",
     "moduleResolution": "bundler",
     "target": "es2023",
     "lib": ["es2023", "dom", "dom.iterable"],
-    "types": [],
-    "rootDir": "..",
-    "outDir": "../dist",
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "paths": { "@/*": ["./src/*"] },
+    "noEmit": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "isolatedModules": true,
-    "skipLibCheck": true,
-    "sourceMap": true
+    "skipLibCheck": true
   },
-  "include": ["*.ts", "../shared/ipc.ts"]
+  "include": ["src", "../shared/ipc.ts"]
 }

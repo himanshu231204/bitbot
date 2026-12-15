@@ -1,6 +1,6 @@
 # Bar and canvas UI spec (M1)
 
-This is the behaviour contributors build against for the bar (#14) and the canvas (#15). Colours and sizes are already in `apps/desktop/renderer/styles.css`. A screenshot of the scaffold is in the PR that added this page. A Figma file is not required: change this page in your PR when the design changes.
+This is the behaviour contributors build against for the bar (#14) and the canvas (#15). Colours are already in `apps/desktop/renderer/src/styles.css`. Components come from shadcn/ui and the other open-source tools in [ui-stack.md](ui-stack.md). A screenshot of the scaffold is in the PR that added this page. A Figma file is not required: change this page in your PR when the design changes.
 
 ## The bar
 
@@ -36,7 +36,7 @@ Rules:
 
 ## The canvas
 
-Opens next to the bar when a `diagram` arrives, in its own window or a panel (implementer's choice, note it in the PR).
+Opens next to the bar when a `diagram` arrives, in its own window or a panel (implementer's choice, note it in the PR). Build it with React Flow (`@xyflow/react`), which handles dragging and keeps edges attached.
 
 - Nodes are rounded boxes with a label; edges are arrows. Layout comes from the diagram's positions; if a node has none, place it left-to-right in input order.
 - The user can drag nodes. Edges stay attached to their nodes while dragging and after drop.
@@ -61,7 +61,7 @@ A single Esc does nothing, so it can't stop a task by accident.
 ## Accessibility
 
 - Every control has a visible label or `aria-label`, and a visible focus ring (`:focus-visible`).
-- Text contrast is at least 4.5:1 on the panel colour. The colours in `styles.css` meet this; check new ones.
+- Text contrast is at least 4.5:1 on the panel colour. The colours in `styles.css` meet this, including the button fills; check new ones.
 - Status changes are announced through `#status`. Don't announce every partial transcript, only final ones.
 - Respect `prefers-reduced-motion`: no animated pointer trails or pulsing when it is set.
 - The UI works at 100%, 150% and 200% Windows display scaling.
@@ -72,13 +72,14 @@ From the mascot (`assets/bitbot-logo.png`):
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--bg` | `#0b1210` | Window background |
-| `--panel` | `#121c19` | Bar and canvas panels |
-| `--line` | `#22322d` | Borders, edges |
-| `--text` | `#e8f3ef` | Main text |
-| `--muted` | `#9db3ab` | Secondary text |
-| `--mint` | `#6ef0b4` | Focus ring, sharing dot, selected node |
-| `--green` | `#149a5a` | Button hover border. As a fill, put `--bg` text on it (5.2:1), not `--text` (3.2:1) |
-| `--danger` | `#ff6b6b` | Stop, errors |
+| `--background` | `#0b1210` | Window background |
+| `--card` | `#121c19` | Bar and canvas panels |
+| `--border` | `#22322d` | Borders, edges |
+| `--input` | `#2a3d37` | Text box border |
+| `--foreground` | `#e8f3ef` | Main text |
+| `--muted-foreground` | `#9db3ab` | Secondary text, placeholders |
+| `--primary` / `--ring` / `--mint` | `#6ef0b4` | Primary buttons (dark text on it, 13:1), focus ring, sharing dot, selected node |
+| `--secondary` / `--accent` | `#1a2723` / `#1f2f2a` | Quiet buttons and hover |
+| `--destructive` | `#ff6b6b` | Stop (white text on a 60% fill, 5.8:1), errors |
 
 Font: Segoe UI (system font on Windows), falling back to system-ui.
