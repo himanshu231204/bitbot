@@ -148,6 +148,10 @@ test("a line that is not JSON, a message that fails the schema and a desktop-onl
     "dropped text must not reach the log",
   );
   await bridge.shutdown();
+  // A new session starts its counts from zero.
+  bridge.start();
+  await until(() => bridge.state === "listening");
+  assert.deepEqual(bridge.dropped, { malformed: 0, invalid: 0, stale: 0 });
 });
 
 test("messages for a task that is not active are dropped, and Stop invalidates the task at once", async () => {
@@ -275,7 +279,12 @@ test("a worker that shutdown gave up on cannot touch the next session", async ()
   // The old worker finally exits; its close must not end the new session.
   const oldClosed = new Promise((r) => children[0].once("close", r));
   children[0].realKill();
-  await oldClosed;
+  await Promise.race([
+    oldClosed,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("the old worker did not exit")), 5000).unref(),
+    ),
+  ]);
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(bridge.state, "listening");
   assert.deepEqual(seen.errors, []);

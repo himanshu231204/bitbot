@@ -59,10 +59,11 @@ export function Bar() {
   }, []);
 
   const running = state === "listening" || state === "working";
+  const inSession = running || state === "starting";
   const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
 
   const toggleSession = () => {
-    const ending = running || state === "starting";
+    const ending = inSession;
     (ending ? window.bitbot.endSession() : window.bitbot.startSession()).catch(() =>
       setNotice(ending ? "The session could not be ended." : "The session could not be started."),
     );
@@ -103,15 +104,8 @@ export function Bar() {
 
       <div role="toolbar" aria-label="Session controls" className="flex gap-2">
         <Button id="session" size="sm" onClick={toggleSession}>
-          {running || state === "starting" ? (
-            <>
-              <Power /> End session
-            </>
-          ) : (
-            <>
-              <Play /> Start session
-            </>
-          )}
+          {inSession ? <Power /> : <Play />}
+          {inSession ? "End session" : "Start session"}
         </Button>
         <Button
           id="mute"

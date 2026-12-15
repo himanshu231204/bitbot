@@ -91,7 +91,7 @@ function runSmokeTest(win: BrowserWindow): void {
       if (shown.worker) {
         // The screenshot above shows the finished task; end the session and read the last state.
         shown.worker = await win.webContents.executeJavaScript(
-          `window.bitbot.endSession().then(() => new Promise((r) => setTimeout(() => r(window.__smoke), 100)))`,
+          `window.bitbot.endSession().then(() => new Promise((r) => setTimeout(() => r(window.__bitbotSmoke), 100)))`,
         );
       }
       console.log(`BITBOT_SMOKE ${JSON.stringify(shown)}`);
@@ -107,10 +107,15 @@ function runSmokeTest(win: BrowserWindow): void {
  * session, ask for the M1 diagram, and report what reached the renderer.
  * The caller ends the session.
  */
+/** The M1 request; the fake session's script (diagram-flow.json) answers it with a 3-box diagram. */
+const SMOKE_REQUEST = "Mic se model tak ka flow draw karo";
+
 async function smokeWorker(win: BrowserWindow): Promise<unknown> {
+  // BITBOT_SMOKE_TIMEOUT_MS gives a slow machine longer for the round trip.
+  const timeoutMs = Number(process.env.BITBOT_SMOKE_TIMEOUT_MS) || 20000;
   return win.webContents.executeJavaScript(`new Promise((resolve) => {
     const seen = { states: [], transcripts: 0, diagramNodes: null, errors: [] };
-    window.__smoke = seen;
+    window.__bitbotSmoke = seen;
     let finished = false;
     const done = () => {
       if (finished) return;
@@ -120,7 +125,7 @@ async function smokeWorker(win: BrowserWindow): Promise<unknown> {
     window.bitbot.onState((s) => {
       seen.states.push(s);
       if (s === "listening" && seen.states.length === 2) {
-        window.bitbot.sendText("Mic se model tak ka flow draw karo").then((ok) => { seen.sent = ok; });
+        window.bitbot.sendText(${JSON.stringify(SMOKE_REQUEST)}).then((ok) => { seen.sent = ok; });
       }
       if (s === "listening" && seen.diagramNodes !== null) done();
     });
@@ -128,7 +133,7 @@ async function smokeWorker(win: BrowserWindow): Promise<unknown> {
     window.bitbot.onDiagram((e) => { seen.diagramNodes = e.diagram.nodes.length; });
     window.bitbot.onError((e) => { seen.errors.push(e.code); done(); });
     window.bitbot.startSession();
-    setTimeout(done, 20000);
+    setTimeout(done, ${timeoutMs});
   })`);
 }
 

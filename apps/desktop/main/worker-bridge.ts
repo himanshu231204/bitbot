@@ -26,6 +26,9 @@ export { MAX_TEXT_LENGTH };
 
 export const PROTOCOL_VERSION = 0;
 
+/** How long shutdown waits for the worker to exit, and again after each kill. */
+export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 2000;
+
 /** Validators from @bitbot/contracts. */
 export interface Contracts {
   validateMessage(message: unknown): string[];
@@ -61,6 +64,7 @@ export interface BridgeOptions {
   env?: NodeJS.ProcessEnv;
   contracts: Contracts;
   events: Partial<BridgeEvents>;
+  /** Defaults to DEFAULT_SHUTDOWN_TIMEOUT_MS. */
   shutdownTimeoutMs?: number;
   spawn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 }
@@ -91,7 +95,7 @@ export class WorkerBridge {
   private nextTask = 1;
   private stopping = false;
   private exited: Promise<void> = Promise.resolve();
-  /** Messages dropped because they failed validation or were stale. */
+  /** Messages dropped in the current session because they failed validation or were stale. */
   readonly dropped = { malformed: 0, invalid: 0, stale: 0 };
 
   constructor(private readonly options: BridgeOptions) {}
@@ -109,6 +113,7 @@ export class WorkerBridge {
     if (this.child) return;
     this.stopping = false;
     this.active = null;
+    Object.assign(this.dropped, { malformed: 0, invalid: 0, stale: 0 });
     this.setState("starting");
     const spawn = this.options.spawn ?? nodeSpawn;
     const child = spawn(this.options.command, this.options.args, {
@@ -139,12 +144,14 @@ export class WorkerBridge {
       if (this.child !== child) return; // Shutdown gave up on it; a newer session may be running.
       this.child = null;
       if (this.stopping) {
-        // A failed session stays in "error" until the user starts again.
+        // Expected exit (shutdown, or fail() ending the worker). A failed session
+        // stays in "error" until the user starts again; otherwise go idle.
         if (this.stateValue !== "error") this.setState("idle");
         return;
       }
+      // Unexpected exit: end the session, unless an error already ended it.
       if (this.stateValue !== "error") {
-        this.log(`worker exited (code ${code}, signal ${signal})`);
+        this.log(`worker exited unexpectedly (code ${code}, signal ${signal})`);
         this.fail("session_failed", "The worker stopped. Start a new session to continue.");
       }
     });
@@ -184,7 +191,7 @@ export class WorkerBridge {
     this.active = null;
     this.write("shutdown", null, {});
     child.stdin?.end();
-    const timeout = this.options.shutdownTimeoutMs ?? 2000;
+    const timeout = this.shutdownTimeout;
     let timer: NodeJS.Timeout | undefined;
     const timedOut = new Promise<boolean>((resolve) => {
       timer = setTimeout(() => resolve(true), timeout);
@@ -241,6 +248,9 @@ export class WorkerBridge {
   }
 
   private handle(msg: Message): void {
+    // onLine checked msg against the v0 schema (protocol_version is const 0 there,
+    // and every payload field below has a type), so these casts only name the
+    // types the schema already enforced.
     const p = msg.payload;
     switch (msg.type) {
       case "ready": {
@@ -302,6 +312,8 @@ export class WorkerBridge {
   private onError(msg: Message): void {
     const code = msg.payload.code as BridgeError["code"];
     const recoverable = msg.payload.recoverable as boolean;
+    // session_failed ends the whole session, so it is handled whatever task_id it
+    // carries. Any other error counts only for the active task (or no task).
     if (msg.task_id !== null && msg.task_id !== this.active && code !== "session_failed") {
       return this.drop(msg, "error for a task that is not active");
     }
@@ -330,8 +342,12 @@ export class WorkerBridge {
       this.stopping = true;
       this.write("shutdown", null, {});
       child.stdin?.end();
-      setTimeout(() => child.kill(), this.options.shutdownTimeoutMs ?? 2000).unref();
+      setTimeout(() => child.kill(), this.shutdownTimeout).unref();
     }
+  }
+
+  private get shutdownTimeout(): number {
+    return this.options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
   }
 
   private drop(msg: Message, why: string): void {
