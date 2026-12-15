@@ -14,3 +14,9 @@ Keep Ollama as the default. In Settings → Models, let a user add Anthropic wit
 Design only. Verify cloud capability, actual billing and latency with an opted-in account before release.
 
 [ADK LiteLLM connector](https://adk.dev/agents/models/litellm/) · [Claude computer use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool)
+
+### OpenAI provider
+
+Add OpenAI alongside Claude in Settings → Models. Accept the user's OpenAI API key in the trusted desktop process, test access and list compatible model choices. Explain separate API billing before enabling cloud calls. For selected-window computer use, route the Responses API computer tool through the same scoped driver and cancellation checks. Benchmark this route on the same tasks as Claude and Ollama. This provider is planned.
+
+[Computer use guide](https://developers.openai.com/api/docs/guides/tools-computer-use) · [API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)
