@@ -23,6 +23,8 @@ Reviewed 15 December 2026. Skydive is the macOS interaction reference and is ava
 
 **Integration sequence.** Build the whole-desktop controller on the continuous loop from the start, so screen and speech never pause while an action runs. Pass the interruption tests below. Verify that a mid-action screen change, a voice correction and physical takeover each affect the next dispatch before calling the experience real-time. The streaming implementation and performance on Windows require end-to-end validation.
 
+**Full plan.** [docs/skydive-parity.md](docs/skydive-parity.md) sets out what Skydive does according to published sources, which parts BitBot can copy on Windows, the target architecture, permissions, latency budget and a seven-phase build plan.
+
 - [OpenAI product and engineering announcement](https://openai.com/index/meet-skydive/)
 - [GPT-6.1 Terra system card, Skydive appendix](https://deploymentsafety.openai.com/gpt-6-1-terra/skydive)
 - [OpenAI Help Center, using Skydive on your Mac](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac)
@@ -55,7 +57,7 @@ BitBot follows the Skydive interaction model with **Gemini Live**. Whole-desktop
 | Option | Decision |
 | --- | --- |
 | Google ADK + Gemini Live | Default. Native bidirectional audio and video in one session, with tool calls during the stream. Requires a network connection and a Gemini API key. |
-| Local Gemma 4 via Ollama | Possible offline fallback, not in the first milestone. It would need separate speech recognition and speech output and step-by-step frame sampling, so it cannot match the live interaction. Revisit after the Gemini Live path is measured. |
+| Local Gemma 4 via Ollama | Possible offline fallback, not in the first milestone. It would need separate speech recognition and speech output and step-by-step frame sampling, so it cannot match the live interaction. Revisit after the Gemini Live path is measured. Model options, prices and Live API limits are in [docs/skydive-parity.md](docs/skydive-parity.md#4-models-and-providers). |
 | LangGraph | Revisit if BitBot needs workflows that persist across restarts, pause for long approvals, and resume with explicit graph state. Keep it out of the live voice loop. |
 | LangChain | Consider an individual integration if it fills a gap. ADK owns the agent loop, and MCP or official APIs provide service actions. |
 
@@ -132,6 +134,8 @@ Build the Windows desktop app in **TypeScript with Electron**. Use the Electron 
 [Electron IPC and context isolation](https://www.electronjs.org/docs/latest/tutorial/context-isolation/) · [Windows installer maker](https://www.electronforge.io/config/makers/squirrel.windows) · [GitHub Releases publishing](https://www.electronforge.io/config/publishers/github) · [Windows signing](https://www.electronforge.io/guides/code-signing/code-signing-windows)
 
 ## Build order for Claude and Codex
+
+The four steps below are the short version. [docs/skydive-parity.md](docs/skydive-parity.md#7-build-plan) breaks them into seven phases with acceptance tests.
 
 1. **Voice and canvas.** Turn a spoken idea into a short spoken explanation and an editable node-and-arrow diagram. Test on Windows with Gemini Live and an actual microphone.
 2. **Show me where.** From the live desktop stream, find a control in VS Code and point to it while explaining it. Test window moves, multiple monitors, DPI, and stale frames.
