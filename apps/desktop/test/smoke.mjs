@@ -78,10 +78,26 @@ const worker = shown.worker;
 if (worker) {
   if (worker.errors.length) problems.push(`worker errors: ${worker.errors.join(", ")}`);
   if (!worker.sent) problems.push("the request was not accepted");
+  if (!worker.secondSent) problems.push("the speech request was not accepted");
   if (worker.diagramNodes !== 3)
     problems.push(`expected the 3-box M1 diagram, got ${worker.diagramNodes}`);
-  if (worker.states.join(" ") !== "starting listening working listening idle") {
+  if (worker.states.join(" ") !== "starting listening working listening working listening idle") {
     problems.push(`unexpected states: ${worker.states.join(" ")}`);
+  }
+  const audioChunks = worker.audio.filter((e) => e[0] === "chunk");
+  if (audioChunks.length < 2)
+    problems.push(`expected two speech chunks, got ${JSON.stringify(worker.audio)}`);
+  if (audioChunks.some((e) => e[1] !== 4800))
+    problems.push(`unexpected speech chunk sizes: ${JSON.stringify(audioChunks)}`);
+  if (!(worker.flushesBeforeEscape >= worker.flushesBeforeSpeech + 2)) {
+    problems.push(
+      `worker interrupted did not flush speech (${worker.flushesBeforeSpeech} -> ${worker.flushesBeforeEscape})`,
+    );
+  }
+  if (!(worker.flushesAfterEscape > worker.flushesBeforeEscape)) {
+    problems.push(
+      `double Escape did not flush speech (${worker.flushesBeforeEscape} -> ${worker.flushesAfterEscape})`,
+    );
   }
 }
 if (worker) {

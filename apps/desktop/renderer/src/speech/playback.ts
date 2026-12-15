@@ -1,0 +1,89 @@
+// Plays model speech in the renderer: a 24 kHz AudioContext whose worklet
+// holds the jitter buffer. Chunks that arrive before the worklet is ready wait
+// here; flush drops them and tells the worklet to drop its queue too.
+import { pcm16ToFloat32, SPEECH_SAMPLE_RATE } from "../../../shared/speech";
+import workletUrl from "./worklet.ts?worker&url";
+
+type PlaybackMessage = { type: "push"; samples: Float32Array } | { type: "flush" };
+
+export interface SpeechPlayback {
+  /** One chunk of 24 kHz 16-bit little-endian mono PCM. */
+  push(pcm: Uint8Array): void;
+  /** Drop queued speech and silence playback now. */
+  flush(): void;
+  /** Stop playback and release the audio context. */
+  close(): void;
+}
+
+function post(
+  node: AudioWorkletNode,
+  message: PlaybackMessage,
+  transfer: Transferable[] = [],
+): void {
+  node.port.postMessage(message, transfer);
+}
+
+export function startPlayback(): SpeechPlayback {
+  let closed = false;
+  let node: AudioWorkletNode | null = null;
+  let pending: Float32Array[] = [];
+  let context: AudioContext;
+  try {
+    context = new AudioContext({
+      sampleRate: SPEECH_SAMPLE_RATE,
+      latencyHint: "interactive",
+    });
+  } catch {
+    // No audio output available: the bar still works, only playback is lost.
+    return { push() {}, flush() {}, close() {} };
+  }
+  // Electron allows audio without a gesture by default, but resume in case
+  // the context starts suspended (for example after a sleep).
+  void context.resume().catch(() => {});
+  try {
+    void context.audioWorklet
+      .addModule(workletUrl)
+      .then(() => {
+        if (closed) return;
+        node = new AudioWorkletNode(context, "bitbot-speech", {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+          channelCount: 1,
+          channelCountMode: "explicit",
+        });
+        node.connect(context.destination);
+        for (const samples of pending) post(node, { type: "push", samples }, [samples.buffer]);
+        pending = [];
+      })
+      .catch(() => {});
+  } catch {
+    void context.close().catch(() => {});
+    return { push() {}, flush() {}, close() {} };
+  }
+
+  return {
+    push(pcm) {
+      if (closed) return;
+      const samples = pcm16ToFloat32(pcm);
+      if (samples.length === 0) return;
+      if (node) post(node, { type: "push", samples }, [samples.buffer]);
+      else pending.push(samples);
+    },
+    flush() {
+      pending = [];
+      if (node) post(node, { type: "flush" });
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      pending = [];
+      if (node) {
+        post(node, { type: "flush" });
+        node.disconnect();
+        node = null;
+      }
+      void context.close().catch(() => {});
+    },
+  };
+}

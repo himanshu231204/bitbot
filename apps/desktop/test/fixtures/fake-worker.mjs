@@ -83,6 +83,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       });
       out("complete", t);
       break;
+    case "interrupted":
+      out("speech", t, { text: "hello" });
+      out("interrupted", t);
+      out("speech", t, { text: "after barge in" });
+      out("complete", t);
+      break;
     case "crash":
       process.exit(3);
   }

@@ -58,6 +58,7 @@ M1 surface:
 | `sendMicAudio(chunk)`: one 3,200-byte chunk, dropped unless the mic is live | renderer → main | done (#12) |
 | `micFailed(reason)`: the renderer could not capture, or the mic stopped | renderer → main | done (#12) |
 | `onMicStatus(cb)` | main → renderer | done (#12) |
+| `onSpeechAudio(cb)`: a checked 24 kHz PCM chunk or a playback flush | main → renderer | done (#13) |
 | `diagramEdited(diagram)` | renderer → main | #15 |
 
 Main answers these only for the bar's own page. Errors reach the renderer as a fixed sentence per error code; the worker's own error text can quote model output, so main neither sends it to the renderer nor logs it.
@@ -85,6 +86,7 @@ stateDiagram-v2
 - Stop marks the task invalid locally first, then sends `cancel`. It does not wait for `cancel_ack`.
 - A `diagram_proposal` is checked against the diagram schema and the active task. Main answers with `tool_result` (`ok: false` and a reason when it rejects it), and only then sends the diagram to the renderer.
 - `AUDIO_OUT` records on the media channel are tagged with a task ID and dropped the same way, with one difference: speech from the task that just completed still plays until Stop, a newer request or the end of the session, because its last chunks can arrive on the media socket after `complete` arrives on stdout. Speech from a stopped or replaced task never plays. `WorkerBridge.canPlay(taskId)` answers this for the media client.
+- Stop, a newer request, an active task's `interrupted` message, session failure, shutdown and media channel close all make `WorkerBridge` or main emit a playback `flush`. Main forwards checked chunks and flushes in order to the renderer, where the AudioWorklet's jitter buffer drops queued audio and waits for a fresh 100 ms prefill before playing again.
 
 ## Worker lifecycle
 

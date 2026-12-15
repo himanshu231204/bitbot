@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Windows whole-desktop capture in Electron main. After the user confirms sharing, BitBot combines the displays into in-memory JPEGs at up to one frame per second, sends matching display metadata to the worker, and shows when sharing is active (#11).
 - Open-mic capture at 16 kHz with per-session consent and a Mute button. Audio is sent in 100 ms chunks, and typing works without the mic (#12, #72).
+- Streamed speech playback in the bar: 24 kHz model audio plays through a 100 ms jitter buffer, and Stop, double Escape, a worker interruption, a new request or the end of the session flushes queued audio at once (#13).
 
 ### Changed
 

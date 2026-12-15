@@ -1,6 +1,6 @@
 # apps/desktop
 
-The BitBot Electron app, in TypeScript. Today the bar runs the worker, takes typed requests, shares the screen and captures the microphone. Speech playback and the canvas come in the M1 issues. Read [docs/m1](../../docs/m1/README.md) first.
+The BitBot Electron app, in TypeScript. Today the bar runs the worker, takes typed requests, shares the screen, captures the microphone and plays streamed speech, silencing it on Stop, double Escape, a worker interruption or a new request. The canvas comes in the M1 issues. Read [docs/m1](../../docs/m1/README.md) first.
 
 ## Setup
 
@@ -18,7 +18,7 @@ Run from the repository root with `-w @bitbot/desktop`, or from this folder with
 | --- | --- |
 | `npm run build -w @bitbot/desktop` | Compiles main, preload and renderer into `dist/` and copies the HTML, CSS and icons |
 | `npm run typecheck -w @bitbot/desktop` | Type-checks without writing files |
-| `npm test -w @bitbot/desktop` | Builds, then runs the security, preload and worker bridge tests. One bridge test runs the Python worker and is skipped if Python can't import it |
+| `npm test -w @bitbot/desktop` | Builds, then runs the security, preload, speech playback and worker bridge tests. One bridge test runs the Python worker and is skipped if Python can't import it |
 | `npm run smoke -w @bitbot/desktop` | Builds, launches Electron, checks the bar loaded, runs one task through the Python worker's fake session, exits. On Linux without a display: `xvfb-run -a npm run smoke -w @bitbot/desktop`. Set `BITBOT_SMOKE_WORKER=0` to skip the worker, or `BITBOT_SMOKE_TIMEOUT_MS` to give the worker round trip longer than 20 s |
 | `npm start -w @bitbot/desktop` | Builds and opens the app |
 | `npm run make -w @bitbot/desktop` | Builds the Windows Squirrel installer and a zip in `out/make` |

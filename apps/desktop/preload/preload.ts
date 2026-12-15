@@ -14,6 +14,7 @@ import type {
   MicFailure,
   MicStatus,
   ScreenSharing,
+  SpeechAudioEvent,
   Unsubscribe,
 } from "../shared/ipc";
 
@@ -36,6 +37,7 @@ const SPEECH = "bitbot:speech";
 const DIAGRAM = "bitbot:diagram";
 const ERROR = "bitbot:error";
 const MIC = "bitbot:mic";
+const SPEECH_AUDIO = "bitbot:speech-audio";
 
 /** Subscribe to one main → renderer event; the callback never sees the IPC event object. */
 function on<T>(channel: string, cb: (value: T) => void): Unsubscribe {
@@ -63,6 +65,7 @@ const api: BitBotApi = {
   onScreenSharing: (cb) => on(SHARING, cb),
   onTranscript: (cb) => on(TRANSCRIPT, cb),
   onSpeech: (cb) => on(SPEECH, cb),
+  onSpeechAudio: (cb) => on<SpeechAudioEvent>(SPEECH_AUDIO, cb),
   onDiagram: (cb) => on(DIAGRAM, cb),
   onError: (cb) => on(ERROR, cb),
 };
