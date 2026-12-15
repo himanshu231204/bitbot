@@ -356,7 +356,22 @@ test(
     assert.ok(media, "ready carried the media channel");
     await media.connect();
 
-    assert.equal(media.sendFrame("f-desktop-1", JPEG), true);
+    const frame = {
+      frame_id: "f-desktop-1",
+      captured_at_ms: 1250,
+      displays: [
+        { display_id: "main", bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scale_factor: 1 },
+        {
+          display_id: "left",
+          bounds: { x: -2560, y: 0, width: 2560, height: 1440 },
+          scale_factor: 1.5,
+        },
+      ],
+    };
+    assert.equal(
+      bridge.sendFrame(frame, () => media.sendFrame(frame.frame_id, JPEG)),
+      true,
+    );
     await new Promise((r) => setTimeout(r, 500)); // the frame and the request travel on different pipes
     bridge.sendText("Mic se model tak ka flow draw karo");
     await until(

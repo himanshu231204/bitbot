@@ -14,11 +14,13 @@ export const CHANNELS = {
   stopTask: "bitbot:stop-task",
   sendText: "bitbot:send-text",
   sessionState: "bitbot:session-state",
+  screenSharing: "bitbot:screen-sharing",
 } as const;
 
 /** Main → renderer events. */
 export const EVENTS = {
   state: "bitbot:state",
+  sharing: "bitbot:sharing",
   transcript: "bitbot:transcript",
   speech: "bitbot:speech",
   diagram: "bitbot:diagram",
@@ -37,6 +39,8 @@ export interface AppInfo {
 
 /** Session state, as main sees it (docs/m1/architecture.md). */
 export type BridgeState = "idle" | "starting" | "listening" | "working" | "error";
+
+export type ScreenSharing = "local" | "gemini" | null;
 
 export interface TextEvent {
   taskId: string;
@@ -71,12 +75,14 @@ export interface BitBotApi {
   appInfo(): Promise<AppInfo>;
   /** The session state now, for a page that (re)loads while a session runs. */
   sessionState(): Promise<BridgeState>;
+  screenSharing(): Promise<ScreenSharing>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;
   /** Resolves to false when no session is ready or the text is empty or too long. */
   sendText(text: string): Promise<boolean>;
   onState(cb: (state: BridgeState) => void): Unsubscribe;
+  onScreenSharing(cb: (sharing: ScreenSharing) => void): Unsubscribe;
   onTranscript(cb: (event: TranscriptEvent) => void): Unsubscribe;
   onSpeech(cb: (event: TextEvent) => void): Unsubscribe;
   onDiagram(cb: (event: DiagramEvent) => void): Unsubscribe;
