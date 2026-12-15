@@ -1,0 +1,30 @@
+// Keeps the project version the same in every package manifest, so a
+// release bump can't miss one. CHANGELOG.md must have an entry for it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const read = (p) => readFileSync(join(root, p), "utf8");
+const version = JSON.parse(read("package.json")).version;
+
+test("root version is valid SemVer", () => {
+  assert.match(version, /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/);
+});
+
+test("all package manifests share the root version", () => {
+  for (const p of ["apps/desktop/package.json", "packages/contracts/package.json"]) {
+    assert.equal(JSON.parse(read(p)).version, version, p);
+  }
+  const py = read("workers/agent/pyproject.toml").match(/^version\s*=\s*"([^"]+)"/m);
+  assert.ok(py, "workers/agent/pyproject.toml has no version");
+  assert.equal(py[1], version, "workers/agent/pyproject.toml");
+});
+
+test("CHANGELOG has an Unreleased section and an entry for the current version", () => {
+  const log = read("CHANGELOG.md");
+  assert.match(log, /^## \[Unreleased\]/m);
+  assert.ok(log.includes(`## [${version}]`), `CHANGELOG.md has no [${version}] entry`);
+});

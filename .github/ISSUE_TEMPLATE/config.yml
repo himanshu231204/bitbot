@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/himanshu231204/bitbot/security/advisories/new
+    about: Please report security problems privately, not in a public issue.
+  - name: Read the contributing guide
+    url: https://github.com/himanshu231204/bitbot/blob/main/CONTRIBUTING.md
+    about: Setup, tests and how pull requests work.
