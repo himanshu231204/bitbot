@@ -70,13 +70,18 @@ export function Bar() {
     event.preventDefault();
     const request = text.trim();
     if (!request) return;
-    void window.bitbot.sendText(request).then((ok) => {
-      if (ok) {
-        setText("");
-        setLastLine("");
-        setNotice("");
-      }
-    });
+    window.bitbot
+      .sendText(request)
+      .then((ok) => {
+        if (ok) {
+          setText("");
+          setLastLine("");
+          setNotice("");
+        } else {
+          setNotice("The request was not sent. Start a session, then try again.");
+        }
+      })
+      .catch(() => setNotice("The request could not be sent."));
   };
 
   return (

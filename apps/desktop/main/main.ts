@@ -199,6 +199,7 @@ function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } 
       bridge ??= createBridge(bar, await loadContracts());
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
+      if (bar.isDestroyed()) return;
       bar.webContents.send(EVENTS.error, {
         code: "session_failed",
         message: "BitBot could not load its message checks, so no session was started.",
