@@ -110,6 +110,19 @@ function runSmokeTest(win: BrowserWindow): void {
         }), 500))`,
       );
       if (process.env.BITBOT_SMOKE_WORKER === "1") shown.worker = await smokeWorker(win);
+      if (shown.worker && SMOKE_MIC) {
+        const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        await wait(2500);
+        await win.webContents.executeJavaScript(`window.bitbot.setMuted(true)`);
+        const before = smokeMic.chunks;
+        await wait(500);
+        shown.mic = {
+          chunks: before,
+          badSize: smokeMic.badSize,
+          hz: Math.round((smokeMic.crossings * 16000) / smokeMic.samples),
+          afterMute: smokeMic.chunks - before,
+        };
+      }
       if (shown.worker) await new Promise((r) => setTimeout(r, 200)); // let the bar repaint
       shown.cspViolations = cspViolations;
       const shot = process.env.BITBOT_SMOKE_SCREENSHOT;
@@ -227,6 +240,22 @@ const MIC_ERROR: Record<MicFailure, string> = {
   ended: "The microphone stopped. Start a new session to use it again. You can keep typing.",
 };
 
+/** Sizes and tone frequency of accepted chunks, for `npm run smoke`. No audio is kept. */
+const smokeMic = { chunks: 0, badSize: 0, crossings: 0, samples: 0 };
+
+function measureSmokeChunk(pcm: Buffer): void {
+  smokeMic.chunks++;
+  if (pcm.length !== 3200) smokeMic.badSize++;
+  const at = (i: number) => pcm.readInt16LE(i * 2);
+  let energy = 0;
+  for (let i = 0; i < pcm.length / 2; i++) energy += at(i) ** 2;
+  if (Math.sqrt(energy / (pcm.length / 2)) < 500) return; // too quiet to measure
+  for (let i = 1; i < pcm.length / 2; i++) {
+    if (at(i - 1) < 0 && at(i) >= 0) smokeMic.crossings++;
+    smokeMic.samples++;
+  }
+}
+
 function screenShareTarget(): ScreenSharing {
   // Windows 10 2004 introduced full window exclusion; BitBot targets Windows 11.
   if (process.platform !== "win32" || !(Number(release().split(".")[2]) >= 19041)) return null;
@@ -315,7 +344,10 @@ function createBridge(
     client.connect().then(
       () => {
         if (media !== client) return;
-        mic.connect((pcm) => client.sendAudio(pcm));
+        mic.connect((pcm) => {
+          if (SMOKE_MIC) measureSmokeChunk(pcm);
+          return client.sendAudio(pcm);
+        });
         // Windows says up front when its privacy setting blocks the mic.
         if (
           mic.allowed &&

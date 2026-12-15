@@ -5,14 +5,47 @@
 // Needs Python with the worker's test requirements. Set
 // BITBOT_SMOKE_WORKER=0 to skip the worker round trip.
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+/** Ten seconds of a 1 kHz tone at 48 kHz, so capture has to resample it. */
+function toneWav() {
+  const rate = 48000;
+  const data = Buffer.alloc(rate * 10 * 2);
+  for (let i = 0; i < data.length / 2; i++)
+    data.writeInt16LE(Math.round(16000 * Math.sin((2 * Math.PI * 1000 * i) / rate)), i * 2);
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20); // PCM
+  head.writeUInt16LE(1, 22); // mono
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
 
 const require = createRequire(import.meta.url);
 const electron = require("electron");
 const app = fileURLToPath(new URL("../", import.meta.url));
 const args = [app];
 if (process.platform === "linux") args.push("--no-sandbox"); // CI containers lack the setuid sandbox helper
+const tmp = mkdtempSync(join(tmpdir(), "bitbot-smoke-"));
+const wav = join(tmp, "tone.wav");
+writeFileSync(wav, toneWav());
+args.push(
+  "--use-fake-device-for-media-stream",
+  `--use-file-for-fake-audio-capture=${wav}`,
+  "--disable-features=AudioServiceSandbox", // so the fake device can read the file
+);
 const run = spawnSync(electron, args, {
   env: {
     ...process.env,
@@ -20,11 +53,13 @@ const run = spawnSync(electron, args, {
     BITBOT_SMOKE_WORKER: process.env.BITBOT_SMOKE_WORKER ?? "1",
     BITBOT_SESSION: "fake",
     BITBOT_CAPTURE_FAKE_SCREEN: "0",
+    BITBOT_SMOKE_MIC: "1",
     ELECTRON_ENABLE_LOGGING: "0",
   },
   encoding: "utf8",
   timeout: 60_000,
 });
+rmSync(tmp, { recursive: true, force: true });
 const line = (run.stdout ?? "").split("\n").find((l) => l.startsWith("BITBOT_SMOKE "));
 if (run.status !== 0 || !line) {
   console.error(run.stdout, run.stderr, run.error ?? "");
@@ -47,6 +82,15 @@ if (worker) {
     problems.push(`expected the 3-box M1 diagram, got ${worker.diagramNodes}`);
   if (worker.states.join(" ") !== "starting listening working listening idle") {
     problems.push(`unexpected states: ${worker.states.join(" ")}`);
+  }
+}
+if (worker) {
+  const mic = shown.mic;
+  if (!mic || mic.chunks < 10) problems.push(`no mic audio: ${JSON.stringify(mic)}`);
+  else {
+    if (mic.badSize) problems.push(`${mic.badSize} chunks were not 3200 bytes`);
+    if (!(Math.abs(mic.hz - 1000) <= 30)) problems.push(`tone read as ${mic.hz} Hz at 16 kHz`);
+    if (mic.afterMute !== 0) problems.push(`${mic.afterMute} chunks were sent while muted`);
   }
 }
 if (problems.length) {
