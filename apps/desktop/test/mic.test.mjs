@@ -35,6 +35,15 @@ test("nothing is sent from the first chunk after mute", () => {
   assert.equal(mic.accept(chunk()), false);
   assert.equal(sent.length, 0);
   mic.setMuted(false);
+  // The chunk the worklet was filling still holds audio from the muted time.
+  assert.equal(mic.accept(chunk()), false);
+  assert.equal(mic.accept(chunk()), true);
+  assert.equal(sent.length, 1);
+});
+
+test("unmuting a mic that was not muted drops nothing", () => {
+  const { mic } = session();
+  mic.setMuted(false);
   assert.equal(mic.accept(chunk()), true);
 });
 

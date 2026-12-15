@@ -11,6 +11,8 @@ import { CHUNK_BYTES } from "../shared/pcm";
 export class MicSession {
   private consented = false;
   private muted = false;
+  /** Set on unmute: the next chunk was partly recorded while muted. */
+  private dropNext = false;
   private send: ((pcm: Buffer) => boolean) | null = null;
   private reported: MicState = "off";
 
@@ -30,6 +32,7 @@ export class MicSession {
   begin(consented: boolean): void {
     this.consented = consented;
     this.muted = false;
+    this.dropNext = false;
     this.report();
   }
 
@@ -44,6 +47,7 @@ export class MicSession {
   }
 
   setMuted(muted: boolean): void {
+    if (this.muted && !muted) this.dropNext = true;
     this.muted = muted;
     this.report();
   }
@@ -61,7 +65,12 @@ export class MicSession {
     else if (ArrayBuffer.isView(chunk))
       pcm = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     else return false;
-    return pcm.length === CHUNK_BYTES && this.send(pcm);
+    if (pcm.length !== CHUNK_BYTES) return false;
+    if (this.dropNext) {
+      this.dropNext = false;
+      return false;
+    }
+    return this.send(pcm);
   }
 
   private report(): void {

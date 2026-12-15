@@ -85,7 +85,8 @@ microphone when it is `off`.
 ## Mute
 
 The renderer stops passing chunks as soon as the button is pressed, and main
-drops any that arrive once it has the mute request. No silence is sent. Screen
+drops any that arrive once it has the mute request. No silence is sent. After unmute, main also drops the first chunk, because the worklet was
+still filling it while muted. Screen
 sharing and typing carry on. With the state `off`, the button reads "Mic off"
 and is disabled.
 
