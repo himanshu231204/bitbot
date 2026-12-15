@@ -4,7 +4,7 @@ Screen frames, mic audio and BitBot's voice are too big and too frequent for the
 
 ## Connecting
 
-1. Start the worker. Its first stdout line is `ready`. With `--session gemini_live` it includes `payload.media = { "port": <int>, "token": "<32 hex chars>" }`. The fake session has no media channel.
+1. Start the worker. Its first stdout line is `ready`, with `payload.media = { "port": <int>, "token": "<32 hex chars>" }`. Both the fake and the Gemini Live session start the media server, so you can test the desktop media path against the fake session. If the session can't start, the worker sends an `error` with code `session_failed` instead of `ready`, and exits.
 2. Connect from **Electron main** to `127.0.0.1:<port>`. Never from the renderer.
 3. Send a `HELLO` record whose body is the token as UTF-8, within 5 seconds. A wrong or late token closes the socket.
 4. Only one client is accepted. If the socket closes, the session's media is gone; end the session and show a recoverable error.
@@ -76,7 +76,7 @@ Reading: buffer incoming data, wait until 5 bytes are there, read the length, wa
 
 - `AUDIO_OUT` is 24 kHz, mono, 16-bit PCM, tagged with the task ID.
 - **Play a chunk only if its task ID is the active task in main.** Drop all others. After Stop or a newer request, nothing from the old task may play.
-- On `interrupted` (the user talked over BitBot) or Stop, flush the playback buffer at once.
+- On `interrupted` (the user talked over BitBot), Stop, or a newer request that replaces the task, flush the playback buffer at once. Chunks already buffered passed the task check when they arrived, so the check alone won't stop them.
 - Keep a small jitter buffer (about 100–200 ms) so speech doesn't stutter.
 
 ## Testing without a key

@@ -19,6 +19,8 @@ module.exports = {
       platforms: ["win32"],
       config: {
         name: "bitbot",
+        // Squirrel writes this into the NuGet package; an empty value fails the build.
+        authors: "BitBot contributors",
         setupIcon: `${ICON}.ico`,
       },
     },

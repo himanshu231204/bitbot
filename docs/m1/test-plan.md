@@ -43,9 +43,9 @@ Run on Windows 11 with a real mic and speakers. Copy this into the PR and tick w
 OS: Windows 11 <version/build>, display scaling <100/150/200%>, monitors <n>
 Commit: <sha>
 
-[ ] npm run start opens the bar with the BitBot icon in the taskbar and Alt+Tab
+[ ] npm run start -w @bitbot/desktop opens the bar with the BitBot icon in the taskbar and Alt+Tab
 [ ] The bar does not appear in a screen capture (Snipping Tool or OBS display capture)
-[ ] npm run make produces a Squirrel installer in apps/desktop/out/make; it installs and starts
+[ ] npm run make -w @bitbot/desktop produces a Squirrel installer in apps/desktop/out/make; it installs and starts
 [ ] Start session: the consent notice shows once; the sharing indicator stays on while sharing
 [ ] English: "Draw the flow from mic to model" → diagram appears, BitBot explains aloud
 [ ] Hinglish: "Mic se model tak ka flow draw karo" → same

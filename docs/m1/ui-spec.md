@@ -38,7 +38,7 @@ Rules:
 
 Opens next to the bar when a `diagram` arrives, in its own window or a panel (implementer's choice, note it in the PR). Build it with React Flow (`@xyflow/react`), which handles dragging and keeps edges attached.
 
-- Nodes are rounded boxes with a label; edges are arrows. Layout comes from the diagram's positions; if a node has none, place it left-to-right in input order.
+- Nodes are rounded boxes with a label; edges are arrows. The v0 diagram schema has no node positions (only `id` and `label`), so the canvas lays nodes out itself, left to right in input order, and keeps the user's moves locally. Sending positions to the model and back needs a schema change in `diagram.v0.schema.json` and both validators (Node and Python), with fixtures; do that in its own PR.
 - The user can drag nodes. Edges stay attached to their nodes while dragging and after drop.
 - The user can rename a node (double-click or F2), delete a node or edge (Delete), and undo (Ctrl+Z).
 - A user edit is sent to main as the new diagram (`diagramEdited`). The next model turn sees that version, not the old one.

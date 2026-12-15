@@ -59,6 +59,8 @@ Planned M1 surface (not implemented yet):
 
 Main keeps one active task ID. Every worker message carries a `task_id`. Main drops any message whose task is not the active one, **before** it reaches the renderer or the media player. This is the zero-stale-actions rule.
 
+The task ID check is necessary but not enough on its own. The Gemini Live adapter keeps a partly built model transcript across turns, so text from a reply in progress can arrive labelled with the next task ID and pass this check ([#21](https://github.com/himanshu231204/bitbot/issues/21)). Until #21 is fixed, don't claim zero stale output for transcripts and speech from a live session.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
@@ -79,7 +81,7 @@ stateDiagram-v2
 
 ## Worker lifecycle
 
-- Main starts the worker with `python -m bitbot_worker --session gemini_live`, or `--session fake` in tests and in development without a key. Stdout is protocol only; stderr goes to the log.
+- Main starts the worker with `python -m bitbot_worker --session gemini_live`. In tests and in development without a key, use the fake session, which needs a script: `python -m bitbot_worker --session fake --script tests/fixtures/live/diagram-flow.json` (path from the repository root). Stdout is protocol only; stderr goes to the log.
 - Main waits for `ready`. If `ready.media` is present it connects to the media channel (see [media-channel.md](media-channel.md)).
 - A worker crash ends the session and shows a recoverable error in the bar. Main does not restart it in a loop; the user starts a new session.
 - On quit, main sends `shutdown`, waits up to 2 seconds, then kills the process.

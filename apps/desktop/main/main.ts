@@ -12,6 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { CHANNELS, type AppInfo } from "../shared/ipc";
+import { handleSquirrelEvent } from "./squirrel";
 import {
   ALLOWED_PERMISSIONS,
   CONTENT_SECURITY_POLICY,
@@ -111,7 +112,9 @@ function registerIpc(): void {
   }));
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (handleSquirrelEvent(() => app.quit())) {
+  // The Windows installer started us to add or remove shortcuts; no window.
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("web-contents-created", (_event, contents) => {
