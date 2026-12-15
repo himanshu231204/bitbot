@@ -1,11 +1,20 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "bitbot-agent"
 version = "0.0.0"
 description = "BitBot Python worker: Google ADK agent with a Gemini Live session"
 license = "MIT"
 requires-python = ">=3.11"
-# Runtime dependencies (google-adk, litellm, speech engines) are added and
-# locked in the first implementation PR, as the README handoff asks.
+# The worker core uses only the standard library. google-adk is added and
+# locked with the Gemini Live adapter.
 dependencies = []
 
-# Add a [build-system] table together with the first Python package.
+[project.optional-dependencies]
+# Exact versions live in requirements-dev.txt.
+dev = ["jsonschema>=4.26"]
+
+[tool.setuptools]
+packages = ["bitbot_worker"]

@@ -5,9 +5,15 @@
   "description": "Versioned desktop-worker message, diagram and plugin manifest schemas",
   "license": "MIT",
   "exports": {
+    ".": "./src/index.mjs",
     "./schema/*": "./schema/*"
   },
   "files": [
-    "schema"
-  ]
+    "schema",
+    "src"
+  ],
+  "dependencies": {
+    "ajv": "8.20.0"
+  },
+  "type": "module"
 }

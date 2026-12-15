@@ -1,0 +1,12 @@
+[
+  { "why": "request without a task", "message": { "protocol_version": 0, "type": "request", "task_id": null, "payload": { "input": { "kind": "text", "text": "hi" } } } },
+  { "why": "frame bound to a task", "message": { "protocol_version": 0, "type": "frame", "task_id": "t-1", "payload": { "frame_id": "f-1", "captured_at_ms": 1, "displays": [ { "display_id": "d1", "bounds": { "x": 0, "y": 0, "width": 10, "height": 10 }, "scale_factor": 1 } ] } } },
+  { "why": "wrong protocol version", "message": { "protocol_version": 1, "type": "complete", "task_id": "t-1", "payload": {} } },
+  { "why": "unknown type", "message": { "protocol_version": 0, "type": "click", "task_id": "t-1", "payload": {} } },
+  { "why": "empty text request", "message": { "protocol_version": 0, "type": "request", "task_id": "t-1", "payload": { "input": { "kind": "text", "text": "" } } } },
+  { "why": "proposal without frame field", "message": { "protocol_version": 0, "type": "diagram_proposal", "task_id": "t-1", "payload": { "call_id": "c", "diagram": { "nodes": [], "edges": [] } } } },
+  { "why": "diagram node with extra field", "message": { "protocol_version": 0, "type": "diagram_proposal", "task_id": "t-1", "payload": { "call_id": "c", "based_on_frame_id": null, "diagram": { "nodes": [ { "id": "a", "label": "A", "x": 3 } ], "edges": [] } } } },
+  { "why": "error without recoverable", "message": { "protocol_version": 0, "type": "error", "task_id": null, "payload": { "code": "internal", "message": "boom" } } },
+  { "why": "complete with payload", "message": { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": { "extra": true } } },
+  { "why": "extra envelope field", "message": { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": {}, "seq": 4 } }
+]
