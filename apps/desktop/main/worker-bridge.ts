@@ -189,9 +189,25 @@ export class WorkerBridge {
     if (killed) {
       this.log("worker did not exit in time; killing it");
       child.kill();
-      await this.exited;
+      if (!(await this.exitsWithin(timeout))) {
+        // Never let quitting hang on a worker that survives the first kill.
+        this.log("worker survived the kill; force-killing it");
+        child.kill("SIGKILL");
+        if (this.child === child) this.child = null;
+      }
     }
     this.setState("idle");
+  }
+
+  /** Resolve true if the worker exits within ms, false otherwise. */
+  private async exitsWithin(ms: number): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+    });
+    const exited = await Promise.race([this.exited.then(() => true), timedOut]);
+    clearTimeout(timer);
+    return exited;
   }
 
   private onLine(line: string): void {
@@ -295,7 +311,7 @@ export class WorkerBridge {
     // The worker's message text can quote model output; show a fixed line per code.
     this.options.events.error?.({
       code,
-      message: ERROR_TEXT[code] ?? ERROR_TEXT.internal!,
+      message: ERROR_TEXT[code] ?? FALLBACK_ERROR_TEXT,
       recoverable,
     });
   }
@@ -338,9 +354,10 @@ export class WorkerBridge {
   }
 }
 
+const FALLBACK_ERROR_TEXT = "Something went wrong in the worker.";
 const ERROR_TEXT: Partial<Record<BridgeError["code"], string>> = {
   malformed_message: "The worker could not read a message from BitBot.",
   invalid_diagram: "BitBot proposed a diagram with a broken arrow, so it was not drawn.",
   unknown_tool: "BitBot asked for a tool it does not have.",
-  internal: "Something went wrong in the worker.",
+  internal: FALLBACK_ERROR_TEXT,
 };

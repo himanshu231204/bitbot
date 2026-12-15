@@ -22,7 +22,9 @@ if (scenario === "session-failed") {
   process.exit(1);
 }
 // "hang" ignores shutdown and stays alive after stdin closes, so the bridge must kill it.
-if (scenario === "hang") setInterval(() => {}, 1000);
+if (scenario === "hang" || scenario === "stubborn") setInterval(() => {}, 1000);
+// "stubborn" also ignores SIGTERM (POSIX only; Windows kill() cannot be ignored).
+if (scenario === "stubborn") process.on("SIGTERM", () => {});
 out("ready", null, {
   session: "fake",
   media: { port: 40000, token: "0123456789abcdef0123456789abcdef" },
@@ -33,7 +35,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const msg = JSON.parse(line);
   const t = msg.task_id;
   if (msg.type === "shutdown") {
-    if (scenario !== "hang") process.exit(0);
+    if (scenario !== "hang" && scenario !== "stubborn") process.exit(0);
     return;
   }
   if (msg.type === "cancel") {

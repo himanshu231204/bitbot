@@ -242,6 +242,16 @@ test("shutdown kills a worker that ignores it", async () => {
   assert.ok(Date.now() - t0 >= 400, "waited for the timeout before killing");
 });
 
+test("shutdown does not hang on a worker that survives the kill", async () => {
+  const { bridge, seen } = await started("stubborn");
+  const t0 = Date.now();
+  await bridge.shutdown();
+  assert.equal(bridge.state, "idle");
+  assert.ok(Date.now() - t0 < 3000, "shutdown finished");
+  if (process.platform !== "win32")
+    assert.ok(seen.logs.includes("worker survived the kill; force-killing it"));
+});
+
 test("sendText refuses empty, too long and non-string input", async () => {
   const { bridge } = await started("flow");
   assert.equal(bridge.sendText("   "), null);
