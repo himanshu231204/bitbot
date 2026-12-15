@@ -81,7 +81,7 @@ stateDiagram-v2
 
 ## Worker lifecycle
 
-- Main starts the worker with `python -m bitbot_worker --session gemini_live`. In tests and in development without a key, use the fake session, which needs a script: `python -m bitbot_worker --session fake --script tests/fixtures/live/diagram-flow.json` (path from the repository root). Stdout is protocol only; stderr goes to the log.
+- Main starts the worker with `python -m bitbot_worker --session gemini_live`. In tests and in development without a key, use the fake session, which needs a script: `python -m bitbot_worker --session fake --script ../../tests/fixtures/live/diagram-flow.json`, run from `workers/agent` like every worker command. Stdout is protocol only; stderr goes to the log.
 - Main waits for `ready`. If `ready.media` is present it connects to the media channel (see [media-channel.md](media-channel.md)).
 - A worker crash ends the session and shows a recoverable error in the bar. Main does not restart it in a loop; the user starts a new session.
 - On quit, main sends `shutdown`, waits up to 2 seconds, then kills the process.
