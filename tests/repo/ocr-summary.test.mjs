@@ -86,7 +86,7 @@ test("Windows line endings are accepted", () => {
 test("a first pull request skips the local review", () => {
   for (const association of ["FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR"]) {
     const reason = exemptReason({ author_association: association, labels: [] });
-    assert.match(reason, /no merged pull request/);
+    assert.match(reason, /no commit in this repository/);
   }
 });
 

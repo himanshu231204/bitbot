@@ -2,7 +2,7 @@
 # run (npm run review). Needs no secrets, so it works on pull requests from forks.
 # It checks that the summary was pasted and filled in; it cannot prove the run
 # happened. The server-side review in ocr-review.yml is the backstop.
-# A pull request from an author with no merged pull request here yet, or one a
+# A pull request from a FIRST_TIME_CONTRIBUTOR or FIRST_TIMER (no commit here yet), or one a
 # maintainer labels `good first issue` (any case), passes
 # without the summary (see exemptReason in scripts/ocr-summary.mjs).
 name: Open Code Review summary

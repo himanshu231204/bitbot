@@ -27,8 +27,9 @@ jobs:
               `Thanks for your first pull request to BitBot, @${author}!`,
               "",
               "CI runs the tests on Ubuntu and Windows, and a maintainer will review it.",
-              "Until your first pull request here is merged, the local Open Code Review step " +
-                "is optional, so you can leave that section of the template as it is.",
+              "Until you have a commit in BitBot (usually your first merged PR), " +
+                "the Open Code Review step is optional, " +
+                "so you can leave that section of the template as it is.",
               "If anything in CONTRIBUTING.md was unclear, say so here. " +
                 "That helps the next person.",
             ].join("\n");

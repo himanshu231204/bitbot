@@ -65,7 +65,7 @@ export function checkBody(body) {
   return problems;
 }
 
-// Until an author's first pull request is merged, and on any pull request a
+// Until an author has a commit in the repository, and on any pull request a
 // maintainer labels `good first issue`, the local review is optional: setting
 // up OCR is too much for a first change. GitHub reports authors with no commits
 // in the repository as FIRST_TIME_CONTRIBUTOR (or FIRST_TIMER on GitHub as a
@@ -75,7 +75,7 @@ export const EXEMPT_LABEL = "good first issue";
 
 export function exemptReason(pullRequest) {
   if (EXEMPT_ASSOCIATIONS.includes(pullRequest?.author_association)) {
-    return "The author has no merged pull request here yet, so the local review is optional.";
+    return "The author has no commit in this repository yet, so the local review is optional.";
   }
   const labels = (pullRequest?.labels || []).map((l) => String(l?.name || "").toLowerCase());
   if (labels.includes(EXEMPT_LABEL)) {

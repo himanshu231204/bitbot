@@ -20,7 +20,7 @@ The rules in this file and in [CONTRIBUTING.md](CONTRIBUTING.md) come first wher
 
 ## Code review before every PR
 
-Run [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) on your branch before you open or update a pull request. It is required, and CI fails a PR whose description lacks the summary. The only exceptions are pull requests from an author with no merged pull request here yet and pull requests a maintainer labels `good first issue`. Full details are in [CONTRIBUTING.md](CONTRIBUTING.md#code-review-before-you-open-a-pr).
+Run [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) on your branch before you open or update a pull request. It is required, and CI fails a PR whose description lacks the summary. The only exceptions are pull requests from an author GitHub marks as `FIRST_TIME_CONTRIBUTOR` or `FIRST_TIMER` (no commit in the repository yet) and pull requests a maintainer labels `good first issue`. Full details are in [CONTRIBUTING.md](CONTRIBUTING.md#code-review-before-you-open-a-pr).
 
 1. Install the CLI once:
    ```bash

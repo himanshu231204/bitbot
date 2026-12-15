@@ -52,7 +52,7 @@ You don't need Windows, an API key or a microphone to help. The contracts and th
 1. Clone and install, as in steps 1 and 2 of the [quickstart](QUICKSTART.md).
 2. Run the tests and the demo (quickstart steps 3 and 4). The worker turns a Hinglish request into a diagram.
 3. Pick an issue labelled [`good first issue`](https://github.com/himanshu231204/bitbot/labels/good%20first%20issue) or [`help wanted`](https://github.com/himanshu231204/bitbot/labels/help%20wanted), and comment `/claim` on it to take it.
-4. Open a pull request. Until your first pull request here is merged, the local Open Code Review step is optional.
+4. Open a pull request. Until you have a commit in BitBot (usually your first merged pull request), the local Open Code Review step is optional.
 
 ## Roadmap
 
