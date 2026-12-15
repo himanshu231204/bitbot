@@ -1,0 +1,76 @@
+"""Newline-delimited JSON framing for the desktop-worker control channel.
+
+stdout carries protocol messages only. Diagnostics go to stderr, and screen
+or audio content never goes to either.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from . import PROTOCOL_VERSION
+
+DESKTOP_TYPES = {"request", "frame", "tool_result", "cancel", "shutdown"}
+SESSION_TYPES = {"frame", "shutdown", "ready"}
+
+
+class MalformedMessage(ValueError):
+    """An input line that is not a well-formed desktop message."""
+
+
+def make(type_: str, task_id: str | None, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "type": type_,
+        "task_id": task_id,
+        "payload": payload or {},
+    }
+
+
+def encode(message: dict[str, Any]) -> str:
+    return json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
+def decode(line: str) -> dict[str, Any]:
+    """Parse one desktop message and check its envelope and payload basics.
+
+    The desktop validates against the full schema before sending; this check
+    keeps a bad line from reaching the session.
+    """
+    try:
+        message = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise MalformedMessage(f"not JSON: {exc.msg}") from None
+    if not isinstance(message, dict):
+        raise MalformedMessage("message must be a JSON object")
+    if set(message) != {"protocol_version", "type", "task_id", "payload"}:
+        raise MalformedMessage("message needs exactly protocol_version, type, task_id and payload")
+    if message["protocol_version"] != PROTOCOL_VERSION:
+        raise MalformedMessage(f"unsupported protocol_version {message['protocol_version']!r}")
+    type_ = message["type"]
+    if type_ not in DESKTOP_TYPES:
+        raise MalformedMessage(f"unexpected message type {type_!r} from desktop")
+    task_id = message["task_id"]
+    if type_ in SESSION_TYPES:
+        if task_id is not None:
+            raise MalformedMessage(f"{type_} must have a null task_id")
+    elif not isinstance(task_id, str) or not task_id:
+        raise MalformedMessage(f"{type_} needs a task_id")
+    payload = message["payload"]
+    if not isinstance(payload, dict):
+        raise MalformedMessage("payload must be an object")
+
+    if type_ == "request":
+        source = payload.get("input")
+        if not isinstance(source, dict) or source.get("kind") not in {"text", "voice"}:
+            raise MalformedMessage("request needs input.kind text or voice")
+        if source["kind"] == "text" and not (isinstance(source.get("text"), str) and source["text"]):
+            raise MalformedMessage("text request needs non-empty input.text")
+    elif type_ == "frame":
+        if not isinstance(payload.get("frame_id"), str) or not payload["frame_id"]:
+            raise MalformedMessage("frame needs a frame_id")
+    elif type_ == "tool_result":
+        if not isinstance(payload.get("call_id"), str) or not isinstance(payload.get("ok"), bool):
+            raise MalformedMessage("tool_result needs call_id and ok")
+    return message

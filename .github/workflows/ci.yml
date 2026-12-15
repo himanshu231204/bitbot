@@ -10,17 +10,29 @@ permissions:
 
 jobs:
   contracts:
-    name: Contract fixtures (Node and Python)
-    runs-on: ubuntu-latest
+    name: Contracts and worker (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Install worker test dependencies
+        run: python -m pip install -r workers/agent/requirements-dev.txt
       - name: Node contract tests
         run: npm test
       - name: Python contract tests
         run: python -m unittest discover -s tests/contracts -p "test_*.py" -v
+      - name: Worker tests
+        working-directory: workers/agent
+        run: python -m unittest discover -s tests -t . -v

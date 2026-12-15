@@ -1,0 +1,85 @@
+{
+  "description": "Scripted Live session for the first milestone. Each turn lists the events the model would send for matching input. Synthetic data only.",
+  "turns": [
+    {
+      "match": ["mic se model tak", "mic to model"],
+      "match_voice": true,
+      "events": [
+        { "kind": "output_transcript", "text": "Mic se model tak ka flow bana raha hoon." },
+        {
+          "kind": "tool_call",
+          "name": "draw_diagram",
+          "call_id": "call-flow",
+          "args": {
+            "diagram": {
+              "nodes": [
+                { "id": "mic", "label": "Mic" },
+                { "id": "live", "label": "Gemini Live" },
+                { "id": "model", "label": "Model" }
+              ],
+              "edges": [
+                { "from": "mic", "to": "live", "label": "audio" },
+                { "from": "live", "to": "model" }
+              ]
+            }
+          }
+        },
+        { "kind": "speech", "text": "Mic ka audio Gemini Live tak jaata hai, aur wahan se model tak." },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["broken diagram"],
+      "events": [
+        {
+          "kind": "tool_call",
+          "name": "draw_diagram",
+          "call_id": "call-broken",
+          "args": {
+            "diagram": {
+              "nodes": [{ "id": "mic", "label": "Mic" }, { "id": "model", "label": "Model" }],
+              "edges": [{ "from": "mic", "to": "speaker" }]
+            }
+          }
+        },
+        { "kind": "speech", "text": "That diagram had a broken arrow." },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["slow explanation"],
+      "ignores_interrupt": true,
+      "events": [
+        { "kind": "speech", "text": "Pehle mic se shuru karte hain." },
+        {
+          "kind": "tool_call",
+          "name": "draw_diagram",
+          "call_id": "call-late",
+          "delay_ms": 150,
+          "args": {
+            "diagram": {
+              "nodes": [{ "id": "old", "label": "Old diagram" }],
+              "edges": []
+            }
+          }
+        },
+        { "kind": "turn_complete", "delay_ms": 10 }
+      ]
+    },
+    {
+      "match": ["double complete"],
+      "events": [
+        { "kind": "speech", "text": "Done." },
+        { "kind": "turn_complete" },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["unknown tool"],
+      "events": [
+        { "kind": "tool_call", "name": "delete_everything", "call_id": "call-unknown", "args": {} },
+        { "kind": "turn_complete" }
+      ]
+    }
+  ]
+}

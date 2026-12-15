@@ -156,7 +156,7 @@ Keep the agent contract, the desktop event protocol, and the plugin manifest doc
 | [tests](./tests/README.md) | Fixtures and end-to-end validation |
 | [assets](./assets/README.md) | Mascot and desktop artwork |
 
-Run the contract checks with `npm test` and `python -m unittest discover -s tests/contracts -p "test_*.py"`. CI runs both on every pull request.
+Run `npm ci` and `python -m pip install -r workers/agent/requirements-dev.txt` once. Then run the contract checks with `npm test` and `python -m unittest discover -s tests/contracts -p "test_*.py"`, and the worker tests from `workers/agent` with `python -m unittest discover -s tests -t .`. CI runs all three on Ubuntu and Windows for every pull request.
 
 ## Implementation handoff
 
@@ -168,7 +168,7 @@ Run the contract checks with `npm test` and `python -m unittest discover -s test
 | Agent track (suggested for Claude) | Build the Python worker with a fixture transcript, then connect the ADK Gemini Live session with mic audio, desktop frames and streamed speech output. Return diagram data and an explanation for the desktop to validate. |
 | Integration | Agree on one versioned message schema in the first change, then run both tracks against its fixtures. A single contributor can take both tracks sequentially. |
 
-**Initial desktop–worker contract.** Use newline-delimited JSON on the worker's private standard streams. Reserve stdout for protocol messages. Each message carries a protocol version, task ID, event type and typed payload. Desktop sends a request or cancel. The worker returns a diagram proposal (nodes with unique IDs and labels, edges with valid endpoint IDs), speech text, completion or a structured error. The desktop rejects malformed proposals and stale task IDs. Stop invalidates the active ID before requesting worker cancellation. Test duplicate completion, a late result after Stop and worker exit mid-task.
+**Desktop–worker contract (v0 draft, implemented).** Newline-delimited JSON on the worker's private standard streams, defined in [`message.v0.schema.json`](packages/contracts/schema/message.v0.schema.json). stdout carries protocol messages only. Each message has a protocol version, type, task ID (null for session-level messages) and typed payload. Desktop sends `request` (typed text or voice), `frame` (frame ID, capture time, displays with bounds and scale), `tool_result`, `cancel` and `shutdown`. The worker sends `ready`, `transcript`, `speech`, `diagram_proposal` (call ID, the frame it was based on, the diagram), `complete`, `cancel_ack` and structured `error`. A new request supersedes the active task. After Stop, a supersede or completion, the worker drops every later event from that task's turn, and it sends `complete` at most once. Electron main still validates each message with `@bitbot/contracts` and rejects stale task IDs, because the worker's checks are a second line, not the authority. Frame and audio bytes will use a separate local media channel, which is not implemented yet.
 
 **Development prerequisites.** Start with Git, Node/npm and Python for the fixture-driven build. Record and lock the versions used in the first PR. For the live test use a Windows 11 machine, microphone, speaker, network connection and a Gemini API key. Check the key and Live model at startup and show a recovery instruction when it is missing. The fixture path should run offline with a fake Live session, without a network, an API key or a GPU.
 
