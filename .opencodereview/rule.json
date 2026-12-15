@@ -1,0 +1,24 @@
+{
+  "exclude": [
+    "tests/fixtures/**",
+    "assets/**",
+    "**/package-lock.json"
+  ],
+  "rules": [
+    {
+      "path": "workers/agent/**/*.py",
+      "rule": "BitBot's Python worker talks to the Electron app over newline-delimited JSON on stdin and stdout. Flag any message shape that does not match packages/contracts/schema/message.v0.schema.json, any print or log to stdout that is not a protocol message, and any place where an API key, audio, or screen frame could be logged or written to disk. Check that a stopped or superseded task cannot still emit proposals.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "apps/desktop/**/*.{ts,tsx}",
+      "rule": "BitBot's desktop app runs sandboxed Electron windows with a strict Content Security Policy and a typed preload bridge. Flag anything that enables nodeIntegration, disables contextIsolation or the sandbox, loosens the CSP, exposes Node or ipcRenderer directly to the renderer, or acts on the user's screen without an explicit approval step.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "packages/contracts/**",
+      "rule": "These JSON Schemas are the contract between the TypeScript app and the Python worker. Flag breaking changes that are not reflected in protocol_version, and changes that are not matched by tests in tests/contracts.",
+      "merge_system_rule": true
+    }
+  ]
+}
