@@ -121,6 +121,17 @@ Build the Windows desktop app in **TypeScript with Electron**. Use the Electron 
 
 Keep the agent contract, the desktop event protocol, and the plugin manifest documented here as they evolve. Record benchmarks and verified behavior alongside implementation changes.
 
+## Repository layout
+
+| Path | Start here for |
+| --- | --- |
+| [apps/desktop](./apps/desktop/README.md) | Electron UI, trusted controller and Windows packaging |
+| [workers/agent](./workers/agent/README.md) | ADK, Ollama and local speech |
+| [packages/contracts](./packages/contracts/README.md) | Shared message and diagram formats |
+| [packages/integrations](./packages/integrations/README.md) | Windows, browser and connector adapters |
+| [tests](./tests/README.md) | Fixtures and end-to-end validation |
+| [assets](./assets/README.md) | Mascot and desktop artwork |
+
 ## Implementation handoff
 
 **First PR — speak an idea and edit the resulting diagram.** An English or Hinglish utterance such as “Mic se model tak ka flow draw karo” produces a canvas with editable nodes and edges, plus a short spoken explanation. The user can move a node and interrupt the explanation. Browser control and publishing belong to later milestones in the build order above.
