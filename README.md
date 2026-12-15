@@ -36,7 +36,7 @@ Reviewed 15 December 2026. Skydive is the macOS interaction reference. The Windo
 
 | Option | Decision |
 | --- | --- |
-| Google ADK | Use for the voice assistant and its plugins. The first local path uses separate speech-to-text and text-to-speech, with Gemma served by Ollama. Cloud models (Gemini Live, OpenAI computer use or Claude computer use) are optional, opt-in per session for visual tasks, and return the same action proposals as the local model. See [docs/skydive-parity.md](docs/skydive-parity.md#4-models-and-providers). |
+| Google ADK | Use for the voice assistant and its plugins. The first local path uses separate speech-to-text and text-to-speech, with Gemma served by Ollama. Live mode streams the selected window and the mic into a Gemini Live session through ADK, with consent asked every session; Gemma via Ollama is the offline fallback. OpenAI and Claude computer use are later options. All routes return the same action proposals. See [docs/skydive-parity.md](docs/skydive-parity.md#4-models-and-providers). |
 | LangGraph | Revisit if BitBot needs workflows that persist across restarts, pause for long approvals, and resume with explicit graph state. Keep it out of the initial voice loop. |
 | LangChain | Consider an individual integration if it fills a gap. ADK owns the agent loop, and MCP or official APIs provide service actions. |
 
