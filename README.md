@@ -139,7 +139,7 @@ Build the Windows desktop app in **TypeScript with Electron**. Use the Electron 
 
 ## Build order for Claude and Codex
 
-The four steps below are the short version. [docs/skydive-parity.md](docs/skydive-parity.md#7-build-plan) breaks them into seven phases with acceptance tests.
+The four steps below are the short version. [docs/skydive-parity.md](docs/skydive-parity.md#7-build-plan) breaks them into seven phases with acceptance tests, and the [roadmap](ROADMAP.md) turns those phases into milestones and GitHub issues contributors can pick up.
 
 1. **Voice and canvas.** Turn a spoken idea into a short spoken explanation and an editable node-and-arrow diagram. Test on Windows with Gemini Live and an actual microphone.
 2. **Show me where.** From the live desktop stream, find a control in VS Code and point to it while explaining it. Test window moves, multiple monitors, DPI, and stale frames.
