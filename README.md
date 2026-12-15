@@ -126,11 +126,14 @@ Keep the agent contract, the desktop event protocol, and the plugin manifest doc
 | Path | Start here for |
 | --- | --- |
 | [apps/desktop](./apps/desktop/README.md) | Electron UI, trusted controller and Windows packaging |
+| [apps/desktop/overlay](./apps/desktop/overlay/README.md) | Click-through pointer, annotation and action-ring overlay |
 | [workers/agent](./workers/agent/README.md) | ADK, Ollama and local speech |
-| [packages/contracts](./packages/contracts/README.md) | Shared message and diagram formats |
+| [packages/contracts](./packages/contracts/README.md) | Shared message, diagram and connector manifest schemas ([draft v0](./packages/contracts/schema/README.md)) |
 | [packages/integrations](./packages/integrations/README.md) | Windows, browser and connector adapters |
 | [tests](./tests/README.md) | Fixtures and end-to-end validation |
 | [assets](./assets/README.md) | Mascot and desktop artwork |
+
+Run the contract checks with `npm test` and `python -m unittest discover -s tests/contracts -p "test_*.py"`. CI runs both on every pull request.
 
 ## Implementation handoff
 

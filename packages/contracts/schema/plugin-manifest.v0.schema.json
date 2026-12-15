@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/himanshu231204/bitbot/packages/contracts/schema/plugin-manifest.v0.schema.json",
+  "title": "BitBot connector manifest (v0, draft)",
+  "description": "Declares a connector for the plugin host. Credentials never go in the manifest; the host supplies them from the OS credential store at execution time.",
+  "type": "object",
+  "required": ["name", "transport", "auth", "tools", "permissions"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "transport": { "enum": ["stdio", "streamable_http", "rest_adapter"] },
+    "endpoint": { "type": "string", "description": "Remote URL for streamable_http or the REST base URL." },
+    "command": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Reviewed local command for stdio servers."
+    },
+    "auth": { "enum": ["none", "oauth", "api_key"] },
+    "tools": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Enabled tool names. Tools not listed stay disabled."
+    },
+    "permissions": {
+      "type": "array",
+      "items": { "enum": ["read", "draft", "write", "publish"] }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "transport": { "const": "stdio" } } }, "then": { "required": ["command"] } },
+    { "if": { "properties": { "transport": { "enum": ["streamable_http", "rest_adapter"] } } }, "then": { "required": ["endpoint"] } }
+  ]
+}

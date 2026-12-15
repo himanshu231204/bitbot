@@ -1,0 +1,33 @@
+# Node / Electron
+node_modules/
+out/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local media, recordings and diagnostics (keep private data out of the repo)
+recordings/
+*.wav
+*.mp3
+*.webm
+*.log
+crash-reports/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

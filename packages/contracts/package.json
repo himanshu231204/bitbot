@@ -1,0 +1,13 @@
+{
+  "name": "@bitbot/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Versioned desktop-worker message, diagram and plugin manifest schemas",
+  "license": "MIT",
+  "exports": {
+    "./schema/*": "./schema/*"
+  },
+  "files": [
+    "schema"
+  ]
+}

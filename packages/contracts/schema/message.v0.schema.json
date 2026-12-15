@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/himanshu231204/bitbot/packages/contracts/schema/message.v0.schema.json",
+  "title": "BitBot desktop-worker message (v0, draft)",
+  "description": "One newline-delimited JSON message on the worker's private stdin or stdout. Desktop sends request and cancel; the worker sends the rest.",
+  "type": "object",
+  "required": ["protocol_version", "task_id", "type", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": { "const": 0 },
+    "task_id": { "type": "string", "minLength": 1 },
+    "type": {
+      "enum": ["request", "cancel", "cancel_ack", "diagram_proposal", "speech", "complete", "error"]
+    },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "request" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["transcript"],
+            "properties": { "transcript": { "type": "string" } }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "diagram_proposal" } } },
+      "then": {
+        "properties": {
+          "payload": { "$ref": "diagram.v0.schema.json" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "speech" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["text"],
+            "properties": { "text": { "type": "string" } }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "error" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" },
+              "recoverable": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

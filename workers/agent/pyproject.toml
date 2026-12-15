@@ -1,0 +1,11 @@
+[project]
+name = "bitbot-agent"
+version = "0.0.0"
+description = "BitBot Python worker: Google ADK agent, Ollama model access and local speech"
+license = "MIT"
+requires-python = ">=3.11"
+# Runtime dependencies (google-adk, litellm, speech engines) are added and
+# locked in the first implementation PR, as the README handoff asks.
+dependencies = []
+
+# Add a [build-system] table together with the first Python package.
