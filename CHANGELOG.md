@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Gemini Live adapter for the worker through Google ADK (`--session gemini_live`), a loopback media channel for frames, mic audio and speech, the `interrupted` message and `ready.media`, and pinned `requirements-live.txt` (#7).
+- `ROADMAP.md` with seven milestones and the GitHub issues for each, and contributor guidance on labels and milestones.
+
 ## [0.1.0] - 2026-12-15
 
 First planning and foundation release. BitBot does not run as an assistant yet: the desktop app and the real Gemini Live connection are still to come.

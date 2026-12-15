@@ -10,7 +10,7 @@
 
 ```bash
 npm ci
-python -m pip install -r workers/agent/requirements-dev.txt
+python -m pip install -r workers/agent/requirements-live.txt -r workers/agent/requirements-dev.txt
 npm test
 python -m unittest discover -s tests/contracts -p "test_*.py"
 cd workers/agent && python -m unittest discover -s tests -t .
