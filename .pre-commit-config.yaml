@@ -19,6 +19,7 @@ repos:
         args: [--fix=lf]
       - id: check-yaml
       - id: check-json
+        exclude: (^|/)tsconfig[^/]*\.json$ # tsconfig files are JSON with comments
       - id: check-toml
       - id: check-merge-conflict
       - id: check-case-conflict
