@@ -1,7 +1,7 @@
 [project]
 name = "bitbot-agent"
 version = "0.0.0"
-description = "BitBot Python worker: Google ADK agent, Ollama model access and local speech"
+description = "BitBot Python worker: Google ADK agent with a Gemini Live session"
 license = "MIT"
 requires-python = ">=3.11"
 # Runtime dependencies (google-adk, litellm, speech engines) are added and
