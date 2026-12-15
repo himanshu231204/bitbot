@@ -15,8 +15,9 @@ Run [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) on you
    npm install -g @alibaba-group/open-code-review@1.14.14
    ```
 2. Set up a provider once. Pick one; each needs a model with tool calling.
-   - NVIDIA, the same model the project's CI uses (key from build.nvidia.com):
+   - NVIDIA, the same model the project's CI uses (key from build.nvidia.com). Set the key in your shell first, or the last command saves an empty key:
      ```bash
+     export NVIDIA_API_KEY=nvapi-...   # PowerShell: $env:NVIDIA_API_KEY = "nvapi-..."
      ocr config set provider nvidia
      ocr config set custom_providers.nvidia.url https://integrate.api.nvidia.com/v1
      ocr config set custom_providers.nvidia.protocol openai
@@ -26,17 +27,18 @@ Run [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) on you
      ```
    - Gemini (key from Google AI Studio):
      ```bash
+     export GEMINI_API_KEY=...         # PowerShell: $env:GEMINI_API_KEY = "..."
      ocr config set provider gemini
      ocr config set providers.gemini.api_key "$GEMINI_API_KEY"
      ocr config set model gemini-3.8-flash
      ```
    - No key: use delegation mode in step 3. You review the files OCR lists, with the `open-code-review-delegate` skill in [`.claude/skills`](.claude/skills/README.md).
-3. Review the branch against `main`:
+3. Commit your changes, then review the branch against `main`. Only committed changes are reviewed:
    ```bash
    npm run review                  # with a provider from step 2
    npm run review -- --delegate    # no key: lists files and rules for you to review
    ```
-4. Fix each finding, or say in the PR why you left it. Re-run after fixes.
+4. Fix each finding, or say in the PR why you left it. Commit the fixes, then run the review again.
 5. Paste the block printed between `<!-- ocr-summary:start -->` and `<!-- ocr-summary:end -->` into the **Open Code Review** section of the PR template, fill in every line, and tick the box.
 
 Report findings honestly. In delegation mode, say that you reviewed your own changes. Never put an API key in a file, command history you commit, or the PR description; keep it in your shell environment or OCR's user config.

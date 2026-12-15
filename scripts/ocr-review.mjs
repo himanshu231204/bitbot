@@ -10,7 +10,7 @@
 // calls, for example NVIDIA's free API (same as CI) or a free Gemini key.
 // CONTRIBUTING.md has the setup. Results go to .ocr/ (git ignores it).
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { formatSummary, summarizeResult } from "./ocr-summary.mjs";
 
 const args = process.argv.slice(2);
@@ -22,6 +22,13 @@ const take = (flag) => {
 };
 const delegate = args.includes("--delegate");
 if (delegate) args.splice(args.indexOf("--delegate"), 1);
+
+// The summary always describes base..HEAD, so refuse flags that review another range.
+const rangeFlag = args.find((a) => /^(--from|--to|--commit|-c)(=|$)/.test(a));
+if (rangeFlag) {
+  console.error(`${rangeFlag} is not supported here; use --base to change the base. The review always ends at HEAD.`);
+  process.exit(2);
+}
 
 const run = (cmd, cmdArgs, opts = {}) =>
   spawnSync(cmd, cmdArgs, { encoding: "utf8", shell: process.platform === "win32", ...opts });
@@ -43,6 +50,10 @@ if (!base) {
 const head = git("rev-parse", "--short=12", "HEAD");
 const dirty = git("status", "--porcelain") !== "";
 mkdirSync(".ocr", { recursive: true });
+rmSync(".ocr/summary.md", { force: true });
+if (dirty) {
+  console.error("Note: only committed changes are reviewed. Commit your work and run this again to include it.\n");
+}
 
 let summary;
 if (delegate) {
@@ -56,6 +67,7 @@ if (delegate) {
   summary = formatSummary({ mode: "delegate", ocrVersion, base, head, dirty, counts: null });
 } else {
   const out = ".ocr/review.json";
+  rmSync(out, { force: true }); // never read a previous run's results
   const review = run(
     "ocr",
     ["review", "--from", base, "--format", "json", "--audience", "agent", "--output", out, ...args],

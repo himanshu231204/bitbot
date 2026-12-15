@@ -112,6 +112,7 @@ Every pull request needs a local [Open Code Review](https://github.com/alibaba/o
    - **Native:** OCR calls a model with your own key, then you run `npm run review`. Two free options:
      - NVIDIA, the same setup the project's CI uses. Get a key at [build.nvidia.com](https://build.nvidia.com) (free for development and testing):
        ```bash
+       export NVIDIA_API_KEY=nvapi-...   # PowerShell: $env:NVIDIA_API_KEY = "nvapi-..."
        ocr config set provider nvidia
        ocr config set custom_providers.nvidia.url https://integrate.api.nvidia.com/v1
        ocr config set custom_providers.nvidia.protocol openai
@@ -121,15 +122,16 @@ Every pull request needs a local [Open Code Review](https://github.com/alibaba/o
        ```
      - Gemini, with a free key from Google AI Studio:
        ```bash
+       export GEMINI_API_KEY=...         # PowerShell: $env:GEMINI_API_KEY = "..."
        ocr config set provider gemini
        ocr config set providers.gemini.api_key "$GEMINI_API_KEY"
        ocr config set model gemini-3.8-flash
        ```
    - **Delegate:** your coding agent (Claude Code, Codex and others) does the reviewing with the subscription you already have, using the `open-code-review-delegate` skill in [`.claude/skills`](.claude/skills/README.md). Run `npm run review -- --delegate`, ask your agent to review the listed files with that skill, and fill in the findings line.
-3. Fix what it finds, or say why not.
+3. Fix what it finds, or say why not. OCR reviews committed changes only, so commit your fixes before you run it again.
 4. Paste the block that `npm run review` prints into the **Open Code Review** section of the PR description, and tick the box.
 
-The **Open Code Review summary** CI check fails until that section is filled in. It checks the summary is there; it can't prove the run happened, so please be honest about it. Maintainers also run OCR on every PR in CI. Bots such as Dependabot are exempt.
+The **Open Code Review summary** CI check fails until that section is filled in. It checks the summary is there; it can't prove the run happened, so please be honest about it. CI also runs OCR on PRs from branches in this repository once the `NVIDIA_API_KEY` secret is set; it does not run automatically on PRs from forks. Bots such as Dependabot are exempt.
 
 ## AI-assisted contributions
 

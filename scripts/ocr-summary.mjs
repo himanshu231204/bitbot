@@ -31,7 +31,7 @@ export function formatSummary({ mode, ocrVersion, base, head, dirty, counts }) {
     START,
     `- Mode: ${mode}`,
     `- OCR version: ${ocrVersion}`,
-    `- Range: ${base}..${head}${dirty ? " (plus uncommitted changes)" : ""}`,
+    `- Range: ${base}..${head}${dirty ? " (uncommitted changes not reviewed)" : ""}`,
     `- Findings: ${findings}`,
     `- What I did about them: <fixed, or why not>`,
     END,
@@ -53,7 +53,9 @@ export function checkBody(body) {
     return problems;
   }
   const block = text.slice(start + START.length, end);
-  const field = (name) => (block.match(new RegExp(`^\\s*-\\s*${name}:\\s*(.+)$`, "m")) || [])[1]?.trim() || "";
+  // [ \t] and not \s, so a blank field cannot swallow the next line.
+  const field = (name) =>
+    (block.match(new RegExp(`^[ \\t]*-[ \\t]*${name}:[ \\t]*(.*)$`, "m")) || [])[1]?.trim() || "";
   for (const name of ["Mode", "OCR version", "Range", "Findings", "What I did about them"]) {
     const value = field(name);
     if (!value || /^<.*>$/.test(value)) problems.push(`Fill in "${name}" in the Open Code Review summary.`);

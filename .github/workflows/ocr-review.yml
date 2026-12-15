@@ -24,8 +24,30 @@ on:
 permissions:
   contents: read
 
+# Concurrency is evaluated before the job's `if`, so only events that will
+# really review share the per-PR group. Every other event (other comments,
+# comments from people without write access, drafts, fork PRs) gets its own
+# group and cannot cancel a running review.
 concurrency:
-  group: ocr-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name == 'issue_comment' && !startsWith(github.event.comment.body, '/open-code-review') && github.run_id || 'review' }}
+  group: >-
+    ${{
+      (
+        (
+          github.event_name == 'pull_request'
+          && !github.event.pull_request.draft
+          && github.event.pull_request.head.repo.full_name == github.repository
+        )
+        || (
+          github.event_name == 'issue_comment'
+          && github.event.issue.pull_request
+          && github.event.comment.user.type != 'Bot'
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+          && startsWith(github.event.comment.body, '/open-code-review')
+        )
+      )
+      && format('ocr-review-{0}', github.event.pull_request.number || github.event.issue.number)
+      || format('ocr-noop-{0}', github.run_id)
+    }}
   cancel-in-progress: true
 
 jobs:
@@ -49,7 +71,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-      issues: write
     env:
       HAS_KEY: ${{ secrets.NVIDIA_API_KEY != '' }}
     steps:
@@ -57,11 +78,25 @@ jobs:
         if: env.HAS_KEY != 'true'
         run: echo "::notice::NVIDIA_API_KEY is not set, so the AI review was skipped. See DEVELOPMENT.md."
 
+      # A comment event carries no PR refs, so look them up for the action.
+      - name: Get PR refs for a comment re-review
+        id: pr
+        if: env.HAS_KEY == 'true' && github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+            --jq '"base_ref=\(.base.ref)\nhead_sha=\(.head.sha)"' >> "$GITHUB_OUTPUT"
+
       - name: Review with Open Code Review
         if: env.HAS_KEY == 'true'
         uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
         with:
           ocr_version: '1.14.14'
+          # Empty on pull_request events, where the action reads the refs itself.
+          base_ref: ${{ steps.pr.outputs.base_ref }}
+          head_sha: ${{ steps.pr.outputs.head_sha }}
           # NVIDIA API catalog, OpenAI-compatible Chat Completions
           llm_url: https://integrate.api.nvidia.com/v1/chat/completions
           llm_protocol: openai

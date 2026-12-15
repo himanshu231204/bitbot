@@ -45,6 +45,27 @@ test("a missing block or unticked box fails", () => {
   assert.ok(checkBody("- [ ] I ran Open Code Review on this branch").length >= 1);
 });
 
+test("a blank field fails even when the next line is filled", () => {
+  const body = [
+    "- [x] I ran Open Code Review on this branch",
+    "<!-- ocr-summary:start -->",
+    "- Mode: native",
+    "- OCR version:",
+    "- Range:",
+    "- Findings:",
+    "- What I did about them: Nothing to fix.",
+    "<!-- ocr-summary:end -->",
+  ].join("\n");
+  const problems = checkBody(body);
+  for (const name of ["OCR version", "Range", "Findings"]) {
+    assert.ok(
+      problems.some((p) => p.includes(`"${name}"`)),
+      name,
+    );
+  }
+  assert.equal(problems.length, 3);
+});
+
 test("Windows line endings are accepted", () => {
   const block = formatSummary({
     mode: "native",
