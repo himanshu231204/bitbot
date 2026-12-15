@@ -13,11 +13,10 @@ from types import SimpleNamespace
 from unittest import mock
 
 try:
-    from google.adk.events import Event
-    from google.genai import types
-
     from bitbot_worker import gemini_live
     from bitbot_worker.gemini_live import GeminiLiveSession
+    from google.adk.events import Event
+    from google.genai import types
 except ImportError:  # pragma: no cover - the live extra is not installed
     gemini_live = None
 
@@ -89,7 +88,9 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
     def test_run_config_streams_audio_and_keeps_long_sessions(self):
         config = self.runner.calls[0]["run_config"]
         self.assertEqual(config.streaming_mode.name, "BIDI")
-        self.assertEqual([types.Modality(m) for m in config.response_modalities], [types.Modality.AUDIO])
+        self.assertEqual(
+            [types.Modality(m) for m in config.response_modalities], [types.Modality.AUDIO]
+        )
         self.assertIsNotNone(config.session_resumption)
         self.assertIsNotNone(config.context_window_compression.sliding_window)
         self.assertFalse(config.save_live_blob)
@@ -129,7 +130,13 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             event(
                 content=types.Content(
                     role="model",
-                    parts=[types.Part(inline_data=types.Blob(data=b"\x01" * 960, mime_type="audio/pcm;rate=24000"))],
+                    parts=[
+                        types.Part(
+                            inline_data=types.Blob(
+                                data=b"\x01" * 960, mime_type="audio/pcm;rate=24000"
+                            )
+                        )
+                    ],
                 )
             ),
             event(output_transcription=types.Transcription(text="flow.", finished=True)),
@@ -189,10 +196,14 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_stop_answers_the_stopped_turns_pending_calls_only(self):
         await self.session.start_turn(1, "a")
-        old = asyncio.create_task(self.session.draw_diagram([], [], SimpleNamespace(function_call_id="old")))
+        old = asyncio.create_task(
+            self.session.draw_diagram([], [], SimpleNamespace(function_call_id="old"))
+        )
         await self.next_events(1)
         await self.session.start_turn(2, "b")
-        new = asyncio.create_task(self.session.draw_diagram([], [], SimpleNamespace(function_call_id="new")))
+        new = asyncio.create_task(
+            self.session.draw_diagram([], [], SimpleNamespace(function_call_id="new"))
+        )
         await self.next_events(1)
         await self.session.interrupt(1)
         self.assertEqual((await asyncio.wait_for(old, 1))["ok"], False)
@@ -202,7 +213,9 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_unanswered_call_times_out(self):
         with mock.patch.object(gemini_live, "TOOL_RESULT_TIMEOUT_S", 0.02):
-            result = await self.session.draw_diagram([], [], SimpleNamespace(function_call_id="slow"))
+            result = await self.session.draw_diagram(
+                [], [], SimpleNamespace(function_call_id="slow")
+            )
         self.assertFalse(result["ok"])
 
 
@@ -227,7 +240,9 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         schema = tool._get_declaration().parameters_json_schema
         self.assertEqual(schema["required"], ["nodes", "edges"])
         self.assertNotIn("tool_context", schema["properties"])
-        found = await runner.session_service.get_session(app_name="bitbot", user_id=user_id, session_id=session_id)
+        found = await runner.session_service.get_session(
+            app_name="bitbot", user_id=user_id, session_id=session_id
+        )
         self.assertIsNotNone(found)
 
     async def test_tool_arguments_from_the_model_convert_to_bitbot_diagrams(self):
@@ -235,11 +250,17 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         runner, _, _ = await session._default_runner()
         (tool,) = runner.agent.tools
         args = tool._preprocess_args(
-            {"nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], "edges": [{"source": "a", "target": "b"}]}
+            {
+                "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+                "edges": [{"source": "a", "target": "b"}],
+            }
         )
         self.assertEqual(
             gemini_live.diagram_from_args(args["nodes"], args["edges"]),
-            {"nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], "edges": [{"from": "a", "to": "b"}]},
+            {
+                "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+                "edges": [{"from": "a", "to": "b"}],
+            },
         )
 
 

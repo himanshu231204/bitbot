@@ -9,7 +9,13 @@ import { fileURLToPath } from "node:url";
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
 const security = require(join(app, "dist/main/security.js"));
-const directives = (csp) => new Map(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v.join(" ")]));
+const directives = (csp) =>
+  new Map(
+    csp
+      .split(";")
+      .map((d) => d.trim().split(/\s+/))
+      .map(([k, ...v]) => [k, v.join(" ")]),
+  );
 
 test("renderer windows are sandboxed and isolated, with no Node", () => {
   const prefs = security.secureWebPreferences("/x/preload.js");

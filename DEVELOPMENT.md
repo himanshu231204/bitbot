@@ -115,7 +115,26 @@ When you change a schema, add or update fixtures in `tests/fixtures/messages` so
 
 ## Linting and formatting
 
-No linter or formatter is configured yet. Until one is added, match the style of the surrounding code, keep Python type hints, and run the tests before pushing. Adding a linter (for example Ruff for Python and ESLint for the JavaScript) would make a good first contribution; open an issue first so the settings can be agreed.
+Linting and formatting run through [pre-commit](https://pre-commit.com/), configured in [`.pre-commit-config.yaml`](.pre-commit-config.yaml) with pinned hook versions:
+
+| Hook | Checks | Settings |
+| --- | --- | --- |
+| pre-commit-hooks | trailing whitespace, final newline, LF line endings, YAML/JSON/TOML syntax, merge markers, files over 1 MB, private keys | |
+| gitleaks | API keys and tokens: staged files on commit, every commit in the repo in CI | [`.gitleaks.toml`](.gitleaks.toml) allows only exact fake values from test fixtures; keep real keys in `.env`, which git ignores |
+| Ruff | Python lint (pyflakes, pycodestyle, import order, pyupgrade, bugbear) and formatting | [`ruff.toml`](ruff.toml), 100 columns |
+| Prettier | JavaScript, TypeScript and JSON under `apps`, `packages`, `tests` and `.github/scripts` | [`.prettierrc.json`](.prettierrc.json); fixtures in `tests/fixtures` keep their hand-written layout |
+| check-jsonschema | every `packages/contracts/schema/*.schema.json` is a valid JSON Schema | |
+
+```bash
+python -m pip install pre-commit==4.7.0   # once, in your virtual environment
+pre-commit install                        # once per clone: run on every commit
+pre-commit run --all-files                # check the whole repo
+pre-commit run ruff-check --all-files     # run one hook
+pre-commit run --hook-stage manual gitleaks-history --all-files  # the CI secret scan
+pre-commit autoupdate                     # bump hook versions (open a PR for it)
+```
+
+The first run downloads the hook environments into `~/.cache/pre-commit` and takes a minute; later runs take seconds. gitleaks needs Go, which pre-commit uses from your system or installs for you. The `Pre-commit hooks` job in CI runs the same command on every pull request, then scans the whole git history for secrets, because the commit-time scan only sees staged files.
 
 ## AI code review (Open Code Review)
 
@@ -154,6 +173,7 @@ Local providers: CONTRIBUTING.md has the setup for NVIDIA (same as CI) and Gemin
 | Problem | Fix |
 | --- | --- |
 | `npm test` says `Cannot find package '@bitbot/contracts'` | Run `npm ci` in the repo root first. |
+| A pre-commit hook says "files were modified" | The hook fixed formatting for you. `git add` the files and commit again. |
 | `No module named bitbot_worker` | Run the worker from `workers/agent`, not the repo root. |
 | 13 tests reported as skipped | `requirements-live.txt` isn't installed. That's fine for offline work. |
 | `session_failed` ... `no Gemini API key` | Set `GOOGLE_API_KEY` or `GEMINI_API_KEY` in the same shell. |

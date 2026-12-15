@@ -46,3 +46,24 @@ jobs:
       - name: Desktop launch smoke test (Windows)
         if: runner.os == 'Windows'
         run: npm run smoke -w @bitbot/desktop
+
+  pre-commit:
+    name: Pre-commit hooks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history for the gitleaks history scan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Install pre-commit
+        run: python -m pip install pre-commit==4.7.0
+      - name: Run all hooks on all files
+        run: pre-commit run --all-files --show-diff-on-failure
+      - name: Scan git history for secrets
+        run: pre-commit run --hook-stage manual gitleaks-history --all-files

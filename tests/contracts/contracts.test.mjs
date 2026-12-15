@@ -27,7 +27,13 @@ test("invalid diagram fixture is caught", () => {
 });
 
 test("duplicate node ids are caught", () => {
-  const d = { nodes: [{ id: "a", label: "A" }, { id: "a", label: "B" }], edges: [] };
+  const d = {
+    nodes: [
+      { id: "a", label: "A" },
+      { id: "a", label: "B" },
+    ],
+    edges: [],
+  };
   assert.deepEqual(diagramProblems(d), ['node id "a" is used more than once']);
 });
 

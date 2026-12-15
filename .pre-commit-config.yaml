@@ -1,0 +1,69 @@
+# Pre-commit hooks for BitBot. Install once per clone:
+#   python -m pip install pre-commit==4.7.0
+#   pre-commit install
+# Run on everything:  pre-commit run --all-files
+# CI runs the same hooks on every pull request (.github/workflows/ci.yml).
+# Update the pinned versions with: pre-commit autoupdate
+default_install_hook_types: [pre-commit]
+exclude: ^assets/.*\.png$
+
+repos:
+  # Basic hygiene
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+      - id: check-json
+        exclude: (^|/)tsconfig[^/]*\.json$ # tsconfig files are JSON with comments
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: detect-private-key
+
+  # Secret scanning (API keys such as a Gemini key, tokens)
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      # On commit: scans only what is staged.
+      - id: gitleaks
+      # In CI: the staged scan sees nothing in a fresh checkout, so CI also runs
+      # this one, which scans every commit in the repository.
+      #   pre-commit run --hook-stage manual gitleaks-history --all-files
+      - id: gitleaks
+        alias: gitleaks-history
+        name: Detect hardcoded secrets in git history
+        entry: gitleaks git --redact --verbose
+        stages: [manual]
+
+  # Python: lint and format the worker
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+        files: ^(workers/agent|tests)/.*\.py$
+      - id: ruff-format
+        files: ^(workers/agent|tests)/.*\.py$
+
+  # JavaScript, TypeScript and JSON formatting. Fixtures keep their
+  # hand-written layout (one message per line).
+  - repo: https://github.com/rbubley/mirrors-prettier
+    rev: v3.10.3
+    hooks:
+      - id: prettier
+        files: ^(apps|packages|tests|\.github/scripts)/.*\.(c?m?[jt]sx?|json)$
+        exclude: ^tests/fixtures/
+
+  # JSON Schemas in packages/contracts must be valid schemas
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 0.40.0
+    hooks:
+      - id: check-metaschema
+        files: ^packages/contracts/schema/.*\.schema\.json$

@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any
 
 from .live import LiveEvent
 
@@ -30,7 +31,7 @@ class FakeLiveSession:
         self.interrupted: list[int] = []
 
     @classmethod
-    def from_file(cls, path: str | Path) -> "FakeLiveSession":
+    def from_file(cls, path: str | Path) -> FakeLiveSession:
         return cls(json.loads(Path(path).read_text(encoding="utf-8")))
 
     def _find(self, text: str | None) -> dict[str, Any] | None:

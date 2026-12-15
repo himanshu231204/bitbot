@@ -34,7 +34,12 @@ export function Bar() {
       <header className="flex items-center gap-3">
         <img src={logo} alt="" width={32} height={32} className="size-8" />
         <h1 className="text-base font-semibold">BitBot</h1>
-        <p id="status" role="status" aria-live="polite" className="ml-auto truncate text-sm text-muted-foreground">
+        <p
+          id="status"
+          role="status"
+          aria-live="polite"
+          className="ml-auto truncate text-sm text-muted-foreground"
+        >
           {status}
         </p>
       </header>
@@ -43,10 +48,23 @@ export function Bar() {
         <Button id="session" size="sm" disabled title="Arrives with the worker bridge (#9)">
           <Play /> Start session
         </Button>
-        <Button id="mute" size="sm" variant="outline" aria-pressed={false} disabled title="Arrives with mic capture (#12)">
+        <Button
+          id="mute"
+          size="sm"
+          variant="outline"
+          aria-pressed={false}
+          disabled
+          title="Arrives with mic capture (#12)"
+        >
           <Mic /> Mute
         </Button>
-        <Button id="stop" size="sm" variant="destructive" disabled title="Stop the current task (Esc twice)">
+        <Button
+          id="stop"
+          size="sm"
+          variant="destructive"
+          disabled
+          title="Stop the current task (Esc twice)"
+        >
           <Square /> Stop
         </Button>
       </div>
@@ -55,7 +73,11 @@ export function Bar() {
         <label className="sr-only" htmlFor="ask-text">
           Type a request
         </label>
-        <Input id="ask-text" placeholder="Type a request, or speak once a session is running" disabled />
+        <Input
+          id="ask-text"
+          placeholder="Type a request, or speak once a session is running"
+          disabled
+        />
         <Button type="submit" size="icon" variant="secondary" aria-label="Send" disabled>
           <Send />
         </Button>

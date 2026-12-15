@@ -26,12 +26,14 @@ export function diagramProblems(diagram) {
   const problems = [];
   const ids = new Set();
   for (const node of diagram.nodes) {
-    if (ids.has(node.id)) problems.push(`node id ${JSON.stringify(node.id)} is used more than once`);
+    if (ids.has(node.id))
+      problems.push(`node id ${JSON.stringify(node.id)} is used more than once`);
     ids.add(node.id);
   }
   diagram.edges.forEach((edge, i) => {
     for (const end of ["from", "to"]) {
-      if (!ids.has(edge[end])) problems.push(`edge ${i} ${end} ${JSON.stringify(edge[end])} is not a node id`);
+      if (!ids.has(edge[end]))
+        problems.push(`edge ${i} ${end} ${JSON.stringify(edge[end])} is not a node id`);
     }
   });
   return problems;

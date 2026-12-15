@@ -22,7 +22,9 @@ class DiagramTests(unittest.TestCase):
         self.assertTrue(diagram_problems({"nodes": [], "edges": [], "x": 1}))
         self.assertTrue(diagram_problems({"nodes": [{"id": "", "label": "A"}], "edges": []}))
         self.assertTrue(diagram_problems({"nodes": [{"id": "a", "label": 3}], "edges": []}))
-        self.assertTrue(diagram_problems({"nodes": [{"id": "a", "label": "A"}], "edges": [{"from": "a"}]}))
+        self.assertTrue(
+            diagram_problems({"nodes": [{"id": "a", "label": "A"}], "edges": [{"from": "a"}]})
+        )
 
 
 if __name__ == "__main__":

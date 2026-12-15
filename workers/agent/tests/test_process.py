@@ -24,7 +24,10 @@ class ProcessTests(unittest.TestCase):
         env = {**os.environ, "PYTHONPATH": str(AGENT_DIR)}
         proc = subprocess.Popen(
             [sys.executable, "-m", "bitbot_worker", "--script", str(SCRIPT)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
         )
         assert proc.stdin and proc.stdout
         for line in lines:
@@ -55,7 +58,10 @@ class ProcessTests(unittest.TestCase):
         env = {**os.environ, "PYTHONPATH": str(AGENT_DIR)}
         proc = subprocess.Popen(
             [sys.executable, "-m", "bitbot_worker", "--script", str(SCRIPT)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
         )
         assert proc.stdin and proc.stdout
         ready = json.loads(proc.stdout.readline())
@@ -64,7 +70,9 @@ class ProcessTests(unittest.TestCase):
         sock = socket.create_connection(("127.0.0.1", channel["port"]), timeout=10)
         try:
             sock.sendall(media.encode_record(media.HELLO, channel["token"].encode()))
-            sock.sendall(media.encode_record(media.FRAME, media.encode_tagged("f-proc", b"\xff\xd8")))
+            sock.sendall(
+                media.encode_record(media.FRAME, media.encode_tagged("f-proc", b"\xff\xd8"))
+            )
             time.sleep(0.5)  # the frame and the request travel on different pipes
 
             def send(message):

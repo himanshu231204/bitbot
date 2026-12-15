@@ -1,7 +1,7 @@
 """Run the worker on stdin and stdout.
 
-  python -m bitbot_worker --session fake --script FILE
-  python -m bitbot_worker --session gemini_live [--model MODEL]
+python -m bitbot_worker --session fake --script FILE
+python -m bitbot_worker --session gemini_live [--model MODEL]
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from . import protocol
 from .media import MediaServer

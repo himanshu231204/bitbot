@@ -23,7 +23,11 @@ import {
 const DIST = path.join(__dirname, "..");
 const PAGE = path.join(DIST, "renderer", "index.html");
 const PAGE_URL = pathToFileURL(PAGE).toString();
-const ICON = path.join(DIST, "assets", process.platform === "win32" ? "bitbot.ico" : "bitbot-256.png");
+const ICON = path.join(
+  DIST,
+  "assets",
+  process.platform === "win32" ? "bitbot.ico" : "bitbot-256.png",
+);
 
 function createBar(): BrowserWindow {
   const win = new BrowserWindow({

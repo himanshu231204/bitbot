@@ -11,7 +11,12 @@ module.exports = {
     icon: ICON, // Packager adds .ico on Windows
     asar: true,
     // Ship the compiled app only: no TypeScript sources, tests or docs.
-    ignore: [/^\/(main|preload|renderer|overlay|shared|scripts|test)\//, /\.map$/, /^\/tsconfig\.json$/, /README\.md$/],
+    ignore: [
+      /^\/(main|preload|renderer|overlay|shared|scripts|test)\//,
+      /\.map$/,
+      /^\/tsconfig\.json$/,
+      /README\.md$/,
+    ],
   },
   makers: [
     {

@@ -21,13 +21,17 @@ cpSync(join(root, "LICENSE"), join(out, "LICENSE"));
 const pkg = JSON.parse(readFileSync(join(src, "package.json"), "utf8"));
 delete pkg.private;
 pkg.name = "@himanshu231204/bitbot-contracts";
-pkg.repository = { type: "git", url: "git+https://github.com/himanshu231204/bitbot.git", directory: "packages/contracts" };
+pkg.repository = {
+  type: "git",
+  url: "git+https://github.com/himanshu231204/bitbot.git",
+  directory: "packages/contracts",
+};
 pkg.homepage = "https://github.com/himanshu231204/bitbot#readme";
 pkg.files = ["schema", "src", "LICENSE"];
 pkg.publishConfig = { registry: "https://npm.pkg.github.com" };
 writeFileSync(join(out, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
 writeFileSync(
   join(out, "README.md"),
-  `# @himanshu231204/bitbot-contracts\n\nVersioned JSON Schemas for BitBot's desktop-worker messages, diagrams and connector manifests, plus \`validateMessage\` and \`diagramProblems\` for Node.\n\n\`\`\`js\nimport { validateMessage } from "@himanshu231204/bitbot-contracts";\n\`\`\`\n\nSource and docs: https://github.com/himanshu231204/bitbot\n`
+  `# @himanshu231204/bitbot-contracts\n\nVersioned JSON Schemas for BitBot's desktop-worker messages, diagrams and connector manifests, plus \`validateMessage\` and \`diagramProblems\` for Node.\n\n\`\`\`js\nimport { validateMessage } from "@himanshu231204/bitbot-contracts";\n\`\`\`\n\nSource and docs: https://github.com/himanshu231204/bitbot\n`,
 );
 console.log(`prepared ${pkg.name}@${pkg.version} in ${out}`);
