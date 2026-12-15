@@ -23,6 +23,8 @@ Reviewed 15 December 2026. Skydive is the macOS interaction reference. The Windo
 
 **Integration sequence.** First ship the selected-window controller and pass the interruption tests below. Then add concurrent screen and speech input behind the same controller. Verify that a mid-action screen change, a voice correction and physical takeover each affect the next dispatch before calling the experience real-time. The streaming implementation and performance on Windows require end-to-end validation.
 
+**Full plan.** [docs/skydive-parity.md](docs/skydive-parity.md) sets out what Skydive does according to published sources, which parts BitBot can copy on Windows, the target architecture, permissions, latency budget and a seven-phase build plan.
+
 - [OpenAI product and engineering announcement](https://openai.com/index/meet-skydive/)
 - [GPT-6.1 Terra system card, Skydive appendix](https://deploymentsafety.openai.com/gpt-6-1-terra/skydive)
 - [OpenAI Help Center, using Skydive on your Mac](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac)
@@ -34,7 +36,7 @@ Reviewed 15 December 2026. Skydive is the macOS interaction reference. The Windo
 
 | Option | Decision |
 | --- | --- |
-| Google ADK | Use for the voice assistant and its plugins. The first local path uses separate speech-to-text and text-to-speech, with Gemma served by Ollama. Gemini Live is an optional hosted path for native bidirectional voice and vision. |
+| Google ADK | Use for the voice assistant and its plugins. The first local path uses separate speech-to-text and text-to-speech, with Gemma served by Ollama. Cloud models (Gemini Live, OpenAI computer use or Claude computer use) are optional, opt-in per session for visual tasks, and return the same action proposals as the local model. See [docs/skydive-parity.md](docs/skydive-parity.md#4-models-and-providers). |
 | LangGraph | Revisit if BitBot needs workflows that persist across restarts, pause for long approvals, and resume with explicit graph state. Keep it out of the initial voice loop. |
 | LangChain | Consider an individual integration if it fills a gap. ADK owns the agent loop, and MCP or official APIs provide service actions. |
 
@@ -113,6 +115,8 @@ Build the Windows desktop app in **TypeScript with Electron**. Use the Electron 
 [Electron IPC and context isolation](https://www.electronjs.org/docs/latest/tutorial/context-isolation/) · [Windows installer maker](https://www.electronforge.io/config/makers/squirrel.windows) · [GitHub Releases publishing](https://www.electronforge.io/config/publishers/github) · [Windows signing](https://www.electronforge.io/guides/code-signing/code-signing-windows) · [Ollama for Windows](https://docs.ollama.com/windows)
 
 ## Build order for Claude and Codex
+
+The four steps below are the short version. [docs/skydive-parity.md](docs/skydive-parity.md#7-build-plan) breaks them into seven phases with acceptance tests.
 
 1. **Voice and canvas.** Turn a spoken idea into a short spoken explanation and an editable node-and-arrow diagram. Test on Windows with Ollama and an actual microphone.
 2. **Show me where.** Capture a selected VS Code window and point to a control while explaining it. Test window moves, DPI, and stale frames.
