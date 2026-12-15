@@ -29,7 +29,7 @@ These are set in `main/security.ts` and checked by `test/security.test.mjs`. A P
 - Every window uses `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, `webSecurity: true`, no `<webview>`.
 - One Content Security Policy, sent as a header by main and repeated as a `<meta>` tag: `script-src 'self'`, no inline scripts or styles, no `eval`, `connect-src 'none'`. The renderer never makes network requests; only main and the worker do.
 - Navigation is limited to the app's own page. `window.open` is denied; `https:` links open in the user's browser.
-- No Chromium permissions are granted by default (`ALLOWED_PERMISSIONS` is empty). Mic and screen access go through main (#11, #12), not `getUserMedia` in the renderer.
+- No Chromium permission is granted by default. The one exception is audio capture for the bar's own page, during a session whose user chose the mic (#12). Screen capture goes through main (#11).
 - BitBot's own windows call `setContentProtection(true)`, so they are left out of screen capture and the model doesn't see its own bar or drawings.
 - The preload script is CommonJS and may only `require("electron")`, because sandboxed preloads can't load other modules. Types come from `shared/` with `import type`.
 - The Gemini API key lives in the Windows credential store (#17). Main passes it to the worker as `GEMINI_API_KEY` in the worker's environment only. It never reaches the renderer, logs, crash reports or prompts.
@@ -54,7 +54,10 @@ M1 surface:
 | `startSession()`, `endSession()`, `stopTask()` | renderer → main | done (#9) |
 | `sendText(text)`: resolves `false` with no session, or empty or over 2,000 characters | renderer → main | done (#9) |
 | `onState(cb)`, `onTranscript(cb)`, `onSpeech(cb)`, `onDiagram(cb)`, `onError(cb)` | main → renderer | done (#9) |
-| `setMuted(muted)` | renderer → main | #12 |
+| `setMuted(muted)`, `micStatus()` | renderer → main | done (#12) |
+| `sendMicAudio(chunk)`: one 3,200-byte chunk, dropped unless the mic is live | renderer → main | done (#12) |
+| `micFailed(reason)`: the renderer could not capture, or the mic stopped | renderer → main | done (#12) |
+| `onMicStatus(cb)` | main → renderer | done (#12) |
 | `diagramEdited(diagram)` | renderer → main | #15 |
 
 Main answers these only for the bar's own page. Errors reach the renderer as a fixed sentence per error code; the worker's own error text can quote model output, so main neither sends it to the renderer nor logs it.

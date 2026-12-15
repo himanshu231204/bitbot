@@ -30,6 +30,7 @@ On Linux without a display, run the smoke test as `xvfb-run -a npm run smoke -w 
 | Invalid diagram | An edge to a missing node is rejected with `tool_result ok:false`, a recoverable error shows, the previous diagram stays | Rejection: `worker-bridge.test.mjs` (#9). Canvas: #15 | Rejection done |
 | Canvas editing | Drag a node; its edges stay attached; the edited diagram goes back to main | #15 | To do |
 | Media records | Records written by the desktop match the worker's format byte for byte; a bad token is refused | #10 | To do |
+| Mic audio | A synthetic 1 kHz tone reaches main as 3,200-byte little-endian chunks at 16 kHz; nothing is sent after Mute; only the bar gets the permission | `apps/desktop/test/pcm.test.mjs`, `apps/desktop/test/mic.test.mjs`, `apps/desktop/test/security.test.mjs`, `apps/desktop/test/smoke.mjs` | Automated |
 | Desktop frames | Mixed-DPI layout, matching frame IDs, one-frame-per-second pacing, duplicate suppression and shutdown | `apps/desktop/test/desktop-capture.test.mjs`, `apps/desktop/test/worker-bridge.test.mjs`, `apps/desktop/test/media-client.test.mjs` | Automated |
 | Double Esc | Two Esc presses within 1 s stop the task; one does nothing | #14 | To do |
 | End to end (fake) | The M1 flow with the fake worker: request → diagram → speech → Stop → new request | #16 | To do |
@@ -58,6 +59,8 @@ Commit: <sha>
 [ ] Drag a node; edges stay attached
 [ ] Stop button and Esc Esc: speech stops, no later diagram or audio from that task
 [ ] Mute: the mic level stops, the screen keeps sharing
+[ ] Share screen only: the button reads "Mic off" and typing works
+[ ] Windows microphone privacy setting off: a clear message appears and typing works
 [ ] After the session: no audio, frames or API key in %APPDATA%\BitBot logs or crash dumps
 
 Measured (not targets): first speech after request <ms>, Stop to silence <ms>
