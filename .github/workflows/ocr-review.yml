@@ -79,8 +79,9 @@ jobs:
         && startsWith(github.event.comment.body, '/open-code-review')
       )
     runs-on: ubuntu-latest
-    # Two review attempts of up to 15 minutes each, plus the pause between them.
-    timeout-minutes: 40
+    # Two review attempts of up to 15 minutes each, the pause between them,
+    # and setup for each attempt.
+    timeout-minutes: 45
     # One review at a time across all PRs, because they share one NVIDIA key.
     # A review for another PR waits here instead of competing for the limit.
     # The workflow-level group above still cancels a PR's older review when
@@ -121,7 +122,9 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/ocr-failure-kind.sh" <<'SCRIPT'
           #!/usr/bin/env bash
-          # Prints "provider" or "other" for the newest OCR report.
+          # Prints "provider" or "other" for the newest OCR report. Fails
+          # closed: a report in a format this check does not know is "other",
+          # so a future OCR upgrade cannot turn a real failure into a pass.
           set -uo pipefail
           report="$(ls -t "$RUNNER_TEMP"/ocr-review.*/ocr-result.json 2>/dev/null | head -n 1)"
           if [ -z "$report" ] || ! jq -e . "$report" > /dev/null 2>&1; then
@@ -129,12 +132,16 @@ jobs:
             exit 0
           fi
           jq -r '
+            if .retry_report.schema_version != "ocr.llm-retry-report/v1"
+               or (.manifest.coverage.failed | type) != "array"
+            then "other" else
             [.manifest.coverage.failed[]?.classification] as $files
             | [.retry_report.requests[]? | select(.outcome == "failed") | .attempts[-1].error_class] as $requests
             | if ($files | length) > 0
                  and ($files - ["provider", "timeout"] | length) == 0
                  and ($requests - ["rate_limited", "overloaded", "timeout", "network"] | length) == 0
               then "provider" else "other" end
+            end
           ' "$report"
           SCRIPT
           chmod +x "$RUNNER_TEMP/ocr-failure-kind.sh"
