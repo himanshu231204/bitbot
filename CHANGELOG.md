@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Open Code Review for every pull request: a required local review (`npm run review`, native or delegate mode) whose summary goes in the PR template and is checked in CI, an AI review job on NVIDIA's hosted API (Nemotron 3 Ultra) that comments on PRs, BitBot review rules in `.opencodereview/rule.json`, and OCR's two Claude Code skills in `.claude/skills` (Apache-2.0, from alibaba/open-code-review v1.14.14), with setup and run commands for coding agents in `AGENTS.md` (#61).
 - The 15 [Superpowers](https://github.com/obra/superpowers) Claude Code skills (brainstorming, planning, test-driven development, systematic debugging, verification and more) in `.claude/skills` (MIT, from obra/superpowers v7.1.0), with an index in `.claude/skills/README.md` and a section in `AGENTS.md` that tells coding agents to use them.
 
+### Fixed
+
+- The AI review job no longer fails when NVIDIA's free API rate-limits it (HTTP 429): reviews run one at a time across all PRs with one request at a time, a review refused by the provider waits 90 seconds and runs once more, and if the provider still refuses, the job passes with a warning instead of failing. Other failures, such as a bad API key, still fail the job.
+
 ## [0.1.0] - 2026-12-15
 
 First foundation release. BitBot does not run as an assistant yet: the Electron desktop app is still to come, and the Gemini Live adapter has only been tested against a stand-in, not a live session.

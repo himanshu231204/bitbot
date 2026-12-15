@@ -13,6 +13,18 @@
 # - The OCR action checks out the trusted base and fetches only the PR head's
 #   blobs. Review rules come from .opencodereview/rule.json on the base branch.
 # - The action and the CLI are both pinned, so reviews are reproducible.
+#
+# NVIDIA's free tier limits requests per key, and every review in this repo
+# shares one key. So that its rate limit (HTTP 429) does not fail the job:
+# - Only one review runs at a time across the whole repository (job-level
+#   concurrency below), and each review sends one request at a time.
+# - If a review fails only because NVIDIA refused or dropped requests, the job
+#   waits for the per-minute window to reset and runs the review once more.
+#   OCR's own retries back off for about 15 seconds, which is too short.
+# - If NVIDIA is still refusing after that, the job passes with a warning
+#   instead of failing: the code was not at fault, and the required local
+#   review (ocr-summary.yml) is still the gate. Any other failure, such as a
+#   bad API key, still fails the job.
 name: AI code review
 
 on:
@@ -67,7 +79,19 @@ jobs:
         && startsWith(github.event.comment.body, '/open-code-review')
       )
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Two review attempts of up to 15 minutes each, the pause between them,
+    # and setup for each attempt.
+    timeout-minutes: 45
+    # One review at a time across all PRs, because they share one NVIDIA key.
+    # A review for another PR waits here instead of competing for the limit.
+    # The workflow-level group above still cancels a PR's older review when
+    # that PR gets a new push. GitHub keeps one waiting job per group, so if a
+    # third PR queues while one runs and one waits, the older waiting review is
+    # cancelled (shown as cancelled, not failed); comment /open-code-review on
+    # that PR to run it again.
+    concurrency:
+      group: ocr-review-nvidia-key
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write
@@ -89,8 +113,44 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
             --jq '"base_ref=\(.base.ref)\nhead_sha=\(.head.sha)"' >> "$GITHUB_OUTPUT"
 
-      - name: Review with Open Code Review
+      # Decides whether a failed review failed only on NVIDIA's side: every
+      # file that failed was a provider error or a timeout, and every request
+      # that gave up last saw a rate limit, an overload, a timeout or a network
+      # error. Anything else (a bad key, a bug, no report at all) is "other".
+      - name: Prepare the failure check
         if: env.HAS_KEY == 'true'
+        run: |
+          cat > "$RUNNER_TEMP/ocr-failure-kind.sh" <<'SCRIPT'
+          #!/usr/bin/env bash
+          # Prints "provider" or "other" for the newest OCR report. Fails
+          # closed: a report in a format this check does not know is "other",
+          # so a future OCR upgrade cannot turn a real failure into a pass.
+          set -uo pipefail
+          report="$(ls -t "$RUNNER_TEMP"/ocr-review.*/ocr-result.json 2>/dev/null | head -n 1)"
+          if [ -z "$report" ] || ! jq -e . "$report" > /dev/null 2>&1; then
+            echo other
+            exit 0
+          fi
+          jq -r '
+            if .retry_report.schema_version != "ocr.llm-retry-report/v1"
+               or (.manifest.coverage.failed | type) != "array"
+            then "other" else
+            [.manifest.coverage.failed[]?.classification] as $files
+            | [.retry_report.requests[]? | select(.outcome == "failed") | .attempts[-1].error_class] as $requests
+            | if ($files | length) > 0
+                 and ($files - ["provider", "timeout"] | length) == 0
+                 and ($requests - ["rate_limited", "overloaded", "timeout", "network"] | length) == 0
+              then "provider" else "other" end
+            end
+          ' "$report"
+          SCRIPT
+          chmod +x "$RUNNER_TEMP/ocr-failure-kind.sh"
+
+      - name: Review with Open Code Review
+        id: review1
+        if: env.HAS_KEY == 'true'
+        # The steps below decide whether this failure should fail the job.
+        continue-on-error: true
         uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
         with:
           ocr_version: '1.14.14'
@@ -108,9 +168,79 @@ jobs:
           llm_extra_body: '{"chat_template_kwargs": {"enable_thinking": false}}'
           language: English
           background: BitBot is a voice-first Windows desktop assistant (Electron + TypeScript app, Python worker on Gemini Live, JSON Schema contracts between them).
-          # Gentle on the free tier (about 40 requests a minute): two parallel calls and a token cap.
-          review_concurrency: '2'
+          # Gentle on the free tier (about 40 requests a minute): one call at a time and a token cap.
+          review_concurrency: '1'
           max_tokens_budget: '2000000'
           sticky_summary: 'true'
           incremental: 'true'
           upload_artifacts: 'true'
+
+      - name: Check why the review failed
+        id: kind1
+        if: env.HAS_KEY == 'true' && steps.review1.outcome == 'failure'
+        run: |
+          kind="$("$RUNNER_TEMP/ocr-failure-kind.sh")"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "First review attempt failed: $kind"
+          if [ "$kind" = provider ]; then
+            echo "::warning::NVIDIA refused or dropped requests (rate limit). Waiting 90 seconds, then reviewing once more."
+            # Keep the first report out of the way, so the next check reads the second.
+            for dir in "$RUNNER_TEMP"/ocr-review.*; do
+              [ -d "$dir" ] && mv "$dir" "$RUNNER_TEMP/attempt1-${dir##*/}"
+            done
+            sleep 90
+          fi
+
+      - name: Review again after the rate limit resets
+        id: review2
+        if: env.HAS_KEY == 'true' && steps.review1.outcome == 'failure' && steps.kind1.outputs.kind == 'provider'
+        continue-on-error: true
+        uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
+        with:
+          ocr_version: '1.14.14'
+          # Empty on pull_request events, where the action reads the refs itself.
+          base_ref: ${{ steps.pr.outputs.base_ref }}
+          head_sha: ${{ steps.pr.outputs.head_sha }}
+          # NVIDIA API catalog, OpenAI-compatible Chat Completions
+          llm_url: https://integrate.api.nvidia.com/v1/chat/completions
+          llm_protocol: openai
+          llm_use_anthropic: 'false'
+          llm_auth_token: ${{ secrets.NVIDIA_API_KEY }}
+          # Nemotron 3 Ultra: free endpoint, function calling (OCR needs tool calls).
+          llm_model: ${{ vars.OCR_NVIDIA_MODEL || 'nvidia/nemotron-3-ultra-550b-a55b' }}
+          # Reasoning off: faster and fewer requests against the free rate limit.
+          llm_extra_body: '{"chat_template_kwargs": {"enable_thinking": false}}'
+          language: English
+          background: BitBot is a voice-first Windows desktop assistant (Electron + TypeScript app, Python worker on Gemini Live, JSON Schema contracts between them).
+          # Gentle on the free tier (about 40 requests a minute): one call at a time and a token cap.
+          review_concurrency: '1'
+          max_tokens_budget: '2000000'
+          sticky_summary: 'true'
+          incremental: 'true'
+          # The first attempt already used this run's artifact name, so a
+          # second upload would fail. The action also prints the report to the log.
+          upload_artifacts: 'false'
+
+      - name: Decide the result
+        if: env.HAS_KEY == 'true' && steps.review1.outcome == 'failure'
+        env:
+          KIND1: ${{ steps.kind1.outputs.kind }}
+          REVIEW2: ${{ steps.review2.outcome }}
+        run: |
+          if [ "$REVIEW2" = success ]; then
+            echo "The second review attempt succeeded."
+            exit 0
+          fi
+          if [ "$KIND1" != provider ]; then
+            echo "::error::The AI review failed for a reason other than NVIDIA's rate limit. See the review step's log above."
+            exit 1
+          fi
+          kind="$("$RUNNER_TEMP/ocr-failure-kind.sh")"
+          if [ "$kind" = provider ]; then
+            msg="NVIDIA's free API was still refusing requests (rate limit) after a retry, so this AI review is incomplete. The code was not at fault. Comment /open-code-review on the PR to run it again later."
+            echo "::warning::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error::The second review attempt failed for a reason other than NVIDIA's rate limit. See its log above."
+          exit 1
