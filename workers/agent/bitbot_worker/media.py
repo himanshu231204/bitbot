@@ -24,7 +24,7 @@ import hmac
 import secrets
 import struct
 import sys
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 HELLO, AUDIO_IN, FRAME, AUDIO_OUT = 0, 1, 2, 3
 MAX_BODY = 8 * 1024 * 1024
@@ -96,7 +96,7 @@ class MediaServer:
             kind, body = await asyncio.wait_for(read_record(reader), timeout=5)
             if kind != HELLO or not hmac.compare_digest(body, self.token.encode()):
                 raise MediaError("bad hello")
-        except (MediaError, asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError):
+        except (TimeoutError, MediaError, asyncio.IncompleteReadError, ConnectionError):
             writer.close()
             return
         self._writer = writer

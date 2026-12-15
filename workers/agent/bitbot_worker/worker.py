@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from typing import Any, AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 from . import protocol
 from .diagram import diagram_problems
@@ -74,7 +75,7 @@ class Worker:
             await self.session.close()
             try:
                 await asyncio.wait_for(pump, timeout=2)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 pump.cancel()
 
     async def handle_line(self, line: str) -> bool:
@@ -97,7 +98,9 @@ class Worker:
             await self._cancel(task_id, payload.get("reason", "stop"))
         elif type_ == "tool_result":
             if task_id == self.active_task:
-                await self.session.send_tool_result(payload["call_id"], payload["ok"], payload.get("detail", ""))
+                await self.session.send_tool_result(
+                    payload["call_id"], payload["ok"], payload.get("detail", "")
+                )
         return True
 
     async def _start(self, task_id: str, source: dict[str, Any]) -> None:
@@ -130,7 +133,9 @@ class Worker:
                 self._on_event(event)
         except Exception as exc:  # the session is gone; the desktop must restart it
             log(f"session failed: {type(exc).__name__}")
-            self.error(self.active_task, "session_failed", "the live session stopped unexpectedly", False)
+            self.error(
+                self.active_task, "session_failed", "the live session stopped unexpectedly", False
+            )
 
     def _on_event(self, event: LiveEvent) -> None:
         task_id = self._turn_task.get(event.turn)
@@ -138,9 +143,13 @@ class Worker:
             self.dropped_events += 1
             return
         if event.kind == "input_transcript":
-            self.emit("transcript", task_id, {"role": "user", "text": event.text, "final": event.final})
+            self.emit(
+                "transcript", task_id, {"role": "user", "text": event.text, "final": event.final}
+            )
         elif event.kind == "output_transcript":
-            self.emit("transcript", task_id, {"role": "model", "text": event.text, "final": event.final})
+            self.emit(
+                "transcript", task_id, {"role": "model", "text": event.text, "final": event.final}
+            )
         elif event.kind == "speech":
             if event.text:
                 self.emit("speech", task_id, {"text": event.text})
@@ -172,7 +181,9 @@ class Worker:
             task_id,
             {
                 "call_id": event.call_id,
-                "based_on_frame_id": event.frame_id if event.frame_id is not None else self.latest_frame_id,
+                "based_on_frame_id": event.frame_id
+                if event.frame_id is not None
+                else self.latest_frame_id,
                 "diagram": diagram,
             },
         )

@@ -26,7 +26,11 @@ const DIST = path.join(__dirname, "..");
 const PAGE = path.join(DIST, "renderer", "index.html");
 const PAGE_URL = pathToFileURL(PAGE).toString();
 const REPO_ROOT = path.resolve(app.getAppPath(), "..", "..");
-const ICON = path.join(DIST, "assets", process.platform === "win32" ? "bitbot.ico" : "bitbot-256.png");
+const ICON = path.join(
+  DIST,
+  "assets",
+  process.platform === "win32" ? "bitbot.ico" : "bitbot-256.png",
+);
 
 function createBar(): BrowserWindow {
   const win = new BrowserWindow({
@@ -180,7 +184,8 @@ function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
 function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } {
   let bridge: WorkerBridge | null = null;
   // Only the bar's own page may call these.
-  const fromBar = (event: IpcMainInvokeEvent) => !bar.isDestroyed() && event.sender === bar.webContents;
+  const fromBar = (event: IpcMainInvokeEvent) =>
+    !bar.isDestroyed() && event.sender === bar.webContents;
 
   ipcMain.handle(CHANNELS.appInfo, (): AppInfo => ({
     name: app.getName(),

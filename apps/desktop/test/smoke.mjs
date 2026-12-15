@@ -32,15 +32,18 @@ if (run.status !== 0 || !line) {
 }
 const shown = JSON.parse(line.slice("BITBOT_SMOKE ".length));
 const problems = [];
-if (!/^BitBot \d+\.\d+\.\d+ · Electron /.test(shown.about ?? "")) problems.push(`bridge did not answer: ${shown.about}`);
+if (!/^BitBot \d+\.\d+\.\d+ · Electron /.test(shown.about ?? ""))
+  problems.push(`bridge did not answer: ${shown.about}`);
 if (shown.nodeVisible) problems.push("Node is visible in the renderer");
-if (shown.background !== "rgb(0, 0, 0)") problems.push(`stylesheet not applied (body background ${shown.background})`);
+if (shown.background !== "rgb(0, 0, 0)")
+  problems.push(`stylesheet not applied (body background ${shown.background})`);
 for (const v of shown.cspViolations ?? []) problems.push(`CSP violation: ${v}`);
 const worker = shown.worker;
 if (worker) {
   if (worker.errors.length) problems.push(`worker errors: ${worker.errors.join(", ")}`);
   if (!worker.sent) problems.push("the request was not accepted");
-  if (worker.diagramNodes !== 3) problems.push(`expected the 3-box M1 diagram, got ${worker.diagramNodes}`);
+  if (worker.diagramNodes !== 3)
+    problems.push(`expected the 3-box M1 diagram, got ${worker.diagramNodes}`);
   if (worker.states.join(" ") !== "starting listening working listening idle") {
     problems.push(`unexpected states: ${worker.states.join(" ")}`);
   }
@@ -49,5 +52,7 @@ if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);
 }
-const round = worker ? ` / worker: ${worker.states.join(" → ")}, ${worker.transcripts} transcript lines, ${worker.diagramNodes}-box diagram` : "";
+const round = worker
+  ? ` / worker: ${worker.states.join(" → ")}, ${worker.transcripts} transcript lines, ${worker.diagramNodes}-box diagram`
+  : "";
 console.log(`smoke ok: ${shown.about} / ${shown.status}${round}`);

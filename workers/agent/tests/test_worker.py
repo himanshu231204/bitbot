@@ -17,7 +17,13 @@ FRAME = protocol.make(
     {
         "frame_id": "f-7",
         "captured_at_ms": 1000,
-        "displays": [{"display_id": "d1", "bounds": {"x": 0, "y": 0, "width": 1920, "height": 1080}, "scale_factor": 1.25}],
+        "displays": [
+            {
+                "display_id": "d1",
+                "bounds": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+                "scale_factor": 1.25,
+            }
+        ],
     },
 )
 
@@ -34,7 +40,9 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.send(request("t-1", "Mic se model tak ka flow draw karo"))
             await h.wait_for(lambda m: m["type"] == "complete")
         types = [m["type"] for m in h.of("t-1")]
-        self.assertEqual(types, ["transcript", "transcript", "diagram_proposal", "speech", "complete"])
+        self.assertEqual(
+            types, ["transcript", "transcript", "diagram_proposal", "speech", "complete"]
+        )
         proposal = h.of("t-1", "diagram_proposal")[0]["payload"]
         self.assertEqual(proposal["based_on_frame_id"], "f-7")
         self.assertEqual({n["id"] for n in proposal["diagram"]["nodes"]}, {"mic", "live", "model"})
@@ -123,7 +131,9 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.send(request("t-ok", "double complete"))
             await h.wait_for(lambda m: m["type"] == "complete")
         errors = [m for m in h.out if m["type"] == "error"]
-        self.assertEqual([e["payload"]["code"] for e in errors], ["malformed_message", "malformed_message"])
+        self.assertEqual(
+            [e["payload"]["code"] for e in errors], ["malformed_message", "malformed_message"]
+        )
         self.assertTrue(all(e["task_id"] is None for e in errors))
         self.assert_all_valid(h)
 
@@ -147,7 +157,8 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.wait_for(lambda m: m["type"] == "complete")
         self.assertEqual(h.audio_out, [("t-a", 4800), ("t-a", 4800)])
         self.assertEqual(
-            [m["type"] for m in h.of("t-a")], ["transcript", "transcript", "interrupted", "complete"]
+            [m["type"] for m in h.of("t-a")],
+            ["transcript", "transcript", "interrupted", "complete"],
         )
         self.assert_all_valid(h)
 

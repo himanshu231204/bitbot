@@ -10,7 +10,10 @@ const out = (type, task_id, payload = {}) =>
 const raw = (line) => process.stdout.write(`${line}\n`);
 
 const goodDiagram = {
-  nodes: [{ id: "mic", label: "Mic" }, { id: "model", label: "Model" }],
+  nodes: [
+    { id: "mic", label: "Mic" },
+    { id: "model", label: "Model" },
+  ],
   edges: [{ from: "mic", to: "model" }],
 };
 
@@ -20,7 +23,10 @@ if (scenario === "session-failed") {
 }
 // "hang" ignores shutdown and stays alive after stdin closes, so the bridge must kill it.
 if (scenario === "hang") setInterval(() => {}, 1000);
-out("ready", null, { session: "fake", media: { port: 40000, token: "0123456789abcdef0123456789abcdef" } });
+out("ready", null, {
+  session: "fake",
+  media: { port: 40000, token: "0123456789abcdef0123456789abcdef" },
+});
 
 createInterface({ input: process.stdin }).on("line", (line) => {
   process.stderr.write(`recv ${line}\n`);
@@ -43,7 +49,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "hang":
       out("transcript", t, { role: "user", text: msg.payload.input.text, final: true });
       out("transcript", t, { role: "model", text: "Drawing it.", final: true });
-      out("diagram_proposal", t, { call_id: "call-1", based_on_frame_id: null, diagram: goodDiagram });
+      out("diagram_proposal", t, {
+        call_id: "call-1",
+        based_on_frame_id: null,
+        diagram: goodDiagram,
+      });
       out("speech", t, { text: "Mic goes to the model." });
       out("complete", t);
       break;

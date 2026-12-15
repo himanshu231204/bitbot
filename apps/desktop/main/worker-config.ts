@@ -28,7 +28,11 @@ export function workerCommand(
   const command = env.BITBOT_PYTHON || (platform === "win32" ? "python" : "python3");
   const args = ["-m", "bitbot_worker", "--session", session];
   if (session === "fake") {
-    args.push("--script", env.BITBOT_FAKE_SCRIPT || path.join(repoRoot, "tests", "fixtures", "live", "diagram-flow.json"));
+    args.push(
+      "--script",
+      env.BITBOT_FAKE_SCRIPT ||
+        path.join(repoRoot, "tests", "fixtures", "live", "diagram-flow.json"),
+    );
   }
   return { command, args, cwd };
 }

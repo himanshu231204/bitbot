@@ -35,7 +35,9 @@ export function Bar() {
   useEffect(() => {
     window.bitbot
       .appInfo()
-      .then((info) => setAbout(`BitBot ${info.version} · Electron ${info.electron} · ${info.platform}`))
+      .then((info) =>
+        setAbout(`BitBot ${info.version} · Electron ${info.electron} · ${info.platform}`),
+      )
       .catch(() => setBridgeOk(false));
     const offs = [
       window.bitbot.onState((s) => {
@@ -47,7 +49,9 @@ export function Bar() {
       }),
       window.bitbot.onSpeech((e) => setLastLine(e.text)),
       window.bitbot.onDiagram((e) =>
-        setNotice(`Diagram ready: ${e.diagram.nodes.length} boxes, ${e.diagram.edges.length} arrows`),
+        setNotice(
+          `Diagram ready: ${e.diagram.nodes.length} boxes, ${e.diagram.edges.length} arrows`,
+        ),
       ),
       window.bitbot.onError((e) => setNotice(e.message)),
     ];
@@ -80,7 +84,12 @@ export function Bar() {
       <header className="flex items-center gap-3">
         <img src={logo} alt="" width={32} height={32} className="size-8" />
         <h1 className="text-base font-semibold">BitBot</h1>
-        <p id="status" role="status" aria-live="polite" className="ml-auto truncate text-sm text-muted-foreground">
+        <p
+          id="status"
+          role="status"
+          aria-live="polite"
+          className="ml-auto truncate text-sm text-muted-foreground"
+        >
           {status}
         </p>
       </header>
@@ -97,7 +106,14 @@ export function Bar() {
             </>
           )}
         </Button>
-        <Button id="mute" size="sm" variant="outline" aria-pressed={false} disabled title="Arrives with mic capture (#12)">
+        <Button
+          id="mute"
+          size="sm"
+          variant="outline"
+          aria-pressed={false}
+          disabled
+          title="Arrives with mic capture (#12)"
+        >
           <Mic /> Mute
         </Button>
         <Button
@@ -124,7 +140,13 @@ export function Bar() {
           onChange={(e) => setText(e.target.value)}
           disabled={!running}
         />
-        <Button type="submit" size="icon" variant="secondary" aria-label="Send" disabled={!running || !text.trim()}>
+        <Button
+          type="submit"
+          size="icon"
+          variant="secondary"
+          aria-label="Send"
+          disabled={!running || !text.trim()}
+        >
           <Send />
         </Button>
       </form>

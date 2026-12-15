@@ -13,7 +13,13 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createInterface } from "node:readline";
 
-import type { BridgeError, BridgeState, DiagramEvent, TextEvent, TranscriptEvent } from "../shared/ipc";
+import type {
+  BridgeError,
+  BridgeState,
+  DiagramEvent,
+  TextEvent,
+  TranscriptEvent,
+} from "../shared/ipc";
 
 export const PROTOCOL_VERSION = 0;
 
@@ -120,7 +126,10 @@ export class WorkerBridge {
     });
     child.once("error", (err) => {
       this.log(`worker could not start: ${err.message}`);
-      this.fail("session_failed", "The worker could not start. Check the Python setup, then start a new session.");
+      this.fail(
+        "session_failed",
+        "The worker could not start. Check the Python setup, then start a new session.",
+      );
     });
     child.once("close", (code, signal) => {
       if (this.child === child) this.child = null;
@@ -225,7 +234,8 @@ export class WorkerBridge {
       case "error":
         return this.onError(msg);
     }
-    if (msg.task_id === null || msg.task_id !== this.active) return this.drop(msg, "not the active task");
+    if (msg.task_id === null || msg.task_id !== this.active)
+      return this.drop(msg, "not the active task");
     const taskId = msg.task_id;
     switch (msg.type) {
       case "transcript":
@@ -257,7 +267,11 @@ export class WorkerBridge {
     if (problems.length) {
       const detail = `invalid diagram: ${problems.join("; ")}`;
       this.write("tool_result", taskId, { call_id: callId, ok: false, detail });
-      this.options.events.error?.({ code: "invalid_diagram", message: "BitBot proposed a diagram with a broken arrow, so it was not drawn.", recoverable: true });
+      this.options.events.error?.({
+        code: "invalid_diagram",
+        message: "BitBot proposed a diagram with a broken arrow, so it was not drawn.",
+        recoverable: true,
+      });
       return;
     }
     this.write("tool_result", taskId, { call_id: callId, ok: true });
@@ -272,11 +286,18 @@ export class WorkerBridge {
     }
     if (code === "session_failed") {
       this.log("worker reported session_failed");
-      this.fail("session_failed", "The live session could not run. Start a new session to try again.");
+      this.fail(
+        "session_failed",
+        "The live session could not run. Start a new session to try again.",
+      );
       return;
     }
     // The worker's message text can quote model output; show a fixed line per code.
-    this.options.events.error?.({ code, message: ERROR_TEXT[code] ?? ERROR_TEXT.internal!, recoverable });
+    this.options.events.error?.({
+      code,
+      message: ERROR_TEXT[code] ?? ERROR_TEXT.internal!,
+      recoverable,
+    });
   }
 
   private fail(code: BridgeError["code"], message: string): void {
@@ -300,7 +321,8 @@ export class WorkerBridge {
   private write(type: string, taskId: string | null, payload: Record<string, unknown>): void {
     const message: Message = { protocol_version: PROTOCOL_VERSION, type, task_id: taskId, payload };
     const problems = this.options.contracts.validateMessage(message);
-    if (problems.length) throw new Error(`bridge built an invalid ${type} message: ${problems.join("; ")}`);
+    if (problems.length)
+      throw new Error(`bridge built an invalid ${type} message: ${problems.join("; ")}`);
     const stdin = this.child?.stdin;
     if (stdin && !stdin.destroyed && stdin.writable) stdin.write(`${JSON.stringify(message)}\n`);
   }

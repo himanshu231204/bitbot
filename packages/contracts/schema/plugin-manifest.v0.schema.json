@@ -9,7 +9,10 @@
   "properties": {
     "name": { "type": "string", "minLength": 1 },
     "transport": { "enum": ["stdio", "streamable_http", "rest_adapter"] },
-    "endpoint": { "type": "string", "description": "Remote URL for streamable_http or the REST base URL." },
+    "endpoint": {
+      "type": "string",
+      "description": "Remote URL for streamable_http or the REST base URL."
+    },
     "command": {
       "type": "array",
       "items": { "type": "string" },
@@ -27,7 +30,13 @@
     }
   },
   "allOf": [
-    { "if": { "properties": { "transport": { "const": "stdio" } } }, "then": { "required": ["command"] } },
-    { "if": { "properties": { "transport": { "enum": ["streamable_http", "rest_adapter"] } } }, "then": { "required": ["endpoint"] } }
+    {
+      "if": { "properties": { "transport": { "const": "stdio" } } },
+      "then": { "required": ["command"] }
+    },
+    {
+      "if": { "properties": { "transport": { "enum": ["streamable_http", "rest_adapter"] } } },
+      "then": { "required": ["endpoint"] }
+    }
   ]
 }

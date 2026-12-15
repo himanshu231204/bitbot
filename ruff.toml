@@ -1,0 +1,9 @@
+# Ruff settings for all Python in the repo (the worker and the shared tests).
+line-length = 100
+target-version = "py311"
+
+[lint]
+# pyflakes, pycodestyle errors, import sorting, pyupgrade, bugbear
+select = ["F", "E", "I", "UP", "B"]
+# ruff format wraps code; long strings and messages are left as they are.
+ignore = ["E501"]

@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Electron + TypeScript desktop scaffold in `apps/desktop` with Electron Forge packaging with Windows installer (Squirrel) lifecycle handling, sandboxed windows, a strict Content Security Policy, a typed preload bridge, a React bar on a black background built with Vite, Tailwind CSS and shadcn/ui, unit tests and an Electron smoke test in CI; the BitBot icon set in `assets/icons` with its generator script; and the M1 contributor docs in `docs/m1` (architecture, bar and canvas UI spec, media channel guide, test plan, open-source UI stack) (#8, #28, #59).
+- Pre-commit hooks (whitespace and syntax checks, gitleaks secret scanning, Ruff, Prettier and JSON Schema validation) with a CI job that runs them on every pull request. Existing files were reformatted to match, with no behaviour change.
 - Worker bridge in Electron main: starts the Python worker, validates every message against the v0 contract, drops anything not from the active task, answers diagram proposals with `tool_result`, and shuts the worker down cleanly; Start session, Stop and typed requests in the bar (#9).
 
 ## [0.1.0] - 2026-12-15
