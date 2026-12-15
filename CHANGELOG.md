@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The release workflow uses the version's changelog section as the release notes when none are written, and runs on current GitHub Actions versions.
+
 ## [0.2.0] - 2026-12-16
 
 The first release with the desktop app. It takes typed requests and, with the default fake session, returns a diagram notice and a reply. There is no screen or microphone capture, speech playback, canvas or installer yet, and the Gemini Live adapter has not been run against a live session.

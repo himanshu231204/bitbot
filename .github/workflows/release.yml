@@ -2,7 +2,7 @@ name: Release
 
 # Runs when a maintainer publishes a GitHub release (publishing creates the
 # vX.Y.Z tag). It checks the tag against the project version, runs the tests,
-# attaches build artifacts to the release and publishes the contracts package
+# fills in empty release notes from CHANGELOG.md, attaches build artifacts to the release and publishes the contracts package
 # to GitHub Packages. Nothing runs on ordinary pushes or pull requests.
 on:
   release:
@@ -23,16 +23,16 @@ jobs:
     env:
       TAG: ${{ github.event.release.tag_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           registry-url: https://npm.pkg.github.com
           scope: "@himanshu231204"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -67,6 +67,16 @@ jobs:
         run: |
           node .github/scripts/prepare-npm-package.mjs build/contracts
           npm pack ./build/contracts --pack-destination dist
+
+      # Text written by hand in the release form is kept.
+      - name: Use the CHANGELOG section as the release notes if there are none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BODY=$(gh release view "$TAG" --json body --jq .body)
+          if [ -z "${BODY//[[:space:]]/}" ]; then
+            gh release edit "$TAG" --notes-file release-notes.md
+          fi
 
       - name: Attach artifacts to the release
         env:
