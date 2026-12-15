@@ -1109,7 +1109,7 @@ git commit -m "feat(desktop): capture the mic with mute in the bar"
 
 - [ ] **Step 2: Verify everything** (`superpowers:verification-before-completion`)
 
-Run: `npm test; npm run typecheck -w @bitbot/desktop; npm run smoke -w @bitbot/desktop`
+Run: `npm test; npm test -w @bitbot/desktop; npm run typecheck -w @bitbot/desktop; npm run smoke -w @bitbot/desktop`
 Expected: all pass
 
 - [ ] **Step 3: Commit, then Open Code Review**
