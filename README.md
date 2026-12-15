@@ -186,4 +186,4 @@ Run `npm ci` and `python -m pip install -r workers/agent/requirements-dev.txt` o
 
 ## Contributing and license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, branch and commit conventions, and how AI-assisted pull requests work. Issues labelled `good first issue` are a good place to start. BitBot is released under the [MIT License](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, branch and commit conventions, versioning, and how AI-assisted pull requests work. Changes are listed in [CHANGELOG.md](CHANGELOG.md). Issues labelled `good first issue` are a good place to start. BitBot is released under the [MIT License](LICENSE).

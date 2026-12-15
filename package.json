@@ -1,5 +1,6 @@
 {
   "name": "bitbot",
+  "version": "0.1.0",
   "private": true,
   "description": "Voice-first Windows assistant (monorepo root)",
   "license": "MIT",
@@ -11,6 +12,6 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test \"tests/contracts/*.test.mjs\""
+    "test": "node --test \"tests/contracts/*.test.mjs\" \"tests/repo/*.test.mjs\""
   }
 }

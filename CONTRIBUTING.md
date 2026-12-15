@@ -96,6 +96,15 @@ BitBot is built with help from coding agents such as Claude Code and Codex, and 
 - Agents should read [AGENTS.md](AGENTS.md) (Claude Code also loads [CLAUDE.md](CLAUDE.md)) and follow the same rules and PR checklist as people.
 - Don't let an agent add dependencies, change CI or touch credentials handling without saying so clearly in the PR.
 
+## Versioning and releases
+
+BitBot follows [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor version (0.x.0) may include breaking changes, and a patch version (0.x.y) is for fixes only.
+
+- **One version everywhere.** The root `package.json`, `apps/desktop/package.json`, `packages/contracts/package.json` and `workers/agent/pyproject.toml` always share the same version. `npm test` fails if they drift.
+- **Update the changelog in every PR.** Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the right group (Added, Changed, Deprecated, Removed, Fixed, Security), with the PR number. Skip it only for changes users and contributors won't notice, such as typo fixes.
+- **Message protocol versions are separate.** `protocol_version` in the worker messages changes only when the wire format breaks, not with every release.
+- **Releasing** (maintainers): move the Unreleased entries under a new version heading with the date, bump the version in all four manifests, run `npm install --package-lock-only` to update the lockfile, merge, then tag `vX.Y.Z` on `main` and publish a GitHub release with the changelog section.
+
 ## Good first issues
 
 Look for issues labelled `good first issue` (and `help wanted` for larger ones). Good places to start:

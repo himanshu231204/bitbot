@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to BitBot are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may include breaking changes.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-15
+
+First planning and foundation release. BitBot does not run as an assistant yet: the desktop app and the real Gemini Live connection are still to come.
+
+### Added
+
+- Voice-first Windows assistant architecture in the README: Skydive baseline, framework decision (Google ADK with Gemini Live), desktop architecture, plugin design, visible cursor and takeover rules, Windows distribution and build order.
+- Skydive-style architecture and seven-phase build plan in `docs/skydive-parity.md`, with dated Gemini Live API facts (models, free tier and data use, pricing, session limits) (#3).
+- Continuous live loop design: whole-desktop video and microphone audio streamed into one Gemini Live session, non-blocking tool calls, task epochs for corrections, reconnect and privacy rules (#4).
+- v0 streaming message contract (`message.v0.schema.json`) with a JavaScript validator in `@bitbot/contracts`, and draft diagram and connector manifest schemas (#1, #5).
+- Python worker (`workers/agent/bitbot_worker`) that runs against a scripted fake Live session, turns `draw_diagram` tool calls into validated proposals and drops late events after Stop (#5).
+- Shared Node and Python fixtures and tests, with CI on Ubuntu and Windows (#1, #5).
+- Monorepo setup: npm workspaces, worker `pyproject.toml`, `.gitignore` and MIT license (#1).
+- Contributor files: `CONTRIBUTING.md`, Contributor Covenant 2.1 `CODE_OF_CONDUCT.md`, `SECURITY.md`, issue forms, PR template and `CODEOWNERS` (#6).
+- `AGENTS.md` and `CLAUDE.md` for AI coding agents, and the BitBot mascot.
+- This changelog, and version 0.1.0 set in every package manifest with a test that keeps them in step.
+
+[Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/himanshu231204/bitbot/releases/tag/v0.1.0

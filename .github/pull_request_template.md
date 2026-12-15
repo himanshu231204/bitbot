@@ -28,6 +28,7 @@ cd workers/agent && python -m unittest discover -s tests -t .
 - [ ] Tests pass locally
 - [ ] Contract changes include schema updates and fixtures for both Node and Python
 - [ ] README or folder README updated if an interface or decision changed
+- [ ] CHANGELOG.md updated under `## [Unreleased]` (or not needed for this change)
 - [ ] No recordings, real account data, API keys or `.env` files committed
 - [ ] AI assistance disclosed below, if used
 
