@@ -77,7 +77,13 @@ export interface DiagramEvent {
 }
 
 export interface BridgeError {
-  code: "malformed_message" | "invalid_diagram" | "unknown_tool" | "session_failed" | "mic_unavailable" | "internal";
+  code:
+    | "malformed_message"
+    | "invalid_diagram"
+    | "unknown_tool"
+    | "session_failed"
+    | "mic_unavailable"
+    | "internal";
   message: string;
   recoverable: boolean;
 }

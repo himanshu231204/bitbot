@@ -25,7 +25,10 @@ test("chunks reach the channel while the mic is live", () => {
   const { mic, sent, states } = session();
   assert.equal(mic.accept(chunk()), true);
   assert.equal(mic.accept(new Uint8Array(3200)), true);
-  assert.deepEqual(sent.map((b) => b.length), [3200, 3200]);
+  assert.deepEqual(
+    sent.map((b) => b.length),
+    [3200, 3200],
+  );
   assert.deepEqual(states, ["live"]);
 });
 

@@ -404,10 +404,7 @@ function createBridge(
   return bridge;
 }
 
-function registerIpc(
-  bar: BrowserWindow,
-  mic: MicSession,
-): { bridge: () => WorkerBridge | null } {
+function registerIpc(bar: BrowserWindow, mic: MicSession): { bridge: () => WorkerBridge | null } {
   let bridge: WorkerBridge | null = null;
   let starting: Promise<void> | null = null;
   let sharing: ScreenSharing = null;
