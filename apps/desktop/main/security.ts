@@ -48,9 +48,29 @@ export function isAllowedNavigation(target: string, appPageUrl: string): boolean
   }
 }
 
-/**
- * Permissions a page may get. M1 needs none in the renderer yet; the
- * microphone is added with the mic capture issue (#12), behind its own
- * user setting.
- */
+/** Permissions every BitBot page gets. The mic is not here: see allowsPermission. */
 export const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set<string>();
+
+export interface PermissionRequest {
+  permission: string;
+  mediaTypes: readonly string[];
+  /** The request comes from the bar window. */
+  fromBar: boolean;
+  url: string;
+  pageUrl: string;
+  /** This session's user chose the mic. */
+  micAllowed: boolean;
+}
+
+/** Audio only, for the bar's own page, in a session with the mic. */
+export function allowsPermission(r: PermissionRequest): boolean {
+  if (ALLOWED_PERMISSIONS.has(r.permission)) return true;
+  return (
+    r.permission === "media" &&
+    r.mediaTypes.length === 1 &&
+    r.mediaTypes[0] === "audio" &&
+    r.fromBar &&
+    r.micAllowed &&
+    isAllowedNavigation(r.url, r.pageUrl)
+  );
+}

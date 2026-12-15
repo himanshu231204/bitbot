@@ -11,7 +11,7 @@ A small, always-available window (560 × 220 by default). Left to right:
 | Logo and title | — | Static |
 | Status line | `#status` | One short sentence. `role="status"`, `aria-live="polite"` |
 | Start / End session | `#session` | Starts the worker and live capture; ends both |
-| Mute | `#mute` | Stops sending mic audio. Screen sharing keeps running. `aria-pressed` reflects the state |
+| Mute | `#mute` | Stops sending mic audio. Screen sharing keeps running. `aria-pressed` reflects the state. In a session without the mic it reads "Mic off" and is disabled |
 | Stop | `#stop` | Cancels the current task, keeps the session open. Enabled only while a task is running |
 | Text box | `#ask-text` | Type a request instead of speaking. Enter sends. Works while BitBot is speaking |
 | Footer | `#about` | Version, Electron version, platform |
@@ -30,7 +30,7 @@ A small, always-available window (560 × 220 by default). Left to right:
 
 Rules:
 
-- The sharing indicator is visible whenever screen frames or mic audio leave the machine. It never hides while capture runs.
+- The sharing indicator is visible whenever screen frames or mic audio leave the machine. It never hides while capture runs. It says whether the mic is sending or muted.
 - Before the first session the bar shows once, in plain words, that the screen and microphone go to Google during a session and that listening time is billed. The user must confirm.
 - Error text never includes stack traces, API keys, file paths with the user name, or raw model output.
 

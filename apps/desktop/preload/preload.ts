@@ -7,7 +7,15 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { AppInfo, BitBotApi, BridgeState, ScreenSharing, Unsubscribe } from "../shared/ipc";
+import type {
+  AppInfo,
+  BitBotApi,
+  BridgeState,
+  MicFailure,
+  MicStatus,
+  ScreenSharing,
+  Unsubscribe,
+} from "../shared/ipc";
 
 const APP_INFO = "bitbot:app-info";
 const START_SESSION = "bitbot:start-session";
@@ -16,6 +24,10 @@ const STOP_TASK = "bitbot:stop-task";
 const SEND_TEXT = "bitbot:send-text";
 const SESSION_STATE = "bitbot:session-state";
 const SCREEN_SHARING = "bitbot:screen-sharing";
+const MIC_STATUS = "bitbot:mic-status";
+const SET_MUTED = "bitbot:set-muted";
+const MIC_AUDIO = "bitbot:mic-audio";
+const MIC_FAILED = "bitbot:mic-failed";
 
 const STATE = "bitbot:state";
 const SHARING = "bitbot:sharing";
@@ -23,6 +35,7 @@ const TRANSCRIPT = "bitbot:transcript";
 const SPEECH = "bitbot:speech";
 const DIAGRAM = "bitbot:diagram";
 const ERROR = "bitbot:error";
+const MIC = "bitbot:mic";
 
 /** Subscribe to one main → renderer event; the callback never sees the IPC event object. */
 function on<T>(channel: string, cb: (value: T) => void): Unsubscribe {
@@ -41,6 +54,11 @@ const api: BitBotApi = {
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,
   sendText: (text) => ipcRenderer.invoke(SEND_TEXT, text) as Promise<boolean>,
+  micStatus: () => ipcRenderer.invoke(MIC_STATUS) as Promise<MicStatus>,
+  setMuted: (muted) => ipcRenderer.invoke(SET_MUTED, muted) as Promise<void>,
+  sendMicAudio: (chunk: ArrayBuffer) => ipcRenderer.send(MIC_AUDIO, chunk),
+  micFailed: (reason: MicFailure) => ipcRenderer.invoke(MIC_FAILED, reason) as Promise<void>,
+  onMicStatus: (cb) => on(MIC, cb),
   onState: (cb) => on(STATE, cb),
   onScreenSharing: (cb) => on(SHARING, cb),
   onTranscript: (cb) => on(TRANSCRIPT, cb),

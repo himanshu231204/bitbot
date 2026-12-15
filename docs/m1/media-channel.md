@@ -67,7 +67,7 @@ Reading: buffer incoming data, wait until 5 bytes are there, read the length, wa
 
 ## Mic audio
 
-- 16 kHz, mono, 16-bit PCM. Resample in main if the device gives 48 kHz.
+- 16 kHz, mono, 16-bit PCM. The renderer captures with a 16 kHz `AudioContext`, so Chromium resamples from the device's rate; main only forwards 3,200-byte chunks.
 - Send chunks of 20–100 ms (640–3200 bytes). Smaller chunks cut latency; larger ones cut overhead.
 - When muted, stop sending `AUDIO_IN` entirely. Don't send silence.
 - The mic stays open during BitBot's speech so the user can interrupt. Use echo cancellation (Chromium's or Windows') so BitBot doesn't hear itself.

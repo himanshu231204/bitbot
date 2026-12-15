@@ -55,3 +55,26 @@ test("navigation is limited to BitBot's own page", () => {
 test("no web permission is granted by default", () => {
   assert.equal(security.ALLOWED_PERMISSIONS.size, 0);
 });
+
+test("only the bar's own page gets the mic, and only in a mic session", () => {
+  const page = "file:///C:/BitBot/dist/renderer/index.html";
+  const ok = {
+    permission: "media",
+    mediaTypes: ["audio"],
+    fromBar: true,
+    url: page,
+    pageUrl: page,
+    micAllowed: true,
+  };
+  assert.equal(security.allowsPermission(ok), true);
+  for (const change of [
+    { permission: "display-capture" },
+    { mediaTypes: ["video"] },
+    { mediaTypes: ["audio", "video"] },
+    { mediaTypes: [] },
+    { fromBar: false },
+    { url: "https://example.com/" },
+    { micAllowed: false },
+  ])
+    assert.equal(security.allowsPermission({ ...ok, ...change }), false, JSON.stringify(change));
+});

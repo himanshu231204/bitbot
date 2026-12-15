@@ -1,6 +1,6 @@
 # apps/desktop
 
-The BitBot Electron app, in TypeScript. Today it is a scaffold (#8): it opens the bar window with the security settings BitBot needs and shows the app version. The worker bridge, capture, audio and canvas come in the M1 issues. Read [docs/m1](../../docs/m1/README.md) first.
+The BitBot Electron app, in TypeScript. Today the bar runs the worker, takes typed requests, shares the screen and captures the microphone. Speech playback and the canvas come in the M1 issues. Read [docs/m1](../../docs/m1/README.md) first.
 
 ## Setup
 

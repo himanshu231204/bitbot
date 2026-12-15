@@ -1,11 +1,14 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Mic, Play, Power, Send, Square } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Mic, MicOff, Play, Power, Send, Square } from "lucide-react";
 import {
   MAX_TEXT_LENGTH,
   type BitBotApi,
   type BridgeState,
+  type MicStatus,
   type ScreenSharing,
 } from "../../shared/ipc";
+import { sharingLine } from "../../shared/sharing";
+import { startCapture } from "./mic/capture";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import logo from "../../../../assets/icons/bitbot-64.png";
@@ -26,8 +29,7 @@ const STATUS: Record<BridgeState, string> = {
 
 /**
  * The BitBot bar (docs/m1/ui-spec.md). Start, Stop and typed requests go
- * through the worker bridge (#9). The full transcript view and mute arrive
- * with #14 and #12.
+ * through the worker bridge (#9). The full transcript view arrives with #14.
  */
 export function Bar() {
   const [state, setState] = useState<BridgeState>("idle");
@@ -37,9 +39,13 @@ export function Bar() {
   const [text, setText] = useState("");
   const [about, setAbout] = useState("");
   const [bridgeOk, setBridgeOk] = useState(true);
+  const [mic, setMic] = useState<MicStatus>({ state: "off", to: "local" });
+  // Read by the audio callback, so Mute takes effect before React re-renders.
+  const muted = useRef(false);
 
   useEffect(() => {
     let sharingUpdated = false;
+    let micUpdated = false;
     window.bitbot
       .appInfo()
       .then((info) =>
@@ -50,6 +56,11 @@ export function Bar() {
       window.bitbot.onState((s) => {
         setState(s);
         if (s === "starting") setNotice("");
+      }),
+      window.bitbot.onMicStatus((value) => {
+        micUpdated = true;
+        muted.current = value.state === "muted";
+        setMic(value);
       }),
       window.bitbot.onScreenSharing((value) => {
         sharingUpdated = true;
@@ -77,11 +88,38 @@ export function Bar() {
         if (!sharingUpdated) setSharing(value);
       })
       .catch(() => {});
+    window.bitbot
+      .micStatus()
+      .then((value) => {
+        if (micUpdated) return;
+        muted.current = value.state === "muted";
+        setMic(value);
+      })
+      .catch(() => {});
     return () => {
       sharingUpdated = true;
+      micUpdated = true;
       offs.forEach((off) => off());
     };
   }, []);
+
+  const capturing = mic.state !== "off";
+  useEffect(() => {
+    if (!capturing) return;
+    return startCapture(
+      (chunk) => {
+        if (!muted.current) window.bitbot.sendMicAudio(chunk);
+      },
+      (reason) => void window.bitbot.micFailed(reason),
+    );
+  }, [capturing]);
+
+  const toggleMute = () => {
+    const next = !muted.current;
+    muted.current = next;
+    window.bitbot.setMuted(next).catch(() => setNotice("The mic could not be muted."));
+  };
+  const line = sharingLine(sharing, mic);
 
   const running = state === "listening" || state === "working";
   const inSession = running || state === "starting";
@@ -129,11 +167,9 @@ export function Bar() {
         </p>
       </header>
 
-      {sharing && (
+      {line && (
         <p role="status" className="text-sm text-primary">
-          {sharing === "gemini"
-            ? "Sharing all displays with Gemini"
-            : "Sharing all displays with the local test worker"}
+          {line}
         </p>
       )}
 
@@ -146,11 +182,13 @@ export function Bar() {
           id="mute"
           size="sm"
           variant="outline"
-          aria-pressed={false}
-          disabled
-          title="Arrives with mic capture (#12)"
+          aria-pressed={mic.state === "muted"}
+          disabled={mic.state === "off"}
+          title={mic.state === "muted" ? "Unmute the microphone" : "Mute the microphone"}
+          onClick={toggleMute}
         >
-          <Mic /> Mute
+          {mic.state === "muted" ? <MicOff /> : <Mic />}
+          {inSession && mic.state === "off" ? "Mic off" : "Mute"}
         </Button>
         <Button
           id="stop"
@@ -190,7 +228,7 @@ export function Bar() {
       <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
         {lastLine}
       </p>
-      <p id="notice" role="alert" className="min-h-4 truncate text-xs text-muted-foreground">
+      <p id="notice" role="alert" className="line-clamp-2 min-h-4 text-xs text-muted-foreground">
         {notice}
       </p>
 
