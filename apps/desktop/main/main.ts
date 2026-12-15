@@ -125,6 +125,9 @@ function runSmokeTest(win: BrowserWindow): void {
       }
       if (shown.worker) await new Promise((r) => setTimeout(r, 200)); // let the bar repaint
       shown.cspViolations = cspViolations;
+      if (process.platform !== "linux") {
+        shown.micAccess = systemPreferences.getMediaAccessStatus("microphone");
+      }
       const shot = process.env.BITBOT_SMOKE_SCREENSHOT;
       if (shot) writeFileSync(shot, (await win.webContents.capturePage()).toPNG());
       if (shown.worker) {
@@ -170,7 +173,10 @@ async function smokeWorker(win: BrowserWindow): Promise<unknown> {
     });
     window.bitbot.onTranscript(() => { seen.transcripts++; });
     window.bitbot.onDiagram((e) => { seen.diagramNodes = e.diagram.nodes.length; });
-    window.bitbot.onError((e) => { seen.errors.push(e.code); done(); });
+    window.bitbot.onError((e) => {
+      seen.errors.push(e.code === "mic_unavailable" ? e.code + " (" + e.message + ")" : e.code);
+      done();
+    });
     window.bitbot.startSession();
     setTimeout(done, ${timeoutMs});
   })`);

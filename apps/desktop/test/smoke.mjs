@@ -86,7 +86,7 @@ if (worker) {
 }
 if (worker) {
   const mic = shown.mic;
-  if (!mic || mic.chunks < 10) problems.push(`no mic audio: ${JSON.stringify(mic)}`);
+  if (!mic || mic.chunks < 10) problems.push(`no mic audio (access ${shown.micAccess}): ${JSON.stringify(mic)}`);
   else {
     if (mic.badSize) problems.push(`${mic.badSize} chunks were not 3200 bytes`);
     if (!(Math.abs(mic.hz - 1000) <= 30)) problems.push(`tone read as ${mic.hz} Hz at 16 kHz`);
