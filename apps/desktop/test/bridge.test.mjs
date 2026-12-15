@@ -11,9 +11,9 @@ const require = createRequire(import.meta.url);
 const read = (p) => readFileSync(join(app, p), "utf8");
 
 test("preload uses the same channel names as main", () => {
-  const { CHANNELS } = require(join(app, "dist/shared/ipc.js"));
+  const { CHANNELS, EVENTS } = require(join(app, "dist/shared/ipc.js"));
   const preload = read("preload/preload.ts");
-  for (const channel of Object.values(CHANNELS)) {
+  for (const channel of [...Object.values(CHANNELS), ...Object.values(EVENTS)]) {
     assert.ok(preload.includes(`"${channel}"`), `preload is missing ${channel}`);
   }
 });

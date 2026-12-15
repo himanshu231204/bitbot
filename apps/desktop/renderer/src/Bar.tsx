@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { Mic, Play, Send, Square } from "lucide-react";
-import type { BitBotApi } from "../../shared/ipc";
+import { useEffect, useState, type FormEvent } from "react";
+import { Mic, Play, Power, Send, Square } from "lucide-react";
+import { MAX_TEXT_LENGTH, type BitBotApi, type BridgeState } from "../../shared/ipc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import logo from "../../../../assets/icons/bitbot-64.png";
@@ -11,23 +11,88 @@ declare global {
   }
 }
 
+const STATUS: Record<BridgeState, string> = {
+  idle: "Worker not connected",
+  starting: "Starting session…",
+  listening: "Listening",
+  working: "Working…",
+  error: "Session stopped",
+};
+
 /**
- * The BitBot bar (docs/m1/ui-spec.md). Controls stay disabled until the
- * worker bridge (#9), mic capture (#12) and Stop wiring land.
+ * The BitBot bar (docs/m1/ui-spec.md). Start, Stop and typed requests go
+ * through the worker bridge (#9). The transcript view, sharing indicator and
+ * mute arrive with #14 and #12.
  */
 export function Bar() {
-  const [status, setStatus] = useState("Starting…");
+  const [state, setState] = useState<BridgeState>("idle");
+  const [notice, setNotice] = useState("");
+  const [lastLine, setLastLine] = useState("");
+  const [text, setText] = useState("");
   const [about, setAbout] = useState("");
+  const [bridgeOk, setBridgeOk] = useState(true);
 
   useEffect(() => {
     window.bitbot
       .appInfo()
-      .then((info) => {
-        setAbout(`BitBot ${info.version} · Electron ${info.electron} · ${info.platform}`);
-        setStatus("Worker not connected");
-      })
-      .catch(() => setStatus("Bridge unavailable"));
+      .then((info) =>
+        setAbout(`BitBot ${info.version} · Electron ${info.electron} · ${info.platform}`),
+      )
+      .catch(() => setBridgeOk(false));
+    const offs = [
+      window.bitbot.onState((s) => {
+        setState(s);
+        if (s === "starting") setNotice("");
+      }),
+      window.bitbot.onTranscript((e) => {
+        if (e.role === "model" && e.final) setLastLine(e.text);
+      }),
+      window.bitbot.onSpeech((e) => setLastLine(e.text)),
+      window.bitbot.onDiagram((e) =>
+        setNotice(
+          `Diagram ready: ${e.diagram.nodes.length} boxes, ${e.diagram.edges.length} arrows`,
+        ),
+      ),
+      window.bitbot.onError((e) => setNotice(e.message)),
+    ];
+    // After a page reload the worker may still be running; ask main where it stands.
+    window.bitbot
+      .sessionState()
+      .then(setState)
+      .catch(() => {});
+    return () => offs.forEach((off) => off());
   }, []);
+
+  const running = state === "listening" || state === "working";
+  const inSession = running || state === "starting";
+  const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
+
+  const toggleSession = () => {
+    const ending = inSession;
+    (ending ? window.bitbot.endSession() : window.bitbot.startSession()).catch(() =>
+      setNotice(ending ? "The session could not be ended." : "The session could not be started."),
+    );
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const submitted = text;
+    const request = submitted.trim();
+    if (!request) return;
+    window.bitbot
+      .sendText(request)
+      .then((ok) => {
+        if (ok) {
+          // Keep anything typed while the request was on its way.
+          setText((current) => (current === submitted ? "" : current));
+          setLastLine("");
+          setNotice("");
+        } else {
+          setNotice("The request was not sent. Start a session, then try again.");
+        }
+      })
+      .catch(() => setNotice("The request could not be sent."));
+  };
 
   return (
     <main aria-label="BitBot" className="flex h-full flex-col gap-3 bg-card p-4">
@@ -45,8 +110,9 @@ export function Bar() {
       </header>
 
       <div role="toolbar" aria-label="Session controls" className="flex gap-2">
-        <Button id="session" size="sm" disabled title="Arrives with the worker bridge (#9)">
-          <Play /> Start session
+        <Button id="session" size="sm" onClick={toggleSession}>
+          {inSession ? <Power /> : <Play />}
+          {inSession ? "End session" : "Start session"}
         </Button>
         <Button
           id="mute"
@@ -62,26 +128,43 @@ export function Bar() {
           id="stop"
           size="sm"
           variant="destructive"
-          disabled
-          title="Stop the current task (Esc twice)"
+          disabled={state !== "working"}
+          title="Stop the current task"
+          onClick={() => void window.bitbot.stopTask()}
         >
           <Square /> Stop
         </Button>
       </div>
 
-      <form id="ask" autoComplete="off" className="flex gap-2" onSubmit={(e) => e.preventDefault()}>
+      <form id="ask" autoComplete="off" className="flex gap-2" onSubmit={submit}>
         <label className="sr-only" htmlFor="ask-text">
           Type a request
         </label>
         <Input
           id="ask-text"
-          placeholder="Type a request, or speak once a session is running"
-          disabled
+          placeholder={running ? "Type a request" : "Start a session to type a request"}
+          maxLength={MAX_TEXT_LENGTH}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          disabled={!running}
         />
-        <Button type="submit" size="icon" variant="secondary" aria-label="Send" disabled>
+        <Button
+          type="submit"
+          size="icon"
+          variant="secondary"
+          aria-label="Send"
+          disabled={!running || !text.trim()}
+        >
           <Send />
         </Button>
       </form>
+
+      <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
+        {lastLine}
+      </p>
+      <p id="notice" role="alert" className="min-h-4 truncate text-xs text-muted-foreground">
+        {notice}
+      </p>
 
       <footer id="about" className="mt-auto text-xs text-muted-foreground">
         {about}
