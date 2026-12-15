@@ -47,7 +47,8 @@ class Harness:
     def __init__(self) -> None:
         self.session = FakeLiveSession.from_file(SCRIPT)
         self.out: list[dict[str, Any]] = []
-        self.worker = Worker(self.session, self.out.append)
+        self.audio_out: list[tuple[str, int]] = []
+        self.worker = Worker(self.session, self.out.append, audio_out=self._on_audio_out)
         self._lines: asyncio.Queue[str | None] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
 
@@ -60,6 +61,10 @@ class Harness:
         await self._lines.put(None)
         assert self._task is not None
         await asyncio.wait_for(self._task, timeout=5)
+
+    def _on_audio_out(self, task_id: str, pcm: bytes) -> bool:
+        self.audio_out.append((task_id, len(pcm)))
+        return True
 
     async def _iter(self):
         while True:

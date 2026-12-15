@@ -24,6 +24,8 @@ class FakeLiveSession:
         self._running: dict[int, asyncio.Task[None]] = {}
         self._late: dict[int, asyncio.Task[None]] = {}
         self.frames: list[dict[str, Any]] = []
+        self.images: list[tuple[str, int]] = []
+        self.audio_in = 0
         self.tool_results: list[tuple[str, bool, str]] = []
         self.interrupted: list[int] = []
 
@@ -38,6 +40,9 @@ class FakeLiveSession:
                     return turn
             elif any(m.lower() in text.lower() for m in turn.get("match", [])):
                 return turn
+        return None
+
+    async def start(self) -> None:
         return None
 
     async def start_turn(self, turn: int, text: str | None) -> None:
@@ -64,11 +69,19 @@ class FakeLiveSession:
                     call_id=spec.get("call_id", f"call-{turn}-{n}") if kind == "tool_call" else "",
                     name=spec.get("name", ""),
                     args=spec.get("args", {}),
+                    # Scripts give audio as a byte count of silence.
+                    data=bytes(spec.get("pcm_bytes", 0)),
                 )
             )
 
     async def send_frame(self, frame: dict[str, Any]) -> None:
         self.frames.append(frame)
+
+    async def send_frame_image(self, frame_id: str, jpeg: bytes) -> None:
+        self.images.append((frame_id, len(jpeg)))
+
+    async def send_audio(self, pcm: bytes) -> None:
+        self.audio_in += len(pcm)
 
     async def send_tool_result(self, call_id: str, ok: bool, detail: str) -> None:
         self.tool_results.append((call_id, ok, detail))

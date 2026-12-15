@@ -8,5 +8,7 @@
   { "why": "diagram node with extra field", "message": { "protocol_version": 0, "type": "diagram_proposal", "task_id": "t-1", "payload": { "call_id": "c", "based_on_frame_id": null, "diagram": { "nodes": [ { "id": "a", "label": "A", "x": 3 } ], "edges": [] } } } },
   { "why": "error without recoverable", "message": { "protocol_version": 0, "type": "error", "task_id": null, "payload": { "code": "internal", "message": "boom" } } },
   { "why": "complete with payload", "message": { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": { "extra": true } } },
-  { "why": "extra envelope field", "message": { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": {}, "seq": 4 } }
+  { "why": "extra envelope field", "message": { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": {}, "seq": 4 } },
+  { "why": "media token that is not 32 hex characters", "message": { "protocol_version": 0, "type": "ready", "task_id": null, "payload": { "session": "gemini_live", "media": { "port": 5000, "token": "short" } } } },
+  { "why": "interrupted without a task", "message": { "protocol_version": 0, "type": "interrupted", "task_id": null, "payload": {} } }
 ]

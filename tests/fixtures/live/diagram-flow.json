@@ -80,6 +80,24 @@
         { "kind": "tool_call", "name": "delete_everything", "call_id": "call-unknown", "args": {} },
         { "kind": "turn_complete" }
       ]
+    },
+    {
+      "match": ["say hello"],
+      "events": [
+        { "kind": "output_transcript", "text": "Hello", "final": false, "delay_ms": 30 },
+        { "kind": "audio", "pcm_bytes": 4800 },
+        { "kind": "interrupted" },
+        { "kind": "audio", "pcm_bytes": 4800 },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["late audio"],
+      "ignores_interrupt": true,
+      "events": [
+        { "kind": "audio", "pcm_bytes": 4800, "delay_ms": 100 },
+        { "kind": "turn_complete" }
+      ]
     }
   ]
 }

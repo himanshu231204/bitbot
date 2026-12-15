@@ -6,6 +6,8 @@ import asyncio
 import unittest
 
 from bitbot_worker import protocol
+from bitbot_worker.fake_live import FakeLiveSession
+from bitbot_worker.worker import Worker
 
 from .helpers import VALIDATOR, Harness, request
 
@@ -138,6 +140,53 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.wait_for(lambda m: m["type"] == "complete")
             await h.send(protocol.make("tool_result", "t-1", {"call_id": "call-flow", "ok": True}))
         self.assertEqual(h.session.tool_results, [])
+
+    async def test_model_audio_goes_to_the_media_channel_and_barge_in_is_reported(self):
+        async with Harness() as h:
+            await h.send(request("t-a", "say hello"))
+            await h.wait_for(lambda m: m["type"] == "complete")
+        self.assertEqual(h.audio_out, [("t-a", 4800), ("t-a", 4800)])
+        self.assertEqual(
+            [m["type"] for m in h.of("t-a")], ["transcript", "transcript", "interrupted", "complete"]
+        )
+        self.assert_all_valid(h)
+
+    async def test_no_audio_is_played_for_a_stopped_task(self):
+        async with Harness() as h:
+            await h.send(request("t-a", "late audio"))
+            await h.send(protocol.make("cancel", "t-a", {"reason": "stop"}))
+            await asyncio.sleep(0.2)  # the session still delivers audio after Stop
+        self.assertEqual(h.audio_out, [])
+        self.assertGreaterEqual(h.worker.dropped_events, 1)
+
+    async def test_media_input_reaches_the_session_and_tags_proposals(self):
+        async with Harness() as h:
+            await h.worker.on_audio(b"\x00" * 3200)
+            await h.worker.on_frame_image("f-img", b"\xff\xd8")
+            await h.send(request("t-1", "Mic se model tak ka flow draw karo"))
+            await h.wait_for(lambda m: m["type"] == "complete")
+        self.assertEqual(h.session.audio_in, 3200)
+        self.assertEqual(h.session.images, [("f-img", 2)])
+        proposal = h.of("t-1", "diagram_proposal")[0]["payload"]
+        self.assertEqual(proposal["based_on_frame_id"], "f-img")
+
+    async def test_session_that_cannot_start_reports_a_fatal_error(self):
+        class Broken(FakeLiveSession):
+            async def start(self):
+                raise RuntimeError("no Gemini API key")
+
+        out = []
+        worker = Worker(Broken({"turns": []}), out.append)
+
+        async def no_lines():
+            return
+            yield
+
+        await asyncio.wait_for(worker.run(no_lines()), 2)
+        self.assertEqual([m["type"] for m in out], ["error"])
+        self.assertEqual(out[0]["payload"]["code"], "session_failed")
+        self.assertFalse(out[0]["payload"]["recoverable"])
+        self.assertEqual(list(VALIDATOR.iter_errors(out[0])), [])
 
 
 if __name__ == "__main__":

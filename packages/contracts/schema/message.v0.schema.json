@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/himanshu231204/bitbot/packages/contracts/schema/message.v0.schema.json",
   "title": "BitBot desktop-worker message (v0, draft)",
-  "description": "One newline-delimited JSON control message on the worker's private stdin or stdout. Desktop sends request, frame, tool_result, cancel and shutdown. The worker sends the rest. Frame and audio bytes travel on a separate local media channel; these messages carry only their metadata.",
+  "description": "One newline-delimited JSON control message on the worker's private stdin or stdout. Desktop sends request, frame, tool_result, cancel and shutdown. The worker sends the rest. Frame and audio bytes travel on the loopback media channel announced in ready (see workers/agent/bitbot_worker/media.py); these messages carry only metadata.",
   "type": "object",
   "required": ["protocol_version", "type", "task_id", "payload"],
   "additionalProperties": false,
@@ -21,6 +21,7 @@
         "speech",
         "diagram_proposal",
         "complete",
+        "interrupted",
         "error"
       ]
     },
@@ -40,7 +41,7 @@
       "if": {
         "properties": {
           "type": {
-            "enum": ["request", "tool_result", "cancel", "cancel_ack", "transcript", "speech", "diagram_proposal", "complete"]
+            "enum": ["request", "tool_result", "cancel", "cancel_ack", "transcript", "speech", "diagram_proposal", "complete", "interrupted"]
           }
         }
       },
@@ -139,7 +140,7 @@
       }
     },
     {
-      "if": { "properties": { "type": { "enum": ["shutdown", "complete"] } } },
+      "if": { "properties": { "type": { "enum": ["shutdown", "complete", "interrupted"] } } },
       "then": { "properties": { "payload": { "type": "object", "maxProperties": 0 } } }
     },
     {
@@ -150,7 +151,19 @@
             "type": "object",
             "required": ["session"],
             "additionalProperties": false,
-            "properties": { "session": { "enum": ["fake", "gemini_live"] } }
+            "properties": {
+              "session": { "enum": ["fake", "gemini_live"] },
+              "media": {
+                "description": "Loopback media channel: connect to 127.0.0.1 on this port and send the token first.",
+                "type": "object",
+                "required": ["port", "token"],
+                "additionalProperties": false,
+                "properties": {
+                  "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                  "token": { "type": "string", "pattern": "^[0-9a-f]{32}$" }
+                }
+              }
+            }
           }
         }
       }
