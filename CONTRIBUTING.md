@@ -6,9 +6,9 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Re
 
 ## Where things stand
 
-BitBot is early. The [README](README.md) holds the product decisions, and [docs/skydive-parity.md](docs/skydive-parity.md) holds the longer architecture plan. The first code is the v0 message contract and a Python worker that runs against a fake Gemini Live session. The Electron app and the real Gemini Live connection are not written yet.
+BitBot is early. The [README](README.md) holds the product decisions, and [docs/skydive-parity.md](docs/skydive-parity.md) holds the longer architecture plan. What exists: the v0 message contract, and a Python worker that runs either against a scripted fake session or against Gemini Live through Google ADK, with a loopback media channel for frames and audio. The Electron app is not written yet, and the Gemini Live path has not been run against the real service.
 
-Start with the [implementation handoff](README.md#implementation-handoff) to see what the next change should be.
+The [roadmap](ROADMAP.md) lists every planned piece of work as a GitHub issue, grouped into milestones. Pick an issue from the current milestone, comment that you're taking it, and read the [implementation handoff](README.md#implementation-handoff) for the first milestone's acceptance cases.
 
 ## Repository layout
 
@@ -31,18 +31,20 @@ You need Git, Node.js 22 or newer and Python 3.11 or newer. Windows 11 is the ta
 git clone https://github.com/himanshu231204/bitbot.git
 cd bitbot
 npm ci
-python -m pip install -r workers/agent/requirements-dev.txt
+python -m pip install -r workers/agent/requirements-live.txt -r workers/agent/requirements-dev.txt
 ```
+
+`requirements-live.txt` is only needed for the Gemini Live adapter and its tests; without it those tests are skipped.
 
 A virtual environment for Python is a good idea:
 
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-python -m pip install -r workers/agent/requirements-dev.txt
+python -m pip install -r workers/agent/requirements-live.txt -r workers/agent/requirements-dev.txt
 ```
 
-No API keys, model weights or GPU are needed for the tests. They use synthetic fixtures and a fake Live session.
+No API keys, model weights or GPU are needed for the tests. They use synthetic fixtures, a fake Live session and a stand-in for Google's service.
 
 ## Run the tests
 
@@ -58,7 +60,7 @@ To watch the worker run a scripted session:
 
 ```bash
 cd workers/agent
-python -m bitbot_worker --script ../../tests/fixtures/live/diagram-flow.json
+python -m bitbot_worker --session fake --script ../../tests/fixtures/live/diagram-flow.json
 ```
 
 ## Ground rules for changes
@@ -109,14 +111,23 @@ BitBot follows [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor 
 
 ## Good first issues
 
-Look for issues labelled `good first issue` (and `help wanted` for larger ones). Good places to start:
+Look for issues labelled [`good first issue`](https://github.com/himanshu231204/bitbot/labels/good%20first%20issue) (and `help wanted` for larger ones). Good places to start:
 
 - **Fixtures.** Add new English or Hinglish transcripts and diagram cases to `tests/fixtures`, including edge cases such as duplicate nodes or late results.
 - **Contract tests.** Add a valid and an invalid example for a message type in `tests/fixtures/messages`.
 - **Docs.** Fix unclear setup steps, broken links or out-of-date sections.
 - **Worker robustness.** Add a test for a malformed input line or an unknown tool, and the fix if it fails.
 
-If nothing is labelled yet, open an issue describing what you'd like to work on and ask.
+If none of the open issues fits, open one describing what you'd like to work on and ask.
+
+## Labels and milestones
+
+- **Milestones** (`M1` to `M7`) follow the [roadmap](ROADMAP.md). Work on the earliest open milestone first; later ones depend on it.
+- **`area: …`** says which part of the repository an issue touches: desktop, overlay, worker, contracts, integrations, connectors, ci or tests.
+- **`size: S/M/L`** is a rough effort guide: a day, a few days, a week or more.
+- **`needs: windows`** means the work must be built or checked on a real Windows 11 machine. **`needs: api key`** means it needs your own Gemini or provider account; never commit or paste the key. **`needs: design`** means the approach should be agreed in the issue before code is written.
+
+To take an issue, comment on it. If you stop, say so, so someone else can pick it up.
 
 ## Reporting bugs and suggesting features
 
