@@ -6,12 +6,31 @@
  * state and sends requests through the preload bridge.
  */
 
-import { app, BrowserWindow, ipcMain, session, shell, type IpcMainInvokeEvent } from "electron";
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  dialog,
+  ipcMain,
+  nativeImage,
+  screen,
+  session,
+  shell,
+  type IpcMainInvokeEvent,
+} from "electron";
 import { writeFileSync } from "node:fs";
+import { release } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { CHANNELS, EVENTS, type AppInfo, type BridgeState } from "../shared/ipc";
+import {
+  CHANNELS,
+  EVENTS,
+  type AppInfo,
+  type BridgeState,
+  type ScreenSharing,
+} from "../shared/ipc";
+import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { MediaClient } from "./media-client";
 import { handleSquirrelEvent } from "./squirrel";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
@@ -171,7 +190,51 @@ function loadContracts(): Promise<Contracts> {
  */
 function playSpeech(_taskId: string, _pcm: Buffer): void {}
 
-function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
+function screenShareTarget(): ScreenSharing {
+  // Windows 10 2004 introduced full window exclusion; BitBot targets Windows 11.
+  if (process.platform !== "win32" || !(Number(release().split(".")[2]) >= 19041)) return null;
+  if (process.env.BITBOT_SESSION === "gemini_live") return "gemini";
+  return process.env.BITBOT_CAPTURE_FAKE_SCREEN === "1" ? "local" : null;
+}
+
+let acquiringDesktop = false;
+
+async function captureWindowsDesktop() {
+  // Electron shares identical in-flight getSources calls. A new session must
+  // wait for the previous session's capture to finish before asking for pixels.
+  if (acquiringDesktop) return null;
+  // The bar and future overlay must be protected before they are shown.
+  if (BrowserWindow.getAllWindows().some((win) => !win.isContentProtected())) {
+    throw new Error("A BitBot window is not protected from capture");
+  }
+  acquiringDesktop = true;
+  try {
+    return await captureDesktop({
+      displays: () =>
+        screen.getAllDisplays().map((display) => ({
+          display_id: String(display.id),
+          bounds: screen.dipToScreenRect(null, display.bounds),
+          scale_factor: display.scaleFactor,
+        })),
+      sources: () =>
+        desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: { width: FRAME_SIZE, height: FRAME_SIZE },
+        }),
+      encode: (bitmap, width, height) =>
+        nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(80),
+    });
+  } finally {
+    acquiringDesktop = false;
+  }
+}
+
+function createBridge(
+  bar: BrowserWindow,
+  validators: Contracts,
+  shareTarget: ScreenSharing,
+  setSharing: (value: ScreenSharing) => void,
+): WorkerBridge {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
   };
@@ -179,7 +242,13 @@ function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
 
   // The media channel for the current session. Its port and token stay in main.
   let media: MediaClient | null = null;
+  let capture: DesktopCapture | null = null;
   const closeMedia = () => {
+    if (capture) {
+      capture.stop();
+      capture = null;
+      setSharing(null);
+    }
     const client = media;
     media = null; // first, so a close we asked for is never reported as lost
     client?.close();
@@ -187,7 +256,6 @@ function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
   // The channel went away without main closing it: the session cannot go on.
   const mediaGone = (client: MediaClient) => {
     if (media !== client) return;
-    media = null;
     bridge.mediaLost();
   };
   const openMedia = (port: number, token: string) => {
@@ -204,8 +272,22 @@ function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
     });
     media = client;
     // connect() logs why it failed; a failure main did not cause ends the session.
-    client.connect().catch(() => mediaGone(client));
+    client.connect().then(
+      () => {
+        if (media !== client || !shareTarget) return;
+        capture = new DesktopCapture({
+          capture: captureWindowsDesktop,
+          send: (metadata, jpeg) =>
+            bridge.sendFrame(metadata, () => client.sendFrame(metadata.frame_id, jpeg)),
+          failed: () => bridge.captureFailed(),
+        });
+        setSharing(shareTarget);
+        capture.start();
+      },
+      () => mediaGone(client),
+    );
   };
+  bar.once("closed", closeMedia);
 
   const { command, args, cwd } = workerCommand(REPO_ROOT);
   const bridge: WorkerBridge = new WorkerBridge({
@@ -214,6 +296,7 @@ function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
     cwd,
     env: workerEnv(),
     contracts: validators,
+    requireMedia: shareTarget !== null,
     events: {
       state: (state) => {
         // The media channel lives only as long as the session.
@@ -224,6 +307,8 @@ function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
       speech: (event) => send(EVENTS.speech, event),
       diagram: (event) => send(EVENTS.diagram, event),
       error: (error) => send(EVENTS.error, error),
+      completed: () => capture?.refresh(),
+      ending: closeMedia,
       // Never sent to the renderer: the token is a session secret.
       media: ({ port, token }) => openMedia(port, token),
       log,
@@ -234,6 +319,13 @@ function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
 
 function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } {
   let bridge: WorkerBridge | null = null;
+  let starting: Promise<void> | null = null;
+  let sharing: ScreenSharing = null;
+  const shareTarget = screenShareTarget();
+  const setSharing = (value: ScreenSharing) => {
+    sharing = value;
+    if (!bar.isDestroyed()) bar.webContents.send(EVENTS.sharing, value);
+  };
   // Only the bar's own page may call these.
   const fromBar = (event: IpcMainInvokeEvent) =>
     !bar.isDestroyed() && event.sender === bar.webContents;
@@ -244,13 +336,26 @@ function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } 
     electron: process.versions.electron ?? "",
     platform: process.platform,
   }));
-  ipcMain.handle(CHANNELS.startSession, async (event) => {
-    if (!fromBar(event)) return;
+  const startSession = async () => {
+    if (bridge && bridge.state !== "idle" && bridge.state !== "error") return;
+    if (shareTarget) {
+      const { response } = await dialog.showMessageBox(bar, {
+        type: "question",
+        message: "Share all displays for this session?",
+        detail:
+          shareTarget === "gemini"
+            ? "BitBot sends images of every display to Google Gemini Live until you end the session. Gemini Live usage may be billed while the session is open."
+            : "BitBot sends images of every display to the local test worker until you end the session.",
+        buttons: ["Cancel", "Share displays"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (response !== 1 || bar.isDestroyed()) return;
+    }
     try {
-      // Await first, then assign with no await in between, so two Start clicks
-      // during the first load still share one bridge (and one worker).
       const validators = await loadContracts();
-      bridge ??= createBridge(bar, validators);
+      if (bar.isDestroyed()) return;
+      bridge ??= createBridge(bar, validators, shareTarget, setSharing);
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
       if (bar.isDestroyed()) return;
@@ -262,10 +367,20 @@ function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } 
       return;
     }
     if (bridge.state === "error") await bridge.shutdown();
-    bridge.start();
+    if (!bar.isDestroyed()) bridge.start();
+  };
+  ipcMain.handle(CHANNELS.startSession, async (event) => {
+    if (!fromBar(event)) return;
+    starting ??= startSession().finally(() => {
+      starting = null;
+    });
+    await starting;
   });
   ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
     fromBar(event) && bridge ? bridge.state : "idle",
+  );
+  ipcMain.handle(CHANNELS.screenSharing, (event): ScreenSharing =>
+    fromBar(event) ? sharing : null,
   );
   ipcMain.handle(CHANNELS.endSession, async (event) => {
     if (fromBar(event)) await bridge?.shutdown();

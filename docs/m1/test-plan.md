@@ -30,7 +30,7 @@ On Linux without a display, run the smoke test as `xvfb-run -a npm run smoke -w 
 | Invalid diagram | An edge to a missing node is rejected with `tool_result ok:false`, a recoverable error shows, the previous diagram stays | Rejection: `worker-bridge.test.mjs` (#9). Canvas: #15 | Rejection done |
 | Canvas editing | Drag a node; its edges stay attached; the edited diagram goes back to main | #15 | To do |
 | Media records | Records written by the desktop match the worker's format byte for byte; a bad token is refused | #10 | To do |
-| Frame pacing | No more than 1 frame per second; frames are dropped, not queued | #11 | To do |
+| Desktop frames | Mixed-DPI layout, matching frame IDs, one-frame-per-second pacing, duplicate suppression and shutdown | `apps/desktop/test/desktop-capture.test.mjs`, `apps/desktop/test/worker-bridge.test.mjs`, `apps/desktop/test/media-client.test.mjs` | Automated |
 | Double Esc | Two Esc presses within 1 s stop the task; one does nothing | #14 | To do |
 | End to end (fake) | The M1 flow with the fake worker: request → diagram → speech → Stop → new request | #16 | To do |
 
@@ -40,12 +40,15 @@ Tests use synthetic input only: generated PCM tones, generated images, the fixtu
 
 Run on Windows 11 with a real mic and speakers. Copy this into the PR and tick what you ran.
 
+For a screen-only check with no Gemini key, set `$env:BITBOT_SESSION = "fake"` and `$env:BITBOT_CAPTURE_FAKE_SCREEN = "1"` in PowerShell, then run `npm start -w @bitbot/desktop`. Use two displays with different scale settings and synthetic screen content. Inspect frame metadata and the JPEG in memory, without saving private media. Record the Windows build, monitor arrangement and scale factors.
+
 ```
 OS: Windows 11 <version/build>, display scaling <100/150/200%>, monitors <n>
 Commit: <sha>
 
 [ ] npm run start -w @bitbot/desktop opens the bar with the BitBot icon in the taskbar and Alt+Tab
 [ ] The bar does not appear in a screen capture (Snipping Tool or OBS display capture)
+[ ] BitBot captures both displays with correct physical bounds and scale factors, excludes its bar, and writes no frames to disk
 [ ] npm run make -w @bitbot/desktop produces a Squirrel installer in apps/desktop/out/make; it installs and starts
 [ ] Start session: the consent notice shows once; the sharing indicator stays on while sharing
 [ ] English: "Draw the flow from mic to model" → diagram appears, BitBot explains aloud

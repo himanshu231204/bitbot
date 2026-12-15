@@ -27,7 +27,11 @@ if (scenario === "hang" || scenario === "stubborn") setInterval(() => {}, 1000);
 if (scenario === "stubborn") process.on("SIGTERM", () => {});
 out("ready", null, {
   session: "fake",
-  media: { port: 40000, token: "0123456789abcdef0123456789abcdef" },
+  ...(scenario === "no-media"
+    ? {}
+    : {
+        media: { port: 40000, token: "0123456789abcdef0123456789abcdef" },
+      }),
 });
 
 createInterface({ input: process.stdin }).on("line", (line) => {

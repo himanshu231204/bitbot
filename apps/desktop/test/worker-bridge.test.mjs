@@ -87,6 +87,15 @@ async function started(scenario) {
   return h;
 }
 
+test("a screen-sharing session cannot start without the worker media channel", async () => {
+  const { bridge, seen, until } = harness("no-media", { requireMedia: true });
+  bridge.start();
+  await until(() => seen.errors.length === 1);
+  assert.deepEqual(seen.states, ["starting", "error"]);
+  assert.equal(seen.errors[0].code, "session_failed");
+  assert.equal(seen.errors[0].recoverable, true);
+});
+
 test("valid flow: transcripts, a checked diagram and speech reach the renderer, then the task completes", async () => {
   const { bridge, seen, until } = await started("flow");
   assert.deepEqual(seen.media, [{ port: 40000, token: "0123456789abcdef0123456789abcdef" }]);
@@ -131,6 +140,50 @@ test("every message the bridge sends passes the contract", async () => {
     ["request", "t-2"],
     ["cancel", "t-2"],
   ]);
+});
+
+test("frame metadata is sent only for an accepted media record in a running session", async () => {
+  const { bridge, seen, until } = await started("flow");
+  const frame = {
+    frame_id: "f-one",
+    captured_at_ms: 1000,
+    displays: [
+      {
+        display_id: "10",
+        bounds: { x: -1920, y: 0, width: 1920, height: 1080 },
+        scale_factor: 1.5,
+      },
+    ],
+  };
+  assert.equal(
+    bridge.sendFrame(frame, () => false),
+    false,
+  );
+  assert.equal(
+    bridge.sendFrame({ ...frame, displays: [] }, () => assert.fail("invalid metadata")),
+    false,
+  );
+  assert.equal(
+    bridge.sendFrame(frame, () => true),
+    true,
+  );
+  await until(() => seen.sent.some((m) => m.type === "frame"));
+  await bridge.shutdown();
+  assert.deepEqual(
+    seen.sent.filter((m) => m.type === "frame"),
+    [
+      {
+        protocol_version: 0,
+        type: "frame",
+        task_id: null,
+        payload: frame,
+      },
+    ],
+  );
+  assert.equal(
+    bridge.sendFrame(frame, () => assert.fail("session ended")),
+    false,
+  );
 });
 
 test("a line that is not JSON, a message that fails the schema and a desktop-only type are dropped", async () => {
