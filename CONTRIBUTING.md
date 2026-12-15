@@ -107,7 +107,7 @@ BitBot follows [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor 
 - **One version everywhere.** The root `package.json`, `apps/desktop/package.json`, `packages/contracts/package.json` and `workers/agent/pyproject.toml` always share the same version. `npm test` fails if they drift.
 - **Update the changelog in every PR.** Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the right group (Added, Changed, Deprecated, Removed, Fixed, Security), with the PR number. Skip it only for changes users and contributors won't notice, such as typo fixes.
 - **Message protocol versions are separate.** `protocol_version` in the worker messages changes only when the wire format breaks, not with every release.
-- **Releasing** (maintainers): move the Unreleased entries under a new version heading with the date, bump the version in all four manifests, run `npm install --package-lock-only` to update the lockfile, merge, then tag `vX.Y.Z` on `main` and publish a GitHub release with the changelog section.
+- **Releasing** (maintainers): move the Unreleased entries under a new version heading with the date, bump the version in all four manifests, run `npm install --package-lock-only` to update the lockfile and merge. Then create a GitHub release with tag `vX.Y.Z` on `main` and the changelog section as notes (`node .github/scripts/release-notes.mjs X.Y.Z` prints it), and publish it. Publishing creates the tag and starts the [release workflow](.github/workflows/release.yml), which checks the tag against the version, runs the tests, attaches the worker wheel, source archive and contracts tarball to the release, and publishes `@himanshu231204/bitbot-contracts` to GitHub Packages.
 
 ## Good first issues
 

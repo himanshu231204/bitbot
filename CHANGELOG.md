@@ -8,14 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Electron + TypeScript desktop scaffold in `apps/desktop` with Electron Forge packaging, sandboxed windows, a strict Content Security Policy, a typed preload bridge, unit tests and an Electron smoke test in CI; the BitBot icon set in `assets/icons` with its generator script; and the M1 contributor docs in `docs/m1` (architecture, bar and canvas UI spec, media channel guide, test plan) (#8, #28).
-- Gemini Live adapter for the worker through Google ADK (`--session gemini_live`), a loopback media channel for frames, mic audio and speech, the `interrupted` message and `ready.media`, and pinned `requirements-live.txt` (#7).
-- `ROADMAP.md` with seven milestones and the GitHub issues for each, and contributor guidance on labels and milestones (#57).
-- `QUICKSTART.md` and `DEVELOPMENT.md` for contributors, a `.env.example` for the Gemini API key, a quickstart demo input for the fake worker session, and a test that keeps that input valid (#23).
+- Electron + TypeScript desktop scaffold in `apps/desktop` with Electron Forge packaging, sandboxed windows, a strict Content Security Policy, a typed preload bridge, unit tests and an Electron smoke test in CI; the BitBot icon set in `assets/icons` with its generator script; and the M1 contributor docs in `docs/m1` (architecture, bar and canvas UI spec, media channel guide, test plan) (#8, #28, #59).
 
 ## [0.1.0] - 2026-12-15
 
-First planning and foundation release. BitBot does not run as an assistant yet: the desktop app and the real Gemini Live connection are still to come.
+First foundation release. BitBot does not run as an assistant yet: the Electron desktop app is still to come, and the Gemini Live adapter has only been tested against a stand-in, not a live session.
 
 ### Added
 
@@ -29,6 +26,10 @@ First planning and foundation release. BitBot does not run as an assistant yet: 
 - Contributor files: `CONTRIBUTING.md`, Contributor Covenant 2.1 `CODE_OF_CONDUCT.md`, `SECURITY.md`, issue forms, PR template and `CODEOWNERS` (#6).
 - `AGENTS.md` and `CLAUDE.md` for AI coding agents, and the BitBot mascot.
 - This changelog, and version 0.1.0 set in every package manifest with a test that keeps them in step.
+- Gemini Live adapter for the worker through Google ADK (`--session gemini_live`), a loopback media channel for frames, mic audio and speech, the `interrupted` message and `ready.media`, and pinned `requirements-live.txt` (#7).
+- `ROADMAP.md` with seven milestones and the GitHub issues for each, and contributor guidance on labels and milestones (#57).
+- `QUICKSTART.md` and `DEVELOPMENT.md` for contributors, a `.env.example` for the Gemini API key, a quickstart demo input for the fake worker session, and a test that keeps that input valid (#23).
+- Release workflow: publishing a GitHub release attaches the worker wheel and source archive and the contracts package to the release, and publishes `@himanshu231204/bitbot-contracts` to GitHub Packages.
 
 [Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/himanshu231204/bitbot/releases/tag/v0.1.0
