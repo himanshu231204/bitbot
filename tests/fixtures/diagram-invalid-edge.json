@@ -1,0 +1,9 @@
+{
+  "nodes": [
+    { "id": "mic", "label": "Mic" },
+    { "id": "model", "label": "Model" }
+  ],
+  "edges": [
+    { "from": "mic", "to": "speaker" }
+  ]
+}

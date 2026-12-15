@@ -1,0 +1,11 @@
+{
+  "nodes": [
+    { "id": "mic", "label": "Mic" },
+    { "id": "stt", "label": "Speech recognition" },
+    { "id": "model", "label": "Model" }
+  ],
+  "edges": [
+    { "from": "mic", "to": "stt" },
+    { "from": "stt", "to": "model" }
+  ]
+}
