@@ -6,7 +6,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Re
 
 ## Where things stand
 
-BitBot is early. The [README](README.md) holds the product decisions, and [docs/skydive-parity.md](docs/skydive-parity.md) holds the longer architecture plan. What exists: the v0 message contract, and a Python worker that runs either against a scripted fake session or against Gemini Live through Google ADK, with a loopback media channel for frames and audio. The Electron app is not written yet, and the Gemini Live path has not been run against the real service.
+BitBot is early. The [README](README.md) holds the product decisions, and [docs/skydive-parity.md](docs/skydive-parity.md) holds the longer architecture plan. What exists: the v0 message contract, and a Python worker that runs either against a scripted fake session or against Gemini Live through Google ADK, with a loopback media channel for frames and audio. The Electron app is a scaffold (see [docs/m1](docs/m1/README.md)), and the Gemini Live path has not been run against the real service.
 
 The [roadmap](ROADMAP.md) lists every planned piece of work as a GitHub issue, grouped into milestones. Pick an issue from the current milestone, comment that you're taking it, and read the [implementation handoff](README.md#implementation-handoff) for the first milestone's acceptance cases.
 

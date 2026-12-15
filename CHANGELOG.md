@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Electron + TypeScript desktop scaffold in `apps/desktop` with Electron Forge packaging, sandboxed windows, a strict Content Security Policy, a typed preload bridge, unit tests and an Electron smoke test in CI; the BitBot icon set in `assets/icons` with its generator script; and the M1 contributor docs in `docs/m1` (architecture, bar and canvas UI spec, media channel guide, test plan) (#8, #28).
 - Gemini Live adapter for the worker through Google ADK (`--session gemini_live`), a loopback media channel for frames, mic audio and speech, the `interrupted` message and `ready.media`, and pinned `requirements-live.txt` (#7).
 - `ROADMAP.md` with seven milestones and the GitHub issues for each, and contributor guidance on labels and milestones (#57).
 - `QUICKSTART.md` and `DEVELOPMENT.md` for contributors, a `.env.example` for the Gemini API key, a quickstart demo input for the fake worker session, and a test that keeps that input valid (#23).

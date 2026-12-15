@@ -1,0 +1,99 @@
+# Desktop architecture (M1)
+
+This page describes how `apps/desktop` is put together and where new M1 code goes. The worker side is described in [DEVELOPMENT.md](../../DEVELOPMENT.md) and the message schema in [`packages/contracts`](../../packages/contracts/schema/README.md).
+
+## Processes
+
+```mermaid
+flowchart LR
+    subgraph Electron
+        R[Renderer<br/>bar + canvas] -- "window.bitbot (preload)" --> M[Main process]
+        O[Overlay window<br/>M2] -.-> M
+    end
+    M -- "NDJSON on stdin/stdout" --> W[Python worker]
+    M -- "loopback TCP media channel" --> W
+    W -- "Gemini Live (ADK)" --> G[(Google)]
+```
+
+| Process | Folder | Owns | Must not |
+| --- | --- | --- | --- |
+| Main | `main/` | Worker lifecycle, the active task, Stop, every check on worker proposals, the API key, screen and mic capture permissions, window creation | Trust anything the renderer or worker sends without checking it |
+| Preload | `preload/` | The `window.bitbot` API, built with `contextBridge`. One function per allowed action | Expose `ipcRenderer`, Node APIs or a generic `send(channel, ...)` |
+| Renderer | `renderer/` | The bar, the canvas, local editing of nodes. Displays what main tells it | Talk to the worker, hold the API key, load remote content |
+| Worker | `workers/agent` | The Gemini Live session, transcripts, speech, tool calls turned into proposals | Apply anything to the desktop itself |
+
+## Security rules
+
+These are set in `main/security.ts` and checked by `test/security.test.mjs`. A PR that loosens one must say why in its description.
+
+- Every window uses `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, `webSecurity: true`, no `<webview>`.
+- One Content Security Policy, sent as a header by main and repeated as a `<meta>` tag: `script-src 'self'`, no inline scripts or styles, no `eval`, `connect-src 'none'`. The renderer never makes network requests; only main and the worker do.
+- Navigation is limited to the app's own page. `window.open` is denied; `https:` links open in the user's browser.
+- No Chromium permissions are granted by default (`ALLOWED_PERMISSIONS` is empty). Mic and screen access go through main (#11, #12), not `getUserMedia` in the renderer.
+- BitBot's own windows call `setContentProtection(true)`, so they are left out of screen capture and the model doesn't see its own bar or drawings.
+- The preload script is CommonJS and may only `require("electron")`, because sandboxed preloads can't load other modules. Types come from `shared/` with `import type`.
+- The Gemini API key lives in the Windows credential store (#17). Main passes it to the worker as `GEMINI_API_KEY` in the worker's environment only. It never reaches the renderer, logs, crash reports or prompts.
+
+## IPC
+
+Channel names and the `window.bitbot` type live in `shared/ipc.ts`, so main, preload and renderer agree at compile time. To add a call:
+
+1. Add the channel to `CHANNELS` and the method to `BitBotApi` in `shared/ipc.ts`.
+2. Add the matching line to `preload/preload.ts`. Repeat the channel string there (preload can't import runtime values); `test/bridge.test.mjs` checks the two lists match.
+3. Handle it in `main/` with `ipcMain.handle`. Validate every argument: type, length, and that it refers to the active task.
+4. Use it from `renderer/`.
+
+Events from main to renderer (state changes, transcripts, diagrams) use `webContents.send` and a preload `on…(callback)` method that returns an unsubscribe function.
+
+Planned M1 surface (not implemented yet):
+
+| Method | Direction | Issue |
+| --- | --- | --- |
+| `appInfo()` | renderer → main | done |
+| `startSession()`, `stopTask()`, `setMuted(muted)` | renderer → main | #9, #12 |
+| `sendText(text)` | renderer → main | #9 |
+| `onState(cb)`, `onTranscript(cb)`, `onDiagram(cb)`, `onError(cb)` | main → renderer | #9, #14, #15 |
+| `diagramEdited(diagram)` | renderer → main | #15 |
+
+## Task state in main
+
+Main keeps one active task ID. Every worker message carries a `task_id`. Main drops any message whose task is not the active one, **before** it reaches the renderer or the media player. This is the zero-stale-actions rule.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Starting: startSession
+    Starting --> Listening: worker ready
+    Listening --> Working: request (voice or text) → new task_id
+    Working --> Working: newer request → cancel(superseded), new task_id
+    Working --> Listening: complete
+    Working --> Listening: Stop → cancel(stop), task invalid at once
+    Listening --> Idle: end session / shutdown
+    Starting --> Error: worker exits or session_failed
+    Error --> Idle: user dismisses
+```
+
+- Stop marks the task invalid locally first, then sends `cancel`. It does not wait for `cancel_ack`.
+- A `diagram_proposal` is checked against the diagram schema and the active task. Main answers with `tool_result` (`ok: false` and a reason when it rejects it), and only then sends the diagram to the renderer.
+- `AUDIO_OUT` records on the media channel are tagged with a task ID and dropped the same way.
+
+## Worker lifecycle
+
+- Main starts the worker with `python -m bitbot_worker --session gemini_live`, or `--session fake` in tests and in development without a key. Stdout is protocol only; stderr goes to the log.
+- Main waits for `ready`. If `ready.media` is present it connects to the media channel (see [media-channel.md](media-channel.md)).
+- A worker crash ends the session and shows a recoverable error in the bar. Main does not restart it in a loop; the user starts a new session.
+- On quit, main sends `shutdown`, waits up to 2 seconds, then kills the process.
+
+## Folder layout
+
+```
+apps/desktop/
+  main/        main process (TypeScript → dist/main, CommonJS)
+  preload/     preload script (→ dist/preload, CommonJS, only requires electron)
+  renderer/    bar and canvas UI (→ dist/renderer, ES modules)
+  overlay/     M2 pointer and drawing overlay (empty in M1)
+  shared/      types and channel names shared by all three
+  scripts/     build helpers
+  test/        node:test unit tests and the Electron smoke test
+  forge.config.js  packaging (Squirrel installer and zip)
+```

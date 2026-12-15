@@ -1,0 +1,90 @@
+/* Colours come from the mascot; see docs/m1/ui-spec.md. */
+:root {
+  --bg: #0b1210;
+  --panel: #121c19;
+  --line: #22322d;
+  --text: #e8f3ef;
+  --muted: #9db3ab;
+  --mint: #6ef0b4;
+  --green: #149a5a;
+  --danger: #ff6b6b;
+  color-scheme: dark;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.bar {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.bar__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bar__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.bar__status {
+  margin: 0 0 0 auto;
+  color: var(--muted);
+}
+
+.bar__controls,
+.bar__ask {
+  display: flex;
+  gap: 8px;
+}
+
+.bar__ask input {
+  flex: 1;
+  min-width: 0;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+}
+
+button:not(:disabled):hover { border-color: var(--green); }
+button.danger:not(:disabled) { border-color: var(--danger); }
+button:disabled,
+input:disabled { opacity: 0.55; }
+
+:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.bar__foot {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

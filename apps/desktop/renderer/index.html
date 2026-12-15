@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'self' blob:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BitBot</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="bar" aria-label="BitBot">
+      <header class="bar__head">
+        <img class="bar__logo" src="../assets/bitbot-64.png" alt="" width="32" height="32" />
+        <h1 class="bar__title">BitBot</h1>
+        <p class="bar__status" id="status" role="status" aria-live="polite">Starting…</p>
+      </header>
+
+      <div class="bar__controls" role="toolbar" aria-label="Session controls">
+        <button type="button" id="session" disabled title="Arrives with the worker bridge (#9)">Start session</button>
+        <button type="button" id="mute" aria-pressed="false" disabled title="Arrives with mic capture (#12)">Mute</button>
+        <button type="button" id="stop" class="danger" disabled title="Stop the current task (Esc twice)">Stop</button>
+      </div>
+
+      <form class="bar__ask" id="ask" autocomplete="off">
+        <label class="visually-hidden" for="ask-text">Type a request</label>
+        <input id="ask-text" type="text" placeholder="Type a request, or speak once a session is running" disabled />
+        <button type="submit" disabled>Send</button>
+      </form>
+
+      <footer class="bar__foot" id="about"></footer>
+    </main>
+    <script type="module" src="renderer.js"></script>
+  </body>
+</html>

@@ -2,9 +2,28 @@
   "name": "@bitbot/desktop",
   "version": "0.1.0",
   "private": true,
+  "productName": "BitBot",
   "description": "BitBot Electron desktop app (main, preload, renderer, overlay)",
   "license": "MIT",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p renderer/tsconfig.json && node scripts/copy-static.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p renderer/tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"test/*.test.mjs\"",
+    "start": "npm run build && electron-forge start",
+    "package": "npm run build && electron-forge package",
+    "make": "npm run build && electron-forge make",
+    "smoke": "npm run build && node test/smoke.mjs"
+  },
   "dependencies": {
     "@bitbot/contracts": "0.1.0"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "@electron-forge/maker-squirrel": "8.0.1",
+    "@electron-forge/maker-zip": "8.0.1",
+    "@types/node": "22.20.8",
+    "electron": "45.7.0",
+    "typescript": "7.0.2"
   }
 }

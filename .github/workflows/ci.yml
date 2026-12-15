@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   contracts:
-    name: Contracts and worker (${{ matrix.os }})
+    name: Contracts, worker and desktop (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -36,3 +36,13 @@ jobs:
       - name: Worker tests
         working-directory: workers/agent
         run: python -m unittest discover -s tests -t . -v
+      - name: Desktop type check
+        run: npm run typecheck -w @bitbot/desktop
+      - name: Desktop tests
+        run: npm test -w @bitbot/desktop
+      - name: Desktop launch smoke test (Linux, virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run smoke -w @bitbot/desktop
+      - name: Desktop launch smoke test (Windows)
+        if: runner.os == 'Windows'
+        run: npm run smoke -w @bitbot/desktop
