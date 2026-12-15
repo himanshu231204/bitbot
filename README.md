@@ -1,5 +1,7 @@
 # BitBot Desktop
 
+<img src="assets/bitbot-logo.png" alt="BitBot mascot logo" width="112" />
+
 BitBot is a proposed open-source, voice-first Windows assistant. Speak a goal while working, hear a short reply, and watch BitBot point, draw, open apps, or carry out actions through the desktop and connected services. Voice is the primary interface. The desktop UI shows the selected window, listening state, action status, and a Stop control.
 
 **Status:** Architecture and first milestone. Features below are planned.
@@ -64,6 +66,16 @@ The user can add a connector without changing the core agent. A connector manife
 | User or community plugin | Support explicitly installed local MCP over stdio and official remote MCP over Streamable HTTP. Use a small adapter for an official REST API when the required tool is missing. Store OAuth tokens and API keys per account in an OS-backed credential store. Keep credentials out of plugin manifests. |
 
 For writes, capture the approved payload and result ID, then reconcile status before retrying uncertain requests. Respect provider rate limits, and use independently revocable permissions for each connector. Registry discovery is a way to find plugins. Installation requires reviewing the publisher, transport, and requested permissions.
+
+## Windows distribution
+
+Build the Windows desktop app in **TypeScript with Electron**. Use the Electron main process for app lifecycle and the trusted desktop bridge. Keep the renderer sandboxed and expose only narrowly scoped operations through a preload bridge. Keep the v1 **Google ADK + Ollama** agent in a private Python worker. The desktop app launches it with separate typed request, event, and cancellation messages. Bundle the worker for public releases so users install BitBot without setting up Python or Node.js.
+
+- Use **Electron Forge with its Squirrel.Windows maker** for the first Windows x64 installer. Use `npm run make` on a Windows build runner and publish the resulting `BitBot Setup.exe` on GitHub Releases. Build ARM64 separately after testing it.
+- For the first public release, detect Ollama and the configured model on first launch. Guide users through installation and model download if missing. Keep the model weights as a separate download and explain what is needed for offline use.
+- Test install, launch, microphone and capture permissions, worker shutdown, update, and uninstall on a clean Windows machine. Sign the public installer and executables. Add an `.ico` derived from the mascot when wiring up the installer and taskbar icon.
+
+[Electron IPC and context isolation](https://www.electronjs.org/docs/latest/tutorial/context-isolation/) · [Windows installer maker](https://www.electronforge.io/config/makers/squirrel.windows) · [GitHub Releases publishing](https://www.electronforge.io/config/publishers/github) · [Windows signing](https://www.electronforge.io/guides/code-signing/code-signing-windows) · [Ollama for Windows](https://docs.ollama.com/windows)
 
 ## Build order for Claude and Codex
 
