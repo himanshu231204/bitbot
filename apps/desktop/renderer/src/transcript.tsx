@@ -30,8 +30,7 @@ export function addTranscriptEvent(
       break;
     }
   }
-  const next =
-    open === -1 ? [...events, event] : events.map((e, i) => (i === open ? event : e));
+  const next = open === -1 ? [...events, event] : events.map((e, i) => (i === open ? event : e));
   return next.length > MAX_TRANSCRIPT_LINES ? next.slice(-MAX_TRANSCRIPT_LINES) : next;
 }
 

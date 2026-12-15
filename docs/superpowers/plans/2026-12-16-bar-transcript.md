@@ -110,19 +110,3 @@
 
 - [ ] Step 1: Update README test table and test-plan rows.
 - [ ] Step 2: Run `npm run typecheck -w @bitbot/desktop` and `npm run test:renderer -w @bitbot/desktop`; commit.
-
----
-
-Plan complete and saved to `docs/superpowers/plans/2026-12-16-bar-transcript.md`. Please review the plan. Does it capture what you want?
-
-Which execution approach should we use?
-
-- **Native** (recommended) — I implement every task myself in this session, then one fresh reviewer checks the whole branch at the end. Cheapest and fastest; the six tasks share the same mock `window.bitbot` and `Bar.tsx`, so a subagent-per-task split adds context-switch cost with little benefit.
-- **Subagent-driven** — fresh subagent per task with a fresh reviewer between each; most thorough but slower here.
-
-I recommend **Native** for this plan because all six tasks touch the same `Bar.tsx`/mock surface and each is small and independently testable.
-
-<response>
-<header>Decision needed</header>
-Should I proceed with Native execution (me, in this session)?
-</response>
