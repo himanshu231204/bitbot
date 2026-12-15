@@ -17,7 +17,8 @@ import asyncio
 import os
 import time
 import uuid
-from typing import Any, AsyncIterator
+from collections.abc import AsyncIterator
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -154,7 +155,7 @@ class GeminiLiveSession:
         if self._pump:
             try:
                 await asyncio.wait_for(self._pump, timeout=5)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 self._pump.cancel()
         await self._events.put(None)
 
@@ -205,13 +206,15 @@ class GeminiLiveSession:
         # Gemini Live has no call to cancel generation. The worker drops this
         # turn's later output and the desktop silences playback; here the
         # turn's pending tool calls are answered so the model stops waiting.
-        for call_id, (call_turn, future) in list(self._pending.items()):
+        for call_turn, future in list(self._pending.values()):
             if call_turn == turn and not future.done():
                 future.set_result({"ok": False, "detail": "the user stopped this task"})
 
     # --- the tool the model calls ------------------------------------------
 
-    async def draw_diagram(self, nodes: list[DiagramNode], edges: list[DiagramEdge], tool_context) -> dict:
+    async def draw_diagram(
+        self, nodes: list[DiagramNode], edges: list[DiagramEdge], tool_context
+    ) -> dict:
         """Draw an editable node-and-arrow diagram on the user's BitBot canvas.
 
         Args:
@@ -233,7 +236,7 @@ class GeminiLiveSession:
         )
         try:
             return await asyncio.wait_for(future, TOOL_RESULT_TIMEOUT_S)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return {"ok": False, "detail": "the desktop did not answer in time"}
         finally:
             self._pending.pop(call_id, None)
@@ -259,7 +262,14 @@ class GeminiLiveSession:
         if transcription is not None:
             self._in_text += transcription.text or ""
             if self._in_text or transcription.finished:
-                out.append(LiveEvent(turn, "input_transcript", text=self._in_text, final=bool(transcription.finished)))
+                out.append(
+                    LiveEvent(
+                        turn,
+                        "input_transcript",
+                        text=self._in_text,
+                        final=bool(transcription.finished),
+                    )
+                )
             if transcription.finished:
                 self._in_text = ""
 
@@ -268,7 +278,9 @@ class GeminiLiveSession:
             self._out_text += transcription.text or ""
             finished = bool(transcription.finished)
             if self._out_text:
-                out.append(LiveEvent(turn, "output_transcript", text=self._out_text, final=finished))
+                out.append(
+                    LiveEvent(turn, "output_transcript", text=self._out_text, final=finished)
+                )
                 if finished:
                     out.append(LiveEvent(turn, "speech", text=self._out_text))
             if finished:

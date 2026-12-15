@@ -1,0 +1,9 @@
+# Gitleaks settings: the default rules, plus a narrow allowlist.
+# Allow only exact fake values used in test fixtures. Never allowlist a path,
+# because that would also hide a real key committed there later.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake media-channel token in tests/fixtures/messages/valid.json"
+regexes = ['^0123456789abcdef0123456789abcdef$']

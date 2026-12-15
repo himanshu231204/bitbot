@@ -65,7 +65,9 @@ def decode(line: str) -> dict[str, Any]:
         source = payload.get("input")
         if not isinstance(source, dict) or source.get("kind") not in {"text", "voice"}:
             raise MalformedMessage("request needs input.kind text or voice")
-        if source["kind"] == "text" and not (isinstance(source.get("text"), str) and source["text"]):
+        if source["kind"] == "text" and not (
+            isinstance(source.get("text"), str) and source["text"]
+        ):
             raise MalformedMessage("text request needs non-empty input.text")
     elif type_ == "frame":
         if not isinstance(payload.get("frame_id"), str) or not payload["frame_id"]:

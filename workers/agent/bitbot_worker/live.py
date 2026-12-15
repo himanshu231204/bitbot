@@ -6,8 +6,9 @@ session in fake_live.py implements it for offline tests.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Literal, Protocol
+from typing import Any, Literal, Protocol
 
 EventKind = Literal[
     "input_transcript",

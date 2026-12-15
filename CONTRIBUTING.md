@@ -46,6 +46,17 @@ python -m pip install -r workers/agent/requirements-live.txt -r workers/agent/re
 
 No API keys, model weights or GPU are needed for the tests. They use synthetic fixtures, a fake Live session and a stand-in for Google's service.
 
+## Pre-commit hooks
+
+BitBot uses [pre-commit](https://pre-commit.com/) to check every commit before it leaves your machine: whitespace and line endings, valid YAML, JSON and TOML, large files, merge markers, private keys and API keys (gitleaks), Python lint and formatting (Ruff), JavaScript and JSON formatting (Prettier) and valid JSON Schemas in `packages/contracts`. Install it once per clone:
+
+```bash
+python -m pip install pre-commit==4.7.0
+pre-commit install
+```
+
+From then on the hooks run on the files you commit. If a hook fixes a file, `git add` it and commit again. To check everything, run `pre-commit run --all-files`. CI runs the same hooks on every pull request, so skipping them locally only moves the failure to CI. Never commit a real API key, even in a test.
+
 ## Run the tests
 
 These are the same checks CI runs on Ubuntu and Windows:

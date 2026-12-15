@@ -7,12 +7,11 @@ import json
 import pathlib
 from typing import Any
 
-from jsonschema import Draft202012Validator
-from referencing import Registry, Resource
-
 from bitbot_worker import protocol
 from bitbot_worker.fake_live import FakeLiveSession
 from bitbot_worker.worker import Worker
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCHEMA_DIR = ROOT / "packages" / "contracts" / "schema"
@@ -52,7 +51,7 @@ class Harness:
         self._lines: asyncio.Queue[str | None] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
 
-    async def __aenter__(self) -> "Harness":
+    async def __aenter__(self) -> Harness:
         self._task = asyncio.create_task(self.worker.run(self._iter()))
         await self.wait_for(lambda m: m["type"] == "ready")
         return self
@@ -91,4 +90,6 @@ class Harness:
         return await asyncio.wait_for(poll(), timeout)
 
     def of(self, task_id: str | None, type_: str | None = None) -> list[dict[str, Any]]:
-        return [m for m in self.out if m["task_id"] == task_id and (type_ is None or m["type"] == type_)]
+        return [
+            m for m in self.out if m["task_id"] == task_id and (type_ is None or m["type"] == type_)
+        ]
