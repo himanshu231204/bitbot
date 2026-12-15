@@ -45,15 +45,19 @@ Channel names and the `window.bitbot` type live in `shared/ipc.ts`, so main, pre
 
 Events from main to renderer (state changes, transcripts, diagrams) use `webContents.send` and a preload `on…(callback)` method that returns an unsubscribe function.
 
-Planned M1 surface (not implemented yet):
+M1 surface:
 
 | Method | Direction | Issue |
 | --- | --- | --- |
 | `appInfo()` | renderer → main | done |
-| `startSession()`, `stopTask()`, `setMuted(muted)` | renderer → main | #9, #12 |
-| `sendText(text)` | renderer → main | #9 |
-| `onState(cb)`, `onTranscript(cb)`, `onDiagram(cb)`, `onError(cb)` | main → renderer | #9, #14, #15 |
+| `sessionState()`: the current session state, for a page that reloads while a session runs | renderer → main | done (#9) |
+| `startSession()`, `endSession()`, `stopTask()` | renderer → main | done (#9) |
+| `sendText(text)`: resolves `false` with no session, or empty or over 2,000 characters | renderer → main | done (#9) |
+| `onState(cb)`, `onTranscript(cb)`, `onSpeech(cb)`, `onDiagram(cb)`, `onError(cb)` | main → renderer | done (#9) |
+| `setMuted(muted)` | renderer → main | #12 |
 | `diagramEdited(diagram)` | renderer → main | #15 |
+
+Main answers these only for the bar's own page. Errors reach the renderer as a fixed sentence per error code; the worker's own error text can quote model output, so main neither sends it to the renderer nor logs it.
 
 ## Task state in main
 
@@ -81,10 +85,22 @@ stateDiagram-v2
 
 ## Worker lifecycle
 
+`main/worker-bridge.ts` does all of this and has no Electron import, so `test/worker-bridge.test.mjs` drives it with a scripted fake worker (`test/fixtures/fake-worker.mjs`) and once with the Python worker's fake session. `main/worker-config.ts` builds the command from these settings:
+
+| Variable | Default |
+| --- | --- |
+| `BITBOT_SESSION` | `fake`; set `gemini_live` for a real session (needs the key, see the worker README) |
+| `BITBOT_FAKE_SCRIPT` | `tests/fixtures/live/diagram-flow.json` |
+| `BITBOT_PYTHON` | `python` on Windows, `python3` elsewhere |
+| `BITBOT_WORKER_DIR` | `workers/agent` in this checkout |
+
+The packaged app does not bundle the worker yet, so `npm run make` builds an app that can't start a session on another machine.
+
+- Main validates every line with `validateMessage`, drops lines that are not JSON or fail the schema, and drops message types only the desktop may send. It also checks every message it writes.
 - Main starts the worker with `python -m bitbot_worker --session gemini_live`. In tests and in development without a key, use the fake session, which needs a script: `python -m bitbot_worker --session fake --script ../../tests/fixtures/live/diagram-flow.json`, run from `workers/agent` like every worker command. Stdout is protocol only; stderr goes to the log.
 - Main waits for `ready`. If `ready.media` is present it connects to the media channel (see [media-channel.md](media-channel.md)).
 - A worker crash ends the session and shows a recoverable error in the bar. Main does not restart it in a loop; the user starts a new session.
-- On quit, main sends `shutdown`, waits up to 2 seconds, then kills the process.
+- On quit, main sends `shutdown`, waits up to 2 seconds, then kills the process. If the process is still running 2 seconds after the kill, main sends SIGKILL and stops waiting for it, so a stuck worker never blocks quitting or a new session, and nothing it sends later reaches that session.
 
 ## Folder layout
 

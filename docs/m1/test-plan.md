@@ -24,9 +24,10 @@ On Linux without a display, run the smoke test as `xvfb-run -a npm run smoke -w 
 | Security settings | Sandbox, context isolation, CSP, navigation and permission rules | `apps/desktop/test/security.test.mjs` | Done |
 | Preload bridge | Preload only requires `electron`; channel names match | `apps/desktop/test/bridge.test.mjs` | Done |
 | App launch | The bar loads with its stylesheet, shows the version, Node is not visible to the page, and no CSP violation is logged | `apps/desktop/test/smoke.mjs` | Done |
-| Worker bridge | Main starts the fake worker, waits for `ready`, sends a request and gets `complete` | #9 | To do |
-| Stale results | After Stop or a newer request, a late `diagram_proposal`, `speech` or `AUDIO_OUT` from the old task never reaches the renderer or speaker | #9, #13, #16 | To do |
-| Invalid diagram | An edge to a missing node is rejected with `tool_result ok:false`, a recoverable error shows, the previous diagram stays | #9, #15 | To do |
+| Worker bridge | Main starts the worker, waits for `ready`, sends a request and gets `complete`; malformed lines, schema failures and desktop-only types are dropped; a crash or `session_failed` ends the session without a restart loop; shutdown kills a worker that ignores it | `apps/desktop/test/worker-bridge.test.mjs` | Done |
+| Worker round trip in Electron | The bar's preload API starts the Python worker's fake session and receives the M1 diagram | `apps/desktop/test/smoke.mjs` | Done |
+| Stale results | After Stop or a newer request, a late `diagram_proposal`, `speech` or `AUDIO_OUT` from the old task never reaches the renderer or speaker | Messages: `worker-bridge.test.mjs` (#9). Audio: #13, #16 | Messages done |
+| Invalid diagram | An edge to a missing node is rejected with `tool_result ok:false`, a recoverable error shows, the previous diagram stays | Rejection: `worker-bridge.test.mjs` (#9). Canvas: #15 | Rejection done |
 | Canvas editing | Drag a node; its edges stay attached; the edited diagram goes back to main | #15 | To do |
 | Media records | Records written by the desktop match the worker's format byte for byte; a bad token is refused | #10 | To do |
 | Frame pacing | No more than 1 frame per second; frames are dropped, not queued | #11 | To do |

@@ -9,7 +9,24 @@
 
 export const CHANNELS = {
   appInfo: "bitbot:app-info",
+  startSession: "bitbot:start-session",
+  endSession: "bitbot:end-session",
+  stopTask: "bitbot:stop-task",
+  sendText: "bitbot:send-text",
+  sessionState: "bitbot:session-state",
 } as const;
+
+/** Main → renderer events. */
+export const EVENTS = {
+  state: "bitbot:state",
+  transcript: "bitbot:transcript",
+  speech: "bitbot:speech",
+  diagram: "bitbot:diagram",
+  error: "bitbot:error",
+} as const;
+
+/** Longest typed request, in characters. Main and the bar both enforce it. */
+export const MAX_TEXT_LENGTH = 2000;
 
 export interface AppInfo {
   name: string;
@@ -18,7 +35,48 @@ export interface AppInfo {
   platform: string;
 }
 
+/** Session state, as main sees it (docs/m1/architecture.md). */
+export type BridgeState = "idle" | "starting" | "listening" | "working" | "error";
+
+export interface TextEvent {
+  taskId: string;
+  text: string;
+}
+
+export interface TranscriptEvent extends TextEvent {
+  role: "user" | "model";
+  final: boolean;
+}
+
+export interface DiagramEvent {
+  taskId: string;
+  diagram: {
+    nodes: { id: string; label: string }[];
+    edges: { from: string; to: string; label?: string }[];
+  };
+}
+
+export interface BridgeError {
+  code: "malformed_message" | "invalid_diagram" | "unknown_tool" | "session_failed" | "internal";
+  message: string;
+  recoverable: boolean;
+}
+
+export type Unsubscribe = () => void;
+
 /** What the preload exposes on `window.bitbot`. */
 export interface BitBotApi {
   appInfo(): Promise<AppInfo>;
+  /** The session state now, for a page that (re)loads while a session runs. */
+  sessionState(): Promise<BridgeState>;
+  startSession(): Promise<void>;
+  endSession(): Promise<void>;
+  stopTask(): Promise<void>;
+  /** Resolves to false when no session is ready or the text is empty or too long. */
+  sendText(text: string): Promise<boolean>;
+  onState(cb: (state: BridgeState) => void): Unsubscribe;
+  onTranscript(cb: (event: TranscriptEvent) => void): Unsubscribe;
+  onSpeech(cb: (event: TextEvent) => void): Unsubscribe;
+  onDiagram(cb: (event: DiagramEvent) => void): Unsubscribe;
+  onError(cb: (error: BridgeError) => void): Unsubscribe;
 }

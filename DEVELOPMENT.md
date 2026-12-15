@@ -8,7 +8,7 @@ This guide explains how BitBot's code fits together and how to work on it day to
 | --- | --- |
 | Shared contracts (`packages/contracts`) | v0 message, diagram and connector manifest schemas, plus a JavaScript validator |
 | Python worker (`workers/agent`) | Working: task bookkeeping, fake Live session, Gemini Live adapter through ADK, loopback media channel |
-| Electron desktop app (`apps/desktop`) | Scaffold only: opens the bar window with the security settings, tests and a smoke test. No worker bridge, capture or canvas yet. See [docs/m1](docs/m1/README.md) |
+| Electron desktop app (`apps/desktop`) | Opens the bar and runs the Python worker through the bridge in main: Start session, Stop and typed requests work against the fake session. No capture, mic, speech playback or canvas yet. See [docs/m1](docs/m1/README.md) |
 | Integrations (`packages/integrations`) | Not written yet |
 | Local Gemma via Ollama | Not implemented. The README lists it as a possible later offline fallback |
 
