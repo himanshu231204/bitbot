@@ -15,8 +15,8 @@ export const MAX_TRANSCRIPT_LINES = 50;
 
 /**
  * Adds one transcript event. A partial is still open until its final arrives,
- * so a later event for the same task and role replaces it in place instead of
- * adding another line.
+ * so a later event for the same task and role replaces it where it stands
+ * instead of adding another line.
  */
 export function addTranscriptEvent(
   events: TranscriptEvent[],
@@ -31,9 +31,7 @@ export function addTranscriptEvent(
     }
   }
   const next =
-    open === -1
-      ? [...events, event]
-      : [...events.slice(0, open), ...events.slice(open + 1), event];
+    open === -1 ? [...events, event] : events.map((e, i) => (i === open ? event : e));
   return next.length > MAX_TRANSCRIPT_LINES ? next.slice(-MAX_TRANSCRIPT_LINES) : next;
 }
 

@@ -2,8 +2,6 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
-const here = fileURLToPath(new URL(".", import.meta.url));
-
 export default defineConfig({
   plugins: [react()],
   resolve: {

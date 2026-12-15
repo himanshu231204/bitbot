@@ -59,7 +59,7 @@ test("addTranscriptEvent replaces the open partial for the same task and role", 
   events = addTranscriptEvent(events, { ...modelFinal, taskId: "t-0" });
   events = addTranscriptEvent(events, userPartial);
   events = addTranscriptEvent(events, userFinal);
-  expect(events).toEqual([{ ...modelFinal, taskId: "t-0" }, userFinal]);
+  expect(events).toEqual([userFinal, { ...modelFinal, taskId: "t-0" }]);
 });
 
 test("addTranscriptEvent keeps a new line after a final one", () => {
@@ -74,4 +74,13 @@ test("addTranscriptEvent keeps only the newest lines", () => {
   }
   expect(events).toHaveLength(MAX_TRANSCRIPT_LINES);
   expect(events[events.length - 1].text).toBe(`line ${MAX_TRANSCRIPT_LINES + 4}`);
+});
+
+test("addTranscriptEvent keeps a replaced line in its place", () => {
+  const modelPartial: TranscriptEvent = { ...modelFinal, text: "Drawing", final: false };
+  let events: TranscriptEvent[] = [];
+  events = addTranscriptEvent(events, { ...userPartial, text: "Draw" });
+  events = addTranscriptEvent(events, modelPartial);
+  events = addTranscriptEvent(events, userFinal);
+  expect(events).toEqual([userFinal, modelPartial]);
 });

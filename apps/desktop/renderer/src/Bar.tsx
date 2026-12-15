@@ -48,7 +48,6 @@ export function Bar() {
   const [speaking, setSpeaking] = useState(false);
   // Read by the audio callback, so Mute takes effect before React re-renders.
   const muted = useRef(false);
-  const askTextRef = useRef<HTMLInputElement>(null);
   const running = state === "listening" || state === "working";
   const inSession = running || state === "starting";
 
@@ -291,7 +290,6 @@ export function Bar() {
         </label>
         <Input
           id="ask-text"
-          ref={askTextRef}
           placeholder={running ? "Type a request" : "Start a session to type a request"}
           maxLength={MAX_TEXT_LENGTH}
           value={text}
