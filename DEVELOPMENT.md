@@ -120,7 +120,7 @@ Linting and formatting run through [pre-commit](https://pre-commit.com/), config
 | Hook | Checks | Settings |
 | --- | --- | --- |
 | pre-commit-hooks | trailing whitespace, final newline, LF line endings, YAML/JSON/TOML syntax, merge markers, files over 1 MB, private keys | |
-| gitleaks | API keys and tokens in committed files | `.env.example` passes; keep real keys in `.env`, which git ignores |
+| gitleaks | API keys and tokens: staged files on commit, every commit in the repo in CI | [`.gitleaks.toml`](.gitleaks.toml) allows only exact fake values from test fixtures; keep real keys in `.env`, which git ignores |
 | Ruff | Python lint (pyflakes, pycodestyle, import order, pyupgrade, bugbear) and formatting | [`ruff.toml`](ruff.toml), 100 columns |
 | Prettier | JavaScript, TypeScript and JSON under `apps`, `packages`, `tests` and `.github/scripts` | [`.prettierrc.json`](.prettierrc.json); fixtures in `tests/fixtures` keep their hand-written layout |
 | check-jsonschema | every `packages/contracts/schema/*.schema.json` is a valid JSON Schema | |
@@ -130,10 +130,11 @@ python -m pip install pre-commit==4.7.0   # once, in your virtual environment
 pre-commit install                        # once per clone: run on every commit
 pre-commit run --all-files                # check the whole repo
 pre-commit run ruff-check --all-files     # run one hook
+pre-commit run --hook-stage manual gitleaks-history --all-files  # the CI secret scan
 pre-commit autoupdate                     # bump hook versions (open a PR for it)
 ```
 
-The first run downloads the hook environments into `~/.cache/pre-commit` and takes a minute; later runs take seconds. gitleaks needs Go, which pre-commit uses from your system or installs for you. The `Pre-commit hooks` job in CI runs the same command on every pull request.
+The first run downloads the hook environments into `~/.cache/pre-commit` and takes a minute; later runs take seconds. gitleaks needs Go, which pre-commit uses from your system or installs for you. The `Pre-commit hooks` job in CI runs the same command on every pull request, then scans the whole git history for secrets, because the commit-time scan only sees staged files.
 
 ## Debugging
 
