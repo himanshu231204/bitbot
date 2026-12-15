@@ -67,6 +67,22 @@ The user can add a connector without changing the core agent. A connector manife
 
 For writes, capture the approved payload and result ID, then reconcile status before retrying uncertain requests. Respect provider rate limits, and use independently revocable permissions for each connector. Registry discovery is a way to find plugins. Installation requires reviewing the publisher, transport, and requested permissions.
 
+## Real-time voice and action plan
+
+Skydive is the interaction baseline. OpenAI streams audio and screen video while actions run, and its published speed comparisons use its own computer-use baseline. BitBot will measure its own end-to-end latency on Windows.
+
+| Path | Local implementation |
+| --- | --- |
+| Listen | Capture mic audio with push-to-talk or voice activity detection. Benchmark Moonshine streaming for English. Benchmark multilingual faster-whisper on short chunks for Hindi/Hinglish before choosing a default. Moonshine documentation lists Hindi for TTS, while its current ASR list does not include Hindi. |
+| Common actions | Route unambiguous, complete commands to validated Windows or browser tools. Examples include opening Calculator and reading the current tab title. Partial transcripts can warm models or prepare a lookup, while execution waits for a committed intent. Keep policy checks and approvals in this path. |
+| Reason and observe | Use ADK with a warm local Gemma 4 E2B through Ollama. Feed selected-window screenshots on demand or after a meaningful window change. Prefer accessibility state for known controls. Benchmark E4B on the same fixtures when the baseline misses an intent or screen target. Keep at most one large reasoning model active until measured memory headroom supports more. |
+| Speak and interrupt | Play the first complete response phrase using local TTS while later phrases generate. Evaluate Moonshine TTS for Hindi and Pocket TTS for English. Stop playback and invalidate pending actions locally on interruption. Revalidate the window and turn before dispatch. |
+| Experimental full duplex | Test Moshi as an optional audio layer on suitable hardware. Its authors report low latency on an L4 GPU. It does not supply BitBot's screen understanding or action execution. Compare on the target laptop before considering it for the default installer. |
+
+Use a monotonic clock to record mic endpoint, final transcript, first playable audio, first verified action, cancellation detection, and cancellation completion. Split direct and reasoning-routed commands, and report warm and cold p50/p95 separately. Test English and Hinglish with app control, screen annotation, interruptions, and canceled requests. Initial design goals are warm p95 under 1 second from speech end to action dispatch for direct local commands, and under 100 ms from local Stop detection to silencing playback and invalidating pending actions. These are targets, not measured results. The acceptance requirement is zero stale dispatches after Stop in the regression suite.
+
+[Moonshine Voice](https://github.com/moonshine-ai/moonshine) · [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) · [Moshi](https://github.com/kyutai-labs/moshi) · [Ollama preloading](https://docs.ollama.com/faq#how-can-i-preload-a-model-into-ollama-to-get-faster-response-times) · [Skydive engineering reference](https://openai.com/index/meet-skydive/)
+
 ## Windows distribution
 
 Build the Windows desktop app in **TypeScript with Electron**. Use the Electron main process for app lifecycle and the trusted desktop bridge. Keep the renderer sandboxed and expose only narrowly scoped operations through a preload bridge. Keep the v1 **Google ADK + Ollama** agent in a private Python worker. The desktop app launches it with separate typed request, event, and cancellation messages. Bundle the worker for public releases so users install BitBot without setting up Python or Node.js.
