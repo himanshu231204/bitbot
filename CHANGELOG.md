@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Windows whole-desktop capture in Electron main. After the user confirms sharing, BitBot combines the displays into in-memory JPEGs at up to one frame per second, sends matching display metadata to the worker, and shows when sharing is active (#11).
+
 ### Changed
 
 - The release workflow uses the version's changelog section as the release notes when none are written, and runs on current GitHub Actions versions (#69).

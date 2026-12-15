@@ -19,6 +19,7 @@ const run = spawnSync(electron, args, {
     BITBOT_SMOKE_TEST: "1",
     BITBOT_SMOKE_WORKER: process.env.BITBOT_SMOKE_WORKER ?? "1",
     BITBOT_SESSION: "fake",
+    BITBOT_CAPTURE_FAKE_SCREEN: "0",
     ELECTRON_ENABLE_LOGGING: "0",
   },
   encoding: "utf8",

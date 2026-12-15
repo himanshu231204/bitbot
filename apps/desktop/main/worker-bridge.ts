@@ -13,6 +13,7 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createInterface } from "node:readline";
 
+import type { FrameMetadata } from "./desktop-capture";
 import {
   MAX_TEXT_LENGTH,
   type BridgeError,
@@ -53,6 +54,8 @@ export interface BridgeEvents {
   error(error: BridgeError): void;
   /** Loopback media channel for the media client (#10). Never sent to the renderer. */
   media(info: MediaInfo): void;
+  completed(): void;
+  ending(): void;
   /** Diagnostic lines: no message text, media or keys. */
   log(line: string): void;
 }
@@ -64,6 +67,7 @@ export interface BridgeOptions {
   env?: NodeJS.ProcessEnv;
   contracts: Contracts;
   events: Partial<BridgeEvents>;
+  requireMedia?: boolean;
   /** Defaults to DEFAULT_SHUTDOWN_TIMEOUT_MS. */
   shutdownTimeoutMs?: number;
   spawn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -138,6 +142,15 @@ export class WorkerBridge {
     );
   }
 
+  captureFailed(): void {
+    if (!this.child || this.stopping || this.stateValue === "error") return;
+    this.log("desktop capture failed; ending the session");
+    this.fail(
+      "session_failed",
+      "BitBot could not capture every display. Check your display setup and start a new session.",
+    );
+  }
+
   /** Start the worker. Does nothing if a session is already starting or running. */
   start(): void {
     if (this.child) return;
@@ -205,6 +218,13 @@ export class WorkerBridge {
     return taskId;
   }
 
+  /** Send metadata only when the matching image was accepted by the media client. */
+  sendFrame(frame: FrameMetadata, sendImage: () => boolean): boolean {
+    if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
+      return false;
+    return this.write("frame", null, { ...frame }, sendImage);
+  }
+
   /** Stop the active task. It is invalid at once; main does not wait for cancel_ack. */
   stopTask(): void {
     // Stop also silences the last completed task's speech that is still arriving.
@@ -236,6 +256,7 @@ export class WorkerBridge {
     this.stopping = true;
     this.active = null;
     this.finished = null;
+    this.options.events.ending?.();
     this.write("shutdown", null, {});
     child.stdin?.end();
     const timeout = this.shutdownTimeout;
@@ -302,8 +323,16 @@ export class WorkerBridge {
     const p = msg.payload;
     switch (msg.type) {
       case "ready": {
-        if (this.stateValue !== "starting") return this.drop(msg, "ready outside startup");
+        if (this.stopping || this.stateValue !== "starting")
+          return this.drop(msg, "ready outside startup");
         const media = p.media as MediaInfo | undefined;
+        if (!media && this.options.requireMedia) {
+          this.fail(
+            "session_failed",
+            "The worker did not open a screen-sharing channel. Start a new session to try again.",
+          );
+          return;
+        }
         if (media) this.options.events.media?.(media);
         this.setState("listening");
         return;
@@ -336,6 +365,7 @@ export class WorkerBridge {
         this.finished = taskId;
         this.active = null;
         this.setState("listening");
+        this.options.events.completed?.();
         return;
     }
   }
@@ -406,17 +436,25 @@ export class WorkerBridge {
     this.log(`dropped ${msg.type} for ${msg.task_id ?? "no task"}: ${why}`);
   }
 
-  private write(type: string, taskId: string | null, payload: Record<string, unknown>): void {
+  private write(
+    type: string,
+    taskId: string | null,
+    payload: Record<string, unknown>,
+    sendImage?: () => boolean,
+  ): boolean {
     const message: Message = { protocol_version: PROTOCOL_VERSION, type, task_id: taskId, payload };
     const problems = this.options.contracts.validateMessage(message);
     if (problems.length) {
       // A bug in the bridge, not worker input. A throw here can come from a stdout
       // handler (onDiagram) and crash main, so log it and send nothing.
       this.log(`not sent: bridge built an invalid ${type} message: ${problems.join("; ")}`);
-      return;
+      return false;
     }
     const stdin = this.child?.stdin;
-    if (stdin && !stdin.destroyed && stdin.writable) stdin.write(`${JSON.stringify(message)}\n`);
+    if (!stdin || stdin.destroyed || !stdin.writable) return false;
+    if (sendImage && (stdin.writableNeedDrain || !sendImage())) return false;
+    stdin.write(`${JSON.stringify(message)}\n`);
+    return true;
   }
 
   private setState(state: BridgeState): void {

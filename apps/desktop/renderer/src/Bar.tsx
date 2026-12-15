@@ -1,6 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Mic, Play, Power, Send, Square } from "lucide-react";
-import { MAX_TEXT_LENGTH, type BitBotApi, type BridgeState } from "../../shared/ipc";
+import {
+  MAX_TEXT_LENGTH,
+  type BitBotApi,
+  type BridgeState,
+  type ScreenSharing,
+} from "../../shared/ipc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import logo from "../../../../assets/icons/bitbot-64.png";
@@ -21,11 +26,12 @@ const STATUS: Record<BridgeState, string> = {
 
 /**
  * The BitBot bar (docs/m1/ui-spec.md). Start, Stop and typed requests go
- * through the worker bridge (#9). The transcript view, sharing indicator and
- * mute arrive with #14 and #12.
+ * through the worker bridge (#9). The full transcript view and mute arrive
+ * with #14 and #12.
  */
 export function Bar() {
   const [state, setState] = useState<BridgeState>("idle");
+  const [sharing, setSharing] = useState<ScreenSharing>(null);
   const [notice, setNotice] = useState("");
   const [lastLine, setLastLine] = useState("");
   const [text, setText] = useState("");
@@ -33,6 +39,7 @@ export function Bar() {
   const [bridgeOk, setBridgeOk] = useState(true);
 
   useEffect(() => {
+    let sharingUpdated = false;
     window.bitbot
       .appInfo()
       .then((info) =>
@@ -43,6 +50,10 @@ export function Bar() {
       window.bitbot.onState((s) => {
         setState(s);
         if (s === "starting") setNotice("");
+      }),
+      window.bitbot.onScreenSharing((value) => {
+        sharingUpdated = true;
+        setSharing(value);
       }),
       window.bitbot.onTranscript((e) => {
         if (e.role === "model" && e.final) setLastLine(e.text);
@@ -60,7 +71,16 @@ export function Bar() {
       .sessionState()
       .then(setState)
       .catch(() => {});
-    return () => offs.forEach((off) => off());
+    window.bitbot
+      .screenSharing()
+      .then((value) => {
+        if (!sharingUpdated) setSharing(value);
+      })
+      .catch(() => {});
+    return () => {
+      sharingUpdated = true;
+      offs.forEach((off) => off());
+    };
   }, []);
 
   const running = state === "listening" || state === "working";
@@ -108,6 +128,14 @@ export function Bar() {
           {status}
         </p>
       </header>
+
+      {sharing && (
+        <p role="status" className="text-sm text-primary">
+          {sharing === "gemini"
+            ? "Sharing all displays with Gemini"
+            : "Sharing all displays with the local test worker"}
+        </p>
+      )}
 
       <div role="toolbar" aria-label="Session controls" className="flex gap-2">
         <Button id="session" size="sm" onClick={toggleSession}>

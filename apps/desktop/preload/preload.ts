@@ -7,7 +7,7 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { AppInfo, BitBotApi, BridgeState, Unsubscribe } from "../shared/ipc";
+import type { AppInfo, BitBotApi, BridgeState, ScreenSharing, Unsubscribe } from "../shared/ipc";
 
 const APP_INFO = "bitbot:app-info";
 const START_SESSION = "bitbot:start-session";
@@ -15,8 +15,10 @@ const END_SESSION = "bitbot:end-session";
 const STOP_TASK = "bitbot:stop-task";
 const SEND_TEXT = "bitbot:send-text";
 const SESSION_STATE = "bitbot:session-state";
+const SCREEN_SHARING = "bitbot:screen-sharing";
 
 const STATE = "bitbot:state";
+const SHARING = "bitbot:sharing";
 const TRANSCRIPT = "bitbot:transcript";
 const SPEECH = "bitbot:speech";
 const DIAGRAM = "bitbot:diagram";
@@ -34,11 +36,13 @@ function on<T>(channel: string, cb: (value: T) => void): Unsubscribe {
 const api: BitBotApi = {
   appInfo: () => ipcRenderer.invoke(APP_INFO) as Promise<AppInfo>,
   sessionState: () => ipcRenderer.invoke(SESSION_STATE) as Promise<BridgeState>,
+  screenSharing: () => ipcRenderer.invoke(SCREEN_SHARING) as Promise<ScreenSharing>,
   startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,
   sendText: (text) => ipcRenderer.invoke(SEND_TEXT, text) as Promise<boolean>,
   onState: (cb) => on(STATE, cb),
+  onScreenSharing: (cb) => on(SHARING, cb),
   onTranscript: (cb) => on(TRANSCRIPT, cb),
   onSpeech: (cb) => on(SPEECH, cb),
   onDiagram: (cb) => on(DIAGRAM, cb),

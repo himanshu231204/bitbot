@@ -59,11 +59,11 @@ Reading: buffer incoming data, wait until 5 bytes are there, read the length, wa
 ## Frames
 
 - Send at most **1 frame per second**. Gemini Live takes video at 1 fps; more only costs bandwidth.
-- Capture the **whole desktop** across all monitors (#11). Downscale so the longest side is about 1280 px for the regular stream; full-resolution crops come later (M2).
-- BitBot's own windows use `setContentProtection(true)` and must not appear in frames.
-- For each frame, send the control message `frame` (with `frame_id`, `captured_at_ms` and every display's `bounds` and `scale_factor`) on stdin **and** the `FRAME` record with the same `frame_id` on the media channel. Use a new, never-reused ID for each frame, such as a counter.
-- Drop frames instead of queueing them. If the previous frame hasn't been written yet, skip this one.
-- Frames stay in memory. Never write them to disk or logs.
+- On Windows, Electron main captures all displays after the user confirms sharing. Screen images are matched to displays by ID and combined into one JPEG using their physical positions. The longest side is capped at 1280 pixels, and gaps in the layout are black. Multi-monitor capture requires a backend that reports Electron display IDs, such as DXGI. A single display can be matched to a single unnamed source.
+- Call `setContentProtection(true)` before showing a BitBot window, including the future overlay. Verify exclusion on Windows hardware. The capture session ends with a recoverable error if the capture backend cannot supply an image for every display.
+- The control message `frame` and binary `FRAME` record use the same unique frame ID. `captured_at_ms` is the monotonic time in milliseconds when capture starts. The `bounds` use Electron's conversion to physical Windows desktop pixels, including negative origins and rounding at fractional DPI. `scale_factor` gives that monitor's DPI scale. To map pixels back from the JPEG, use the union of these bounds and the same longest-side scale.
+- If the layout changes during capture, skip the snapshot. Skip identical frames and drop frames if either transport is backed up. Task completion requests a new frame at the next permitted capture time, even if the screen is unchanged.
+- Frames stay in memory. Ending the session stops new captures and discards any result still in progress. Stop cancels the task and leaves session sharing active.
 
 ## Mic audio
 
