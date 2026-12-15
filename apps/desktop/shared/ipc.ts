@@ -42,6 +42,15 @@ export type BridgeState = "idle" | "starting" | "listening" | "working" | "error
 
 export type ScreenSharing = "local" | "gemini" | null;
 
+export type MicState = "off" | "live" | "muted";
+export type MicDestination = "gemini" | "local";
+/** Mic state and where its audio goes. */
+export interface MicStatus {
+  state: MicState;
+  to: MicDestination;
+}
+export type MicFailure = "blocked" | "missing" | "ended";
+
 export interface TextEvent {
   taskId: string;
   text: string;
@@ -63,7 +72,7 @@ export interface DiagramEvent {
 }
 
 export interface BridgeError {
-  code: "malformed_message" | "invalid_diagram" | "unknown_tool" | "session_failed" | "internal";
+  code: "malformed_message" | "invalid_diagram" | "unknown_tool" | "session_failed" | "mic_unavailable" | "internal";
   message: string;
   recoverable: boolean;
 }
