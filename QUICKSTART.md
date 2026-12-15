@@ -1,0 +1,93 @@
+# Quickstart
+
+Get BitBot's code running and tested in about five minutes. This covers what exists today: the shared message contracts and the Python worker. The Electron desktop app is not written yet, so there is nothing to click on.
+
+For the full picture (how the pieces fit, Windows notes, API keys, debugging), see [DEVELOPMENT.md](DEVELOPMENT.md).
+
+## 1. Prerequisites
+
+| Tool | Version | Why |
+| --- | --- | --- |
+| Git | any recent | clone the repo |
+| Node.js | 22 or newer (CI uses 22) | contracts and their tests |
+| npm | comes with Node (10.x with Node 22) | installs the workspace |
+| Python | 3.11 or newer (CI uses 3.12) | the worker |
+
+Check them:
+
+```bash
+git --version
+node --version
+python --version   # on Windows you can also use: py --version
+```
+
+No API key, GPU or model download is needed for this quickstart.
+
+## 2. Clone and install
+
+```bash
+git clone https://github.com/himanshu231204/bitbot.git
+cd bitbot
+npm ci
+```
+
+Create a Python virtual environment and install the worker's pinned dependencies.
+
+macOS or Linux:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r workers/agent/requirements-live.txt -r workers/agent/requirements-dev.txt
+```
+
+Windows (PowerShell):
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r workers/agent/requirements-live.txt -r workers/agent/requirements-dev.txt
+```
+
+`requirements-live.txt` brings in Google ADK for the Gemini Live adapter. If you only want the offline worker, you can install `requirements-dev.txt` alone; the Gemini Live tests are then skipped.
+
+## 3. Run the tests
+
+These are the same three commands CI runs on Ubuntu and Windows:
+
+```bash
+npm test
+python -m unittest discover -s tests/contracts -p "test_*.py"
+cd workers/agent
+python -m unittest discover -s tests -t .
+```
+
+Expected: `npm test` reports `# fail 0`, and both Python runs end with `OK`.
+
+## 4. Run the worker with the fake Gemini Live session
+
+The worker talks newline-delimited JSON on stdin and stdout. A demo input file sends one Hinglish request, approves the diagram and shuts down. Run it from `workers/agent`.
+
+macOS or Linux:
+
+```bash
+cd workers/agent   # skip if you're already there
+python -m bitbot_worker --session fake --script ../../tests/fixtures/live/diagram-flow.json < ../../tests/fixtures/quickstart/hello.ndjson
+```
+
+Windows (PowerShell):
+
+```powershell
+cd workers/agent   # skip if you're already there
+Get-Content ../../tests/fixtures/quickstart/hello.ndjson | python -m bitbot_worker --session fake --script ../../tests/fixtures/live/diagram-flow.json
+```
+
+You should see six JSON lines: `ready`, two `transcript` lines, a `diagram_proposal` (Mic → Gemini Live → Model), a `speech` line and `complete`.
+
+## 5. Next steps
+
+- Read [DEVELOPMENT.md](DEVELOPMENT.md) for the architecture, the Gemini Live setup and troubleshooting.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+- Look for issues labelled `good first issue`.
+
+> **Tested on:** Linux (Node 22.23, npm 10.9, Python 3.13), from a fresh clone, on 15 December 2026. The Windows PowerShell commands follow the same steps but have not been run by hand yet; CI runs the tests on `windows-latest`.

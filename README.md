@@ -8,7 +8,7 @@ BitBot is a proposed open-source, voice-first Windows assistant. Speak a goal wh
 
 **Status:** Architecture and first milestone. Features below are planned.
 
-**Contributing:** BitBot is open source and contributions are welcome. Read the [contributing guide](CONTRIBUTING.md) to set up and run the tests, follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md).
+**Contributing:** BitBot is open source and contributions are welcome. Start with the [quickstart](QUICKSTART.md) to run the code in a few minutes, see the [development guide](DEVELOPMENT.md) for how it fits together, read the [contributing guide](CONTRIBUTING.md) before a pull request, follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## Skydive baseline
 
