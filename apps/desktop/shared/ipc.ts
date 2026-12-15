@@ -50,6 +50,8 @@ export interface TranscriptEvent extends TextEvent {
 
 export interface DiagramEvent {
   taskId: string;
+  /** The screen frame the model was looking at, or null if it had none. */
+  basedOnFrameId: string | null;
   diagram: {
     nodes: { id: string; label: string }[];
     edges: { from: string; to: string; label?: string }[];

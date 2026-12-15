@@ -180,6 +180,59 @@ test("messages for a task that is not active are dropped, and Stop invalidates t
   await bridge.shutdown();
 });
 
+test("speech may play for the active task and the task that just completed, until Stop or a newer request", async () => {
+  const { bridge, seen, until } = await started("flow");
+  assert.equal(bridge.canPlay("t-1"), false, "no task yet");
+  const first = bridge.sendText("one");
+  assert.equal(bridge.canPlay(first), true, "active");
+  await until(() => seen.states.at(-1) === "listening" && seen.speech.length === 1);
+  assert.equal(bridge.activeTask, null);
+  assert.equal(bridge.canPlay(first), true, "its last speech can still be arriving after complete");
+  assert.equal(seen.diagrams[0].basedOnFrameId, null);
+
+  const second = bridge.sendText("two");
+  assert.equal(bridge.canPlay(first), false, "replaced by a newer request");
+  assert.equal(bridge.canPlay(second), true);
+  bridge.stopTask();
+  assert.equal(bridge.canPlay(second), false, "stopped");
+
+  const third = bridge.sendText("three");
+  await until(() => seen.speech.length === 2 && bridge.activeTask === null);
+  assert.equal(bridge.canPlay(third), true);
+  bridge.stopTask();
+  assert.equal(bridge.canPlay(third), false, "Stop after complete silences it too");
+
+  const fourth = bridge.sendText("four");
+  await until(() => seen.speech.length === 3 && bridge.activeTask === null);
+  const done = bridge.shutdown();
+  assert.equal(bridge.canPlay(fourth), false, "nothing plays once shutdown starts");
+  await done;
+});
+
+test("a lost media channel ends a running session with a recoverable error, but not during shutdown", async () => {
+  const { bridge, seen, until } = await started("flow");
+  const taskId = bridge.sendText("go");
+  bridge.mediaLost();
+  assert.equal(bridge.state, "error");
+  assert.equal(bridge.canPlay(taskId), false);
+  assert.deepEqual(
+    seen.errors.map((e) => [e.code, e.recoverable]),
+    [["session_failed", true]],
+  );
+  bridge.mediaLost();
+  assert.equal(seen.errors.length, 1, "reported once");
+  await bridge.shutdown();
+  assert.equal(bridge.state, "idle");
+
+  bridge.start();
+  await until(() => bridge.state === "listening");
+  const done = bridge.shutdown();
+  bridge.mediaLost(); // the worker closing the channel as it exits
+  await done;
+  assert.equal(seen.errors.length, 1);
+  assert.equal(bridge.state, "idle");
+});
+
 test("a diagram with a dangling edge is refused: tool_result ok false, a recoverable error, nothing drawn", async () => {
   const { bridge, seen, until } = await started("bad-diagram");
   bridge.sendText("draw a broken one");

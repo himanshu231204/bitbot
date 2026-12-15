@@ -79,6 +79,19 @@ Reading: buffer incoming data, wait until 5 bytes are there, read the length, wa
 - On `interrupted` (the user talked over BitBot), Stop, or a newer request that replaces the task, flush the playback buffer at once. Chunks already buffered passed the task check when they arrived, so the check alone won't stop them.
 - Keep a small jitter buffer (about 100–200 ms) so speech doesn't stutter.
 
+## The desktop client
+
+`apps/desktop/main/media-client.ts` is the Electron side (#10). Main creates a `MediaClient` when the worker bridge reports `ready.media`, and closes it when the session ends.
+
+- `connect()` opens `127.0.0.1:<port>` and writes `HELLO` with the token before anything else.
+- `sendAudio(pcm)` writes one `AUDIO_IN` record. It refuses empty chunks and odd byte counts, and drops audio instead of queueing it once 64 KiB is waiting to be written.
+- `sendFrame(frameId, jpeg)` writes one `FRAME` record. It refuses data that is not a JPEG and drops the frame while the previous one is still being written.
+- Incoming `AUDIO_OUT` reaches the `audio` callback only if `canPlay(taskId)` is true when it arrives. Main answers from `WorkerBridge.canPlay`: the active task, or the task that just completed until Stop or a newer request. Playback (#13) plugs into that callback in `main.ts`.
+- Any other record kind, a record over 8 MiB or a broken tag from the worker closes the channel. The client reports a channel that closes while in use through `lost`, and main ends the session with a recoverable error. The worker takes no new media connection once the first one has gone, so the client does not reconnect.
+- Log lines name a reason or a count. They never contain the token, media or message text.
+
+`apps/desktop/test/media-client.test.mjs` checks the records byte for byte against a local TCP server and runs the real worker's fake session end to end.
+
 ## Testing without a key
 
 The worker tests in `workers/agent/tests/test_media.py` and `test_main_process.py` show the handshake and record formats in Python. For the Electron side, write tests against a tiny local TCP server in the test that checks your records byte for byte; don't call Gemini.

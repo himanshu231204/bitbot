@@ -12,6 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { CHANNELS, EVENTS, type AppInfo, type BridgeState } from "../shared/ipc";
+import { MediaClient } from "./media-client";
 import { handleSquirrelEvent } from "./squirrel";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
@@ -164,29 +165,73 @@ function loadContracts(): Promise<Contracts> {
   return contracts;
 }
 
+/**
+ * Where model speech goes once it has passed the task check. Playback (#13)
+ * plugs in here; until then the checked audio is discarded.
+ */
+function playSpeech(_taskId: string, _pcm: Buffer): void {}
+
 function createBridge(bar: BrowserWindow, validators: Contracts): WorkerBridge {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
   };
+  const log = (line: string) => console.error(`[bitbot] ${line}`);
+
+  // The media channel for the current session. Its port and token stay in main.
+  let media: MediaClient | null = null;
+  const closeMedia = () => {
+    const client = media;
+    media = null; // first, so a close we asked for is never reported as lost
+    client?.close();
+  };
+  const openMedia = (port: number, token: string) => {
+    closeMedia();
+    const client = new MediaClient({
+      port,
+      token,
+      canPlay: (taskId) => bridge.canPlay(taskId),
+      events: {
+        audio: (taskId, pcm) => playSpeech(taskId, pcm),
+        lost: () => {
+          if (media !== client) return;
+          media = null;
+          bridge.mediaLost();
+        },
+        log,
+      },
+    });
+    media = client;
+    client.connect().catch(() => {
+      // connect() logged why. A failure we did not cause ends the session.
+      if (media !== client) return;
+      media = null;
+      bridge.mediaLost();
+    });
+  };
+
   const { command, args, cwd } = workerCommand(REPO_ROOT);
-  return new WorkerBridge({
+  const bridge: WorkerBridge = new WorkerBridge({
     command,
     args,
     cwd,
     env: workerEnv(),
     contracts: validators,
     events: {
-      state: (state) => send(EVENTS.state, state),
+      state: (state) => {
+        // The media channel lives only as long as the session.
+        if (state === "idle" || state === "error") closeMedia();
+        send(EVENTS.state, state);
+      },
       transcript: (event) => send(EVENTS.transcript, event),
       speech: (event) => send(EVENTS.speech, event),
       diagram: (event) => send(EVENTS.diagram, event),
       error: (error) => send(EVENTS.error, error),
-      media: () => {
-        // The media client (#10) connects here. The port and token stay in main.
-      },
-      log: (line) => console.error(`[bitbot] ${line}`),
+      // Never sent to the renderer: the token is a session secret.
+      media: ({ port, token }) => openMedia(port, token),
+      log,
     },
   });
+  return bridge;
 }
 
 function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } {
