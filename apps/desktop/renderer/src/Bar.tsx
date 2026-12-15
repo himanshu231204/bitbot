@@ -132,12 +132,12 @@ export function Bar() {
 
   // Two Escape presses within one second act as Stop. A single Escape does nothing.
   useEffect(() => {
-    let lastEscape = 0;
+    let lastEscape: number | null = null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.repeat) return;
       const now = performance.now();
-      if (now - lastEscape <= 1000) {
-        lastEscape = 0;
+      if (lastEscape !== null && now - lastEscape <= 1000) {
+        lastEscape = null;
         void window.bitbot.stopTask();
       } else {
         lastEscape = now;

@@ -94,6 +94,11 @@ if (worker) {
       `worker interrupted did not flush speech (${worker.flushesBeforeSpeech} -> ${worker.flushesBeforeEscape})`,
     );
   }
+  if (worker.flushesAfterSingleEscape !== worker.flushesBeforeEscape) {
+    problems.push(
+      `single Escape flushed speech (${worker.flushesBeforeEscape} -> ${worker.flushesAfterSingleEscape})`,
+    );
+  }
   if (!(worker.flushesAfterEscape > worker.flushesBeforeEscape)) {
     problems.push(
       `double Escape did not flush speech (${worker.flushesBeforeEscape} -> ${worker.flushesAfterEscape})`,

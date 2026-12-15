@@ -198,12 +198,14 @@ async function smokeWorker(win: BrowserWindow): Promise<unknown> {
       seen.flushesBeforeEscape = flushes();
       const escape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       escape();
-      setTimeout(escape, 30);
       setTimeout(() => {
-        seen.flushesAfterEscape = flushes();
-        seen.doubleEscapeStopped = true;
-        done();
-      }, 250);
+        seen.flushesAfterSingleEscape = flushes();
+        escape();
+        setTimeout(() => {
+          seen.flushesAfterEscape = flushes();
+          done();
+        }, 250);
+      }, 60);
     }, 10);
     window.bitbot.startSession();
     setTimeout(done, ${timeoutMs});
