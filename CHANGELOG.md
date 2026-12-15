@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Centred README header (`assets/readme-header.svg`) built from the BitBot mascot and the desktop bar's colours, with its generator script `assets/make_readme_header.py`, and centred badges for CI, license, platform, Python and Node versions.
 - GitHub social preview image (`assets/social-preview.png`, 1280x640) built from the BitBot mascot and the desktop bar's colours, with its generator script `assets/make_social_preview.py`.
 - Pre-commit hooks (whitespace and syntax checks, gitleaks secret scanning, Ruff, Prettier and JSON Schema validation) with a CI job that runs them on every pull request. Existing files were reformatted to match, with no behaviour change.
+- Open Code Review for every pull request: a required local review (`npm run review`, native or delegate mode) whose summary goes in the PR template and is checked in CI, an AI review job on NVIDIA's hosted API (Nemotron 3 Ultra) that comments on PRs, BitBot review rules in `.opencodereview/rule.json`, and OCR's two Claude Code skills in `.claude/skills` (Apache-2.0, from alibaba/open-code-review v1.14.14), with setup and run commands for coding agents in `AGENTS.md` (#61).
 
 ## [0.1.0] - 2026-12-15
 

@@ -1,0 +1,116 @@
+# AI code review with Open Code Review (OCR) on NVIDIA's hosted API
+# (build.nvidia.com, OpenAI-compatible, free for development and testing).
+# https://github.com/alibaba/open-code-review
+#
+# Needs one repository secret: NVIDIA_API_KEY (an nvapi- key from
+# build.nvidia.com). Without it, the review step is skipped and the job passes.
+#
+# Security:
+# - Runs on pull_request, not pull_request_target. Pull requests from forks get
+#   no secrets and a read-only token, so they are skipped instead of reviewed.
+# - Comment re-reviews (/open-code-review) run only for owners, members and
+#   collaborators, because each run spends API quota.
+# - The OCR action checks out the trusted base and fetches only the PR head's
+#   blobs. Review rules come from .opencodereview/rule.json on the base branch.
+# - The action and the CLI are both pinned, so reviews are reproducible.
+name: AI code review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+# Concurrency is evaluated before the job's `if`, so only events that will
+# really review share the per-PR group. Every other event (other comments,
+# comments from people without write access, drafts, fork PRs) gets its own
+# group and cannot cancel a running review.
+concurrency:
+  group: >-
+    ${{
+      (
+        (
+          github.event_name == 'pull_request'
+          && !github.event.pull_request.draft
+          && github.event.pull_request.head.repo.full_name == github.repository
+        )
+        || (
+          github.event_name == 'issue_comment'
+          && github.event.issue.pull_request
+          && github.event.comment.user.type != 'Bot'
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+          && startsWith(github.event.comment.body, '/open-code-review')
+        )
+      )
+      && format('ocr-review-{0}', github.event.pull_request.number || github.event.issue.number)
+      || format('ocr-noop-{0}', github.run_id)
+    }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Open Code Review
+    if: |
+      (
+        github.event_name == 'pull_request'
+        && !github.event.pull_request.draft
+        && github.event.pull_request.head.repo.full_name == github.repository
+      )
+      || (
+        github.event_name == 'issue_comment'
+        && github.event.issue.pull_request
+        && github.event.comment.user.type != 'Bot'
+        && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+        && startsWith(github.event.comment.body, '/open-code-review')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      HAS_KEY: ${{ secrets.NVIDIA_API_KEY != '' }}
+    steps:
+      - name: Skip when the NVIDIA key is not set
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::NVIDIA_API_KEY is not set, so the AI review was skipped. See DEVELOPMENT.md."
+
+      # A comment event carries no PR refs, so look them up for the action.
+      - name: Get PR refs for a comment re-review
+        id: pr
+        if: env.HAS_KEY == 'true' && github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+            --jq '"base_ref=\(.base.ref)\nhead_sha=\(.head.sha)"' >> "$GITHUB_OUTPUT"
+
+      - name: Review with Open Code Review
+        if: env.HAS_KEY == 'true'
+        uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
+        with:
+          ocr_version: '1.14.14'
+          # Empty on pull_request events, where the action reads the refs itself.
+          base_ref: ${{ steps.pr.outputs.base_ref }}
+          head_sha: ${{ steps.pr.outputs.head_sha }}
+          # NVIDIA API catalog, OpenAI-compatible Chat Completions
+          llm_url: https://integrate.api.nvidia.com/v1/chat/completions
+          llm_protocol: openai
+          llm_use_anthropic: 'false'
+          llm_auth_token: ${{ secrets.NVIDIA_API_KEY }}
+          # Nemotron 3 Ultra: free endpoint, function calling (OCR needs tool calls).
+          llm_model: ${{ vars.OCR_NVIDIA_MODEL || 'nvidia/nemotron-3-ultra-550b-a55b' }}
+          # Reasoning off: faster and fewer requests against the free rate limit.
+          llm_extra_body: '{"chat_template_kwargs": {"enable_thinking": false}}'
+          language: English
+          background: BitBot is a voice-first Windows desktop assistant (Electron + TypeScript app, Python worker on Gemini Live, JSON Schema contracts between them).
+          # Gentle on the free tier (about 40 requests a minute): two parallel calls and a token cap.
+          review_concurrency: '2'
+          max_tokens_budget: '2000000'
+          sticky_summary: 'true'
+          incremental: 'true'
+          upload_artifacts: 'true'
