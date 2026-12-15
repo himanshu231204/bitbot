@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest an idea or improvement for BitBot
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe what you're trying to do and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like BitBot to do?
+      description: An example spoken or typed request helps, in English or Hinglish.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you've considered
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety and privacy
+      description: BitBot acts on the user's computer, so new features must keep these rules.
+      options:
+        - label: Actions that send, publish, delete or pay still need the user's review
+        - label: Screen or audio data isn't stored or sent anywhere new without the user's consent
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to work on this myself

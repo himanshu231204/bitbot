@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in BitBot doesn't work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. For security problems, please use private vulnerability reporting instead (see SECURITY.md).
+        Don't paste API keys, tokens, or screenshots and recordings that show private accounts or messages.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run ...
+        2. Say or type ...
+        3. See ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Desktop app (Electron)
+        - Python worker
+        - Contracts and schemas
+        - Voice and speech
+        - Screen capture or overlay
+        - Connectors (Gmail, Buffer, MCP)
+        - Docs
+        - CI or build
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      placeholder: e.g. main at abc1234
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: e.g. Windows 11 23H2
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or test output
+      description: Remove anything private before pasting.
+      render: shell

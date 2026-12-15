@@ -2,9 +2,13 @@
 
 <img src="assets/bitbot-logo.png" alt="BitBot mascot logo" width="112" />
 
+[![CI](https://github.com/himanshu231204/bitbot/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu231204/bitbot/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
 BitBot is a proposed open-source, voice-first Windows assistant. Speak a goal while working, hear a short reply, and watch BitBot point, draw, open apps, or carry out actions through the desktop and connected services. Voice is the primary interface. The desktop UI shows that the screen is being shared, the listening state, action status, and a Stop control.
 
 **Status:** Architecture and first milestone. Features below are planned.
+
+**Contributing:** BitBot is open source and contributions are welcome. Read the [contributing guide](CONTRIBUTING.md) to set up and run the tests, follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## Skydive baseline
 
@@ -179,3 +183,7 @@ Run `npm ci` and `python -m pip install -r workers/agent/requirements-dev.txt` o
 - Windows smoke test: speak the same intent in English and Hinglish, verify the requested nodes and relations, edit one label, listen to the explanation and interrupt it.
 - Record machine specs, Live model ID, network conditions, runtime versions, session minutes, sample count and warm/cold timings. Track correct diagrams, failed intents, stale updates and speech-end to first visible result. Report missing measurements explicitly.
 - Include runnable setup, build and test commands with the implementation. Use synthetic fixtures in CI and retain the manual Windows results in the PR. Revisit the model choice using these results.
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, branch and commit conventions, and how AI-assisted pull requests work. Issues labelled `good first issue` are a good place to start. BitBot is released under the [MIT License](LICENSE).
