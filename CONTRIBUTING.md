@@ -98,13 +98,22 @@ Every pull request needs a local [Open Code Review](https://github.com/alibaba/o
 
 1. Install the CLI once: `npm install -g @alibaba-group/open-code-review@1.14.14`
 2. Pick a mode. Neither one costs money:
-   - **Native:** OCR calls a model with your own key. A free Gemini API key from Google AI Studio works:
-     ```bash
-     ocr config set provider gemini
-     ocr config set providers.gemini.api_key "$GEMINI_API_KEY"
-     ocr config set model gemini-3.8-flash
-     ```
-     Then run `npm run review`.
+   - **Native:** OCR calls a model with your own key, then you run `npm run review`. Two free options:
+     - NVIDIA, the same setup the project's CI uses. Get a key at [build.nvidia.com](https://build.nvidia.com) (free for development and testing):
+       ```bash
+       ocr config set provider nvidia
+       ocr config set custom_providers.nvidia.url https://integrate.api.nvidia.com/v1
+       ocr config set custom_providers.nvidia.protocol openai
+       ocr config set custom_providers.nvidia.model nvidia/nemotron-3-ultra-550b-a55b
+       ocr config set custom_providers.nvidia.extra_body '{"chat_template_kwargs":{"enable_thinking":false}}'
+       ocr config set custom_providers.nvidia.api_key "$NVIDIA_API_KEY"
+       ```
+     - Gemini, with a free key from Google AI Studio:
+       ```bash
+       ocr config set provider gemini
+       ocr config set providers.gemini.api_key "$GEMINI_API_KEY"
+       ocr config set model gemini-3.8-flash
+       ```
    - **Delegate:** your coding agent (Claude Code, Codex and others) does the reviewing with the subscription you already have, using the `open-code-review-delegate` skill in [`.claude/skills`](.claude/skills/README.md). Run `npm run review -- --delegate`, ask your agent to review the listed files with that skill, and fill in the findings line.
 3. Fix what it finds, or say why not.
 4. Paste the block that `npm run review` prints into the **Open Code Review** section of the PR description, and tick the box.

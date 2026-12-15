@@ -6,9 +6,9 @@
 //   npm run review -- --delegate   # delegation mode: your coding agent reviews
 //   npm run review -- --base upstream/main --provider gemini
 //
-// Native mode needs a configured provider, for example a free Gemini key:
-//   ocr config set provider gemini && ocr config set providers.gemini.api_key "$GEMINI_API_KEY"
-// Results go to .ocr/ (git ignores it). See DEVELOPMENT.md.
+// Native mode needs a configured provider with a model that supports tool
+// calls, for example NVIDIA's free API (same as CI) or a free Gemini key.
+// CONTRIBUTING.md has the setup. Results go to .ocr/ (git ignores it).
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { formatSummary, summarizeResult } from "./ocr-summary.mjs";

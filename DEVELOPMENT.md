@@ -125,7 +125,7 @@ No linter or formatter is configured yet. Until one is added, match the style of
 | --- | --- | --- |
 | Your machine | `npm run review` ([`scripts/ocr-review.mjs`](scripts/ocr-review.mjs)) reviews `origin/main..HEAD` and prints the summary block for the PR | the `ocr` CLI and a provider key, or `--delegate` with your coding agent |
 | PR check | [`ocr-summary.yml`](.github/workflows/ocr-summary.yml) fails a PR whose description lacks a filled-in summary | nothing; works on fork PRs |
-| PR review | [`ocr-review.yml`](.github/workflows/ocr-review.yml) runs OCR on Gemini and posts inline comments on PRs from branches in this repo; a collaborator can comment `/open-code-review` to run it again | the `OCR_GEMINI_API_KEY` repository secret; skipped when it isn't set |
+| PR review | [`ocr-review.yml`](.github/workflows/ocr-review.yml) runs OCR on NVIDIA's hosted API and posts inline comments on PRs from branches in this repo; a collaborator can comment `/open-code-review` to run it again | the `NVIDIA_API_KEY` repository secret; skipped when it isn't set |
 
 ```bash
 npm install -g @alibaba-group/open-code-review@1.14.14
@@ -138,7 +138,9 @@ ocr rules check workers/agent/bitbot_worker/worker.py   # which review rule appl
 
 Project review rules are in [`.opencodereview/rule.json`](.opencodereview/rule.json): the worker's stdout protocol and key handling, the desktop app's Electron sandbox and CSP, and contract versioning. Test fixtures and assets are not reviewed. The Claude Code skills are in [`.claude/skills`](.claude/skills/README.md).
 
-**Maintainer setup for the PR review:** add a Gemini API key as the repository secret `OCR_GEMINI_API_KEY` (Settings → Secrets and variables → Actions). To change the model, set the repository variable `OCR_GEMINI_MODEL`; the default is `gemini-3.8-flash`. A free-tier key works, but large PRs can hit its rate limits, so the workflow runs two requests at a time with a 2M token cap. To make the summary check mandatory, add **OCR summary in PR description** as a required status check in the branch protection rule for `main`.
+Local providers: CONTRIBUTING.md has the setup for NVIDIA (same as CI) and Gemini. Any provider OCR supports works, as long as the model supports tool calls, because OCR sends its review tools through Chat Completions.
+
+**Maintainer setup for the PR review:** add an NVIDIA API key (`nvapi-...`, from [build.nvidia.com](https://build.nvidia.com)) as the repository secret `NVIDIA_API_KEY` (Settings → Secrets and variables → Actions). The workflow calls `https://integrate.api.nvidia.com/v1` with `nvidia/nemotron-3-ultra-550b-a55b`, which NVIDIA lists with a free endpoint and function calling, with reasoning turned off to save requests. To use another catalog model, set the repository variable `OCR_NVIDIA_MODEL` to its ID; it must support tool calling. NVIDIA describes the hosted API as a free trial for prototyping, development and testing, with limits that vary by model and traffic (about 40 requests a minute per key), and says production use needs an NVIDIA AI Enterprise license. The workflow runs two requests at a time with a 2M token cap to stay under the limit. To make the summary check mandatory, add **OCR summary in PR description** as a required status check in the branch protection rule for `main`.
 
 ## Debugging
 
