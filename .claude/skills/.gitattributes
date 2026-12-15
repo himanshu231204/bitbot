@@ -1,0 +1,5 @@
+# The Superpowers skill scripts are shell and Node scripts, some without an
+# extension. Keep LF endings on every platform, as upstream does, so they run
+# from Git Bash on Windows.
+* text=auto eol=lf
+*.png binary
