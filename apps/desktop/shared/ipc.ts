@@ -15,6 +15,10 @@ export const CHANNELS = {
   sendText: "bitbot:send-text",
   sessionState: "bitbot:session-state",
   screenSharing: "bitbot:screen-sharing",
+  micStatus: "bitbot:mic-status",
+  setMuted: "bitbot:set-muted",
+  micAudio: "bitbot:mic-audio",
+  micFailed: "bitbot:mic-failed",
 } as const;
 
 /** Main → renderer events. */
@@ -25,6 +29,7 @@ export const EVENTS = {
   speech: "bitbot:speech",
   diagram: "bitbot:diagram",
   error: "bitbot:error",
+  mic: "bitbot:mic",
 } as const;
 
 /** Longest typed request, in characters. Main and the bar both enforce it. */
@@ -90,6 +95,13 @@ export interface BitBotApi {
   stopTask(): Promise<void>;
   /** Resolves to false when no session is ready or the text is empty or too long. */
   sendText(text: string): Promise<boolean>;
+  micStatus(): Promise<MicStatus>;
+  setMuted(muted: boolean): Promise<void>;
+  /** One 3,200-byte chunk. Main drops it unless the mic is live. */
+  sendMicAudio(chunk: ArrayBuffer): void;
+  /** The renderer could not capture, or the mic stopped. */
+  micFailed(reason: MicFailure): Promise<void>;
+  onMicStatus(cb: (status: MicStatus) => void): Unsubscribe;
   onState(cb: (state: BridgeState) => void): Unsubscribe;
   onScreenSharing(cb: (sharing: ScreenSharing) => void): Unsubscribe;
   onTranscript(cb: (event: TranscriptEvent) => void): Unsubscribe;
