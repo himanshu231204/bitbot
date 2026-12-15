@@ -94,7 +94,7 @@ These come from [AGENTS.md](AGENTS.md) and apply to people and AI agents alike.
 
 1. Open an issue first for anything bigger than a small fix, so the approach can be agreed before you write code.
 2. Make sure all three test commands pass locally.
-3. **Run Open Code Review on your branch before you open the PR. This is required**, except on your first pull request here and on pull requests a maintainer labels `good first issue`. See [Code review before you open a PR](#code-review-before-you-open-a-pr).
+3. **Run Open Code Review on your branch before you open the PR. This is required**, except until your first pull request here is merged, and on pull requests a maintainer labels `good first issue`. See [Code review before you open a PR](#code-review-before-you-open-a-pr).
 4. Open the PR against `main` and fill in the template. Every implementation PR must include:
    - the exact setup and test commands,
    - what ran, and on which OS,
@@ -105,7 +105,7 @@ These come from [AGENTS.md](AGENTS.md) and apply to people and AI agents alike.
 
 ## Code review before you open a PR
 
-Every pull request needs a local [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) run on its branch. Two kinds are exempt, so a first change doesn't wait on setting up OCR: your first pull request to BitBot, and any pull request a maintainer labels `good first issue`. The CI check passes for those without the summary, and a maintainer reviews them. OCR reads your diff against `main` and reports likely bugs, security problems and missed edge cases, so the obvious ones get fixed before a maintainer looks.
+Every pull request needs a local [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) run on its branch. Two kinds are exempt, so a first change doesn't wait on setting up OCR: pull requests from someone who has no merged pull request here yet (GitHub marks them as a first-time contributor), and any pull request a maintainer labels `good first issue`. The CI check passes for those without the summary, and a maintainer reviews them. OCR reads your diff against `main` and reports likely bugs, security problems and missed edge cases, so the obvious ones get fixed before a maintainer looks.
 
 1. Install the CLI once: `npm install -g @alibaba-group/open-code-review@1.14.14`
 2. Pick a mode. Neither one costs money:

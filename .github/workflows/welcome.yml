@@ -27,9 +27,10 @@ jobs:
               `Thanks for your first pull request to BitBot, @${author}!`,
               "",
               "CI runs the tests on Ubuntu and Windows, and a maintainer will review it.",
-              "On a first pull request the local Open Code Review step is optional, " +
-                "so you can leave that section of the template as it is.",
-              "If anything in CONTRIBUTING.md was unclear, say so here. That helps the next person.",
+              "Until your first pull request here is merged, the local Open Code Review step " +
+                "is optional, so you can leave that section of the template as it is.",
+              "If anything in CONTRIBUTING.md was unclear, say so here. " +
+                "That helps the next person.",
             ].join("\n");
             await github.rest.issues.createComment({
               ...context.repo,

@@ -86,7 +86,7 @@ test("Windows line endings are accepted", () => {
 test("a first pull request skips the local review", () => {
   for (const association of ["FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR"]) {
     const reason = exemptReason({ author_association: association, labels: [] });
-    assert.match(reason, /first pull request/);
+    assert.match(reason, /no merged pull request/);
   }
 });
 
@@ -104,4 +104,12 @@ test("other pull requests still need the summary", () => {
   }
   assert.equal(exemptReason({ author_association: "CONTRIBUTOR" }), null);
   assert.equal(exemptReason(undefined), null);
+});
+
+test("the good first issue label matches in any case", () => {
+  const reason = exemptReason({
+    author_association: "CONTRIBUTOR",
+    labels: [{ name: "Good First Issue" }],
+  });
+  assert.match(reason, /good first issue/);
 });

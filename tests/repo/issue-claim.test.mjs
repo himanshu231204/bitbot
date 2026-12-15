@@ -67,3 +67,16 @@ test("the command is read from the first word only, in any case", () => {
   const plan = planCommand({ ...base, body: "  /Claim\nI'll start tonight." });
   assert.deepEqual(plan.assign, ["newcomer"]);
 });
+
+test("/release by one of several assignees keeps the others and says so", () => {
+  const plan = planCommand({ ...base, body: "/release", assignees: ["newcomer", "helper"] });
+  assert.deepEqual(plan.unassign, ["newcomer"]);
+  assert.match(plan.comment, /@helper/);
+  assert.doesNotMatch(plan.comment, /open for someone else/);
+});
+
+test("/assign takes exactly one login", () => {
+  const plan = planCommand({ ...base, body: "/assign @one @two", isMaintainer: true });
+  assert.deepEqual(plan.assign, []);
+  assert.match(plan.comment, /one person/);
+});

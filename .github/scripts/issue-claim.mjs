@@ -32,6 +32,14 @@ function claim(commenter, assignees) {
 
 function release(commenter, assignees) {
   if (assignees.includes(commenter)) {
+    const others = assignees.filter((l) => l !== commenter);
+    if (others.length) {
+      return plan(
+        `You released this issue. It's still assigned to ${mention(others)}.`,
+        [],
+        [commenter],
+      );
+    }
     return plan("This issue is open for someone else to take.", [], [commenter]);
   }
   if (assignees.length) {
@@ -44,7 +52,9 @@ function assign(words, isMaintainer) {
   if (!isMaintainer) {
     return plan("Only a maintainer can assign someone else. Use `/claim` to take it yourself.");
   }
-  const target = (words.find((w) => w.startsWith("@")) || "").slice(1);
+  const mentions = words.filter((w) => w.startsWith("@"));
+  if (mentions.length > 1) return plan("Please assign one person at a time: `/assign @login`");
+  const target = (mentions[0] || "").slice(1);
   if (!LOGIN.test(target)) return plan("Usage: `/assign @login`");
   return plan(`@${target}, a maintainer assigned this issue to you. ${HOW_TO_START}`, [target]);
 }

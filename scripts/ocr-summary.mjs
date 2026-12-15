@@ -65,17 +65,19 @@ export function checkBody(body) {
   return problems;
 }
 
-// A first pull request, or one a maintainer has labelled `good first issue`,
-// does not need the local review: setting up OCR is too much for a first change.
-// Returns why it is exempt, or null when the summary is required.
+// Until an author's first pull request is merged, and on any pull request a
+// maintainer labels `good first issue`, the local review is optional: setting
+// up OCR is too much for a first change. GitHub reports authors with no commits
+// in the repository as FIRST_TIME_CONTRIBUTOR (or FIRST_TIMER on GitHub as a
+// whole). Returns why it is exempt, or null when the summary is required.
 export const EXEMPT_ASSOCIATIONS = ["FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR"];
 export const EXEMPT_LABEL = "good first issue";
 
 export function exemptReason(pullRequest) {
   if (EXEMPT_ASSOCIATIONS.includes(pullRequest?.author_association)) {
-    return "This is the author's first pull request here, so the local review is optional.";
+    return "The author has no merged pull request here yet, so the local review is optional.";
   }
-  const labels = (pullRequest?.labels || []).map((l) => l?.name);
+  const labels = (pullRequest?.labels || []).map((l) => String(l?.name || "").toLowerCase());
   if (labels.includes(EXEMPT_LABEL)) {
     return `The pull request is labelled "${EXEMPT_LABEL}", so the local review is optional.`;
   }
