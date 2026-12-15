@@ -17,6 +17,7 @@ from .diagram import diagram_problems
 from .live import LiveEvent, LiveSession
 
 Emit = Callable[[dict[str, Any]], None]
+AudioOut = Callable[[str, bytes], bool]
 
 
 def log(message: str) -> None:
@@ -24,9 +25,17 @@ def log(message: str) -> None:
 
 
 class Worker:
-    def __init__(self, session: LiveSession, emit: Emit):
+    def __init__(
+        self,
+        session: LiveSession,
+        emit: Emit,
+        audio_out: AudioOut | None = None,
+        media: dict[str, Any] | None = None,
+    ):
         self.session = session
         self._emit = emit
+        self._audio_out = audio_out
+        self._media = media
         self.active_task: str | None = None
         self._turn = 0
         self._turn_task: dict[int, str] = {}
@@ -42,8 +51,17 @@ class Worker:
         self.emit("error", task_id, {"code": code, "message": message, "recoverable": recoverable})
 
     async def run(self, lines: AsyncIterator[str]) -> None:
+        try:
+            await self.session.start()
+        except Exception as exc:
+            log(f"session could not start: {type(exc).__name__}")
+            self.error(None, "session_failed", f"the live session could not start: {exc}", False)
+            return
         pump = asyncio.create_task(self._pump_events())
-        self.emit("ready", None, {"session": self.session.name})
+        ready: dict[str, Any] = {"session": self.session.name}
+        if self._media:
+            ready["media"] = self._media
+        self.emit("ready", None, ready)
         try:
             async for line in lines:
                 if not line.strip():
@@ -126,6 +144,11 @@ class Worker:
         elif event.kind == "speech":
             if event.text:
                 self.emit("speech", task_id, {"text": event.text})
+        elif event.kind == "audio":
+            if event.data and self._audio_out:
+                self._audio_out(task_id, event.data)
+        elif event.kind == "interrupted":
+            self.emit("interrupted", task_id)
         elif event.kind == "tool_call":
             self._on_tool_call(task_id, event)
         elif event.kind == "turn_complete":
@@ -147,8 +170,21 @@ class Worker:
         self.emit(
             "diagram_proposal",
             task_id,
-            {"call_id": event.call_id, "based_on_frame_id": self.latest_frame_id, "diagram": diagram},
+            {
+                "call_id": event.call_id,
+                "based_on_frame_id": event.frame_id if event.frame_id is not None else self.latest_frame_id,
+                "diagram": diagram,
+            },
         )
 
     def _reply(self, call_id: str, ok: bool, detail: str) -> None:
         asyncio.get_running_loop().create_task(self.session.send_tool_result(call_id, ok, detail))
+
+    async def on_audio(self, pcm: bytes) -> None:
+        """Mic audio from the media channel. The session listens continuously."""
+        await self.session.send_audio(pcm)
+
+    async def on_frame_image(self, frame_id: str, jpeg: bytes) -> None:
+        """A desktop frame from the media channel."""
+        self.latest_frame_id = frame_id
+        await self.session.send_frame_image(frame_id, jpeg)
