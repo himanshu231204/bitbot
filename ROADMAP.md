@@ -14,7 +14,7 @@ New here? Read [CONTRIBUTING.md](CONTRIBUTING.md), then pick a [good first issue
 
 ## [M1: Voice and canvas](https://github.com/himanshu231204/bitbot/milestone/1)
 
-Say an idea and get a short spoken explanation plus an editable diagram, with mic and screen live the whole time. This is the [first milestone](README.md#implementation-handoff). The worker side is mostly done; the Electron app is the main gap.
+Say an idea and get a short spoken explanation plus an editable diagram, with mic and screen live the whole time. This is the [first milestone](README.md#implementation-handoff). The worker side is mostly done; the Electron app is the main gap. Start with the [M1 contributor docs](docs/m1/README.md): architecture, UI spec, media channel guide and test plan.
 
 | Issue | Area | Size |
 | --- | --- | --- |
