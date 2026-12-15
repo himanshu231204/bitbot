@@ -120,3 +120,25 @@ Build the Windows desktop app in **TypeScript with Electron**. Use the Electron 
 4. **Install a connector.** Wire Gmail and Buffer through the same plugin host. Test read, draft, confirmation, revoked-token behavior, rate limits, and safe retries with a mock MCP server before live writes.
 
 Keep the agent contract, the desktop event protocol, and the plugin manifest documented here as they evolve. Record benchmarks and verified behavior alongside implementation changes.
+
+## Implementation handoff
+
+**First PR — speak an idea and edit the resulting diagram.** An English or Hinglish utterance such as “Mic se model tak ka flow draw karo” produces a canvas with editable nodes and edges, plus a short spoken explanation. The user can move a node and interrupt the explanation. Browser control and publishing belong to later milestones in the build order above.
+
+| Contributor | First deliverable |
+| --- | --- |
+| Desktop track (suggested for Codex) | Build the TypeScript/Electron window, push-to-talk and Stop controls, editable canvas and typed preload bridge. Exercise the full interaction with a deterministic fake worker. |
+| Agent track (suggested for Claude) | Build the Python worker with a fixture transcript, then plug in local speech recognition, ADK/Ollama reasoning and a local speech output adapter. Return diagram data and an explanation for the desktop to validate. |
+| Integration | Agree on one versioned message schema in the first change, then run both tracks against its fixtures. A single contributor can take both tracks sequentially. |
+
+**Initial desktop–worker contract.** Use newline-delimited JSON on the worker's private standard streams. Reserve stdout for protocol messages. Each message carries a protocol version, task ID, event type and typed payload. Desktop sends a request or cancel. The worker returns a diagram proposal (nodes with unique IDs and labels, edges with valid endpoint IDs), speech text, completion or a structured error. The desktop rejects malformed proposals and stale task IDs. Stop invalidates the active ID before requesting worker cancellation. Test duplicate completion, a late result after Stop and worker exit mid-task.
+
+**Development prerequisites.** Start with Git, Node/npm and Python for the fixture-driven build. Record and lock the versions used in the first PR. For the live test use a Windows 11 machine, microphone, speaker, Ollama and the configured local model. Check model availability at startup and show a recovery instruction when it is missing. The fixture path should run offline without model weights, a GPU or service credentials.
+
+**Evidence required for the first milestone.**
+
+- Automated case: feed a fixed transcript, validate the diagram, move a node and verify the edge still points to its ID. Feed an invalid edge and show a recoverable error.
+- Interruption case: press Stop during speech, then deliver the old worker result after starting a second request. Playback stops and the old diagram never replaces the new one.
+- Windows smoke test: speak the same intent in English and Hinglish, verify the requested nodes and relations, edit one label, listen to the explanation and interrupt it.
+- Record machine specs, model tag and quantization, runtime versions, sample count and warm/cold timings. Track correct diagrams, failed intents, stale updates and speech-end to first visible result. Report missing measurements explicitly.
+- Include runnable setup, build and test commands with the implementation. Use synthetic fixtures in CI and retain the manual Windows results in the PR. Revisit the model choice using these results.
