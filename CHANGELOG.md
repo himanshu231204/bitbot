@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The release workflow uses the version's changelog section as the release notes when none are written, and runs on current GitHub Actions versions.
+- The release workflow uses the version's changelog section as the release notes when none are written, and runs on current GitHub Actions versions (#69).
 
 ## [0.2.0] - 2026-12-16
 
