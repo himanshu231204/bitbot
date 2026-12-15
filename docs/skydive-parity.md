@@ -30,7 +30,7 @@ Skydive's speedup comes from three things. The model watches a stream instead of
 
 Skydive's own model is not described as available through an API. The closest streaming model that outside apps can use today is Google's Gemini Live API, which takes a continuous stream of microphone audio and video frames, talks back with audio and calls tools during the session. So BitBot's live mode is built on it:
 
-1. **Gemini Live as the primary live mode.** While the user has turned on screen sharing for the session, BitBot streams the selected window as video frames and the microphone as audio into one Gemini Live session. The model speaks back and proposes actions through tool calls. There is no screenshot-then-act loop.
+1. **Gemini Live as the primary live mode.** While the user has turned on screen sharing for the session, BitBot streams the whole desktop as video frames and the microphone as audio into one Gemini Live session. The model speaks back and proposes actions through tool calls. There is no screenshot-then-act loop.
 2. **Local fast path.** Streaming speech recognition plus an intent router still handles complete, unambiguous commands ("Brave kholo", "pause the video") with no model call, in live mode and offline.
 3. **Gemma via Ollama as the offline fallback.** With no network, no API key, or no consent to share the screen, BitBot falls back to Gemma on the laptop with change-driven window snapshots. It is slower and less capable, but keeps the screen on the device.
 4. **Local action driver.** Every click, keystroke, scroll and overlay runs in the desktop process. That is where takeover, Stop and review happen, whatever model proposed the action.
@@ -44,7 +44,7 @@ flowchart LR
     Mic["Mic: VAD and streaming ASR"] --> Router["Intent router"]
     Router -->|"complete simple command"| Driver
     Router -->|"needs reasoning or the screen"| Agent["ADK worker"]
-    Watch["Selected-window watcher: capture, UIA events, frame diff"] --> Agent
+    Watch["Desktop watcher: capture, UIA events, frame diff"] --> Agent
     Agent -->|"live mode, screen sharing on"| Live["Gemini Live session: audio and video in, audio and tool calls out"]
     Agent -->|"offline or no consent"| Local["Gemma via Ollama (fallback)"]
     Agent -->|"action proposal"| Gate["Dispatch gate: task, target, permission, risk"]
@@ -57,11 +57,11 @@ flowchart LR
 
 ### 3.1 Perception on Windows
 
-- **Capture.** Use Windows Graphics Capture with the system picker, so the user chooses the window and Windows records that consent. Capture only that window by default. Full-desktop capture is a separate, explicit setting.
-- **Structure.** Read the window's UI Automation tree and subscribe to focus, structure and property change events. Prefer named UIA elements over pixels when a control exposes them.
-- **Live mode video.** In a Gemini Live session, send the selected window as JPEG frames at up to 1 frame per second, the maximum Google's Live guide gives, at low media resolution to save tokens. Use change detection to skip identical frames and to send a fresh frame right after an action finishes.
+- **Capture.** Capture the whole desktop across every monitor by default, as Skydive does, with Windows Graphics Capture. Exclude BitBot's own bar and overlay from the frames. The user can limit a session to one window chosen in the system picker.
+- **Structure.** Read the foreground window's UI Automation tree and subscribe to focus, structure and property change events. Prefer named UIA elements over pixels when a control exposes them.
+- **Live mode video.** In a Gemini Live session, send the desktop as JPEG frames at up to 1 frame per second, the maximum Google's Live guide gives, at low media resolution to save tokens. Use change detection to skip identical frames and to send a fresh frame right after an action finishes.
 - **Offline mode.** Hash downscaled frames and combine that with UIA events. Send a snapshot to Gemma when the window changes meaningfully, when an action finishes, or when the model asks.
-- **Frame identity.** Every frame has an ID, a timestamp, the window rectangle and the monitor DPI. Every proposal names the frame it was based on. The gate rejects a proposal if the window moved or changed meaningfully after that frame.
+- **Frame identity.** Every frame has an ID, a timestamp, each display's bounds and DPI, and the foreground window rectangle. Every proposal names the frame it was based on. The gate rejects a proposal if the window moved or changed meaningfully after that frame.
 
 ### 3.2 Voice
 
@@ -92,19 +92,19 @@ Windows has no single prompt like macOS Screen Recording and Accessibility, so B
 | Permission | Default | How it is granted |
 | --- | --- | --- |
 | Microphone | Off until first session | Windows privacy setting plus a BitBot toggle. Typing works with the mic off. |
-| See a window | Per session | The Windows capture picker. Windows can show a capture border. |
+| See the screen | Per session | BitBot asks at session start and shows the sharing indicator. Windows can show a capture border. The user can narrow it to one window with the capture picker. |
 | Control apps | Off | BitBot toggle. Pointing and drawing work without it. |
-| Share the screen with Gemini Live | Off | Asked at the start of every live session, naming Google as the receiver and showing which window. Turning it off ends the stream at once and drops to offline mode. |
+| Share the screen with Gemini Live | Off | Asked at the start of every live session, naming Google as the receiver and stating that the whole desktop is shared. Turning it off ends the stream at once and drops to offline mode. |
 | Connectors | Off | Per connector, per scope, as in the plugin design. |
 
 ### 3.6 Privacy
 
 Keep frames and audio in memory only. Write no media to logs or crash reports. Keep an on-device action log (what was clicked or typed, without screenshots) so the user can see what happened.
 
-Live mode sends the selected window and the microphone to Google for as long as the session runs. So:
+Live mode sends the whole desktop and the microphone to Google for as long as the session runs. So:
 
 - Ask for consent at the start of each live session and show a "Sharing with Gemini" indicator the whole time.
-- Share one chosen window, never the full desktop, unless the user picks full-desktop sharing for that session.
+- Share the whole desktop by default, as Skydive does, and let the user limit a session to one chosen window.
 - Pause the video stream while a password field, a banking site or a window on a user-defined block list is in front.
 - Warn clearly that on Google's free tier, content sent to the API is used to improve Google's products. On the paid tier it is not. Recommend a paid key for real screen content, and let the user choose.
 - Store the user's API key in the Windows credential store. Never put it in prompts, logs or the renderer.
@@ -133,7 +133,7 @@ Every route returns the same action proposal format, so the gate, review and dri
 | Session length | Without context compression, an audio-only session ends after 15 minutes and an audio-plus-video session after 2 minutes. Turning on context window compression removes that limit. One connection lasts about 10 minutes, then the session continues through a resumption token, which stays valid for 2 hours. The server sends a warning with the time left before it disconnects. |
 | Client apps | Google advises short-lived (ephemeral) tokens when a client connects directly, since the Live API defaults to server-to-server authentication. |
 
-**Rough paid cost.** One hour of a live session with the window and microphone streaming costs about $0.42 for input ($0.30 audio, $0.12 video), plus about $0.018 for each minute the model speaks, plus text and thinking tokens. That is an estimate from the per-minute prices above, not a measurement. Show a running cost and a per-session spend limit in the bar.
+**Rough paid cost.** One hour of a live session with the desktop and microphone streaming costs about $0.42 for input ($0.30 audio, $0.12 video), plus about $0.018 for each minute the model speaks, plus text and thinking tokens. That is an estimate from the per-minute prices above, not a measurement. Show a running cost and a per-session spend limit in the bar.
 
 Sources, read 15 December 2026:
 [Gemini API pricing](https://aistudio.google.com/docs/pricing) ·
@@ -145,9 +145,9 @@ Sources, read 15 December 2026:
 
 ### 4.2 How BitBot runs a live session
 
-1. The user starts live mode and approves sharing one window with Gemini for this session.
+1. The user starts live mode and approves sharing the desktop with Gemini for this session.
 2. The ADK worker opens a Live session with context window compression and session resumption turned on, and registers BitBot's tools: `propose_action`, `show_annotation`, `clear_annotations` and the connector tools that are enabled.
-3. The desktop streams microphone audio continuously and window frames at up to 1 per second. Each frame carries a BitBot frame ID in the accompanying context so proposals can name the frame they used.
+3. The desktop streams microphone audio continuously and desktop frames at up to 1 per second. Each frame carries a BitBot frame ID in the accompanying context so proposals can name the frame they used.
 4. The model talks back with audio and calls `propose_action`. The worker turns each call into an `action_proposal` message. The desktop gate checks it, runs review where needed and acts, then returns the result to the model as the tool response.
 5. On a server warning, the worker reconnects with the resumption token. On Stop, takeover or loss of consent, the desktop invalidates the task first, then the worker ends or pauses the stream.
 6. If the network drops, BitBot says so and continues in offline mode with Gemma.
@@ -179,10 +179,10 @@ Record every stage with a monotonic clock, split cold and warm runs, and keep me
 
 Each phase ends with a demo on Windows 11 and the acceptance tests listed.
 
-1. **Controller core, voice and canvas.** The existing first PR: task IDs, Stop, the worker protocol, push-to-talk and the editable diagram. Accept: a late result after Stop never shows.
-2. **Show me where.** Window picker, UIA reading, frame IDs and the overlay. "Show me Play" points without clicking. Accept: move the window and the pointer follows; scaled display and second monitor point at the right place.
+1. **Controller core, voice and canvas.** The existing first PR: task IDs, Stop, the worker protocol, live mic and desktop capture, and the editable diagram. CI drives the worker with a fake Live session. Accept: a late result after Stop never shows.
+2. **Show me where.** Desktop capture on every monitor, UIA reading, frame IDs and the overlay. "Show me Play" points without clicking. Accept: move the window and the pointer follows; scaled display and second monitor point at the right place.
 3. **Do it for me.** Action driver, visible cursor, speed setting, takeover hooks, Tier 1 gate and the countdown review. Accept: the YouTube-to-X interruption test from the README; moving the mouse pauses before the next click; a canceled post sends nothing.
-4. **Gemini Live mode.** Per-session consent, the "Sharing with Gemini" indicator, streamed window frames and mic audio, spoken replies, `propose_action` tool calls, session resumption, the running cost and spend limit, and fallback to Gemma when the network drops. Accept: "Brave kholo" launches while the user is still speaking; a voice correction changes the next action; a mid-action page change is noticed before the click; turning off sharing stops the stream at once; a 30-minute session survives reconnects.
+4. **Gemini Live mode.** Per-session consent, the "Sharing with Gemini" indicator, streamed desktop frames and mic audio, spoken replies, `propose_action` tool calls, session resumption, the running cost and spend limit, and fallback to Gemma when the network drops. Accept: "Brave kholo" launches while the user is still speaking; a voice correction changes the next action; a mid-action page change is noticed before the click; turning off sharing stops the stream at once; a 30-minute session survives reconnects.
 5. **Compare and tune.** Run the same Windows fixtures on Gemini Live, Gemma offline and, optionally, OpenAI or Claude. Record task success, stale actions, latency and cost per task, then choose the defaults.
 6. **Connectors.** Gmail and Buffer through the plugin host, drafts first. Accept: send and publish always go through review.
 7. **Installer.** Signed Windows installer, first-run checks for Ollama and the model, and a clean-machine test.
