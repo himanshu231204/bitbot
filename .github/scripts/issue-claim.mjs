@@ -53,7 +53,9 @@ export function planCommand(input) {
   const { body, commenter, commenterType, isPullRequest, state } = input;
   const assignees = input.assignees || [];
   if (isPullRequest || state !== "open" || commenterType === "Bot") return null;
-  const words = String(body || "").trim().split(/\s+/);
+  const words = String(body || "")
+    .trim()
+    .split(/\s+/);
   const command = words[0].toLowerCase();
   if (!COMMANDS.includes(command)) return null;
   if (command === "/claim") return claim(commenter, assignees);
