@@ -1,8 +1,15 @@
-# BitBot Desktop
+<div align="center">
 
-<img src="assets/bitbot-logo.png" alt="BitBot mascot logo" width="112" />
+<img src="assets/readme-header.svg" alt="BitBot: a voice-first desktop assistant for Windows. Speak a goal, and BitBot answers out loud, then points, draws or clicks for you." width="100%" />
 
-[![CI](https://github.com/himanshu231204/bitbot/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu231204/bitbot/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![CI](https://github.com/himanshu231204/bitbot/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu231204/bitbot/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6.svg)](QUICKSTART.md)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg)](workers/agent/pyproject.toml)
+[![Node 22.13+](https://img.shields.io/badge/node-22.13%2B-339933.svg)](package.json)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
+</div>
 
 BitBot is a proposed open-source, voice-first Windows assistant. Speak a goal while working, hear a short reply, and watch BitBot point, draw, open apps, or carry out actions through the desktop and connected services. Voice is the primary interface. The desktop UI shows that the screen is being shared, the listening state, action status, and a Stop control.
 

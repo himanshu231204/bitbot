@@ -10,6 +10,8 @@ Shared BitBot artwork.
 | `make_icons.py` | Regenerates `icons/` from the logo |
 | `social-preview.png` | 1280x640 GitHub social preview card (mascot, name and tagline on the bar's black and mint) |
 | `make_social_preview.py` | Regenerates `social-preview.png` from the logo |
+| `readme-header.svg` | Centred header at the top of the main README (mascot, name and tagline; text as outlines, mascot embedded, no external files) |
+| `make_readme_header.py` | Regenerates `readme-header.svg` from the logo |
 
 To regenerate the icons after changing the logo:
 
@@ -28,3 +30,12 @@ python assets/make_social_preview.py
 ```
 
 The script uses Segoe UI where it is installed, then Inter, then DejaVu Sans. GitHub has no API for the social preview, so a maintainer uploads `social-preview.png` under the repository's **Settings → General → Social preview**.
+
+To regenerate the README header after changing the logo or its wording:
+
+```bash
+python -m pip install pillow fonttools
+python assets/make_readme_header.py
+```
+
+It needs the [Inter](https://rsms.me/inter/) font installed and falls back to DejaVu Sans. The text is turned into outlines, so the SVG looks the same in every browser.

@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Electron + TypeScript desktop scaffold in `apps/desktop` with Electron Forge packaging with Windows installer (Squirrel) lifecycle handling, sandboxed windows, a strict Content Security Policy, a typed preload bridge, a React bar on a black background built with Vite, Tailwind CSS and shadcn/ui, unit tests and an Electron smoke test in CI; the BitBot icon set in `assets/icons` with its generator script; and the M1 contributor docs in `docs/m1` (architecture, bar and canvas UI spec, media channel guide, test plan, open-source UI stack) (#8, #28, #59).
+- Centred README header (`assets/readme-header.svg`) built from the BitBot mascot and the desktop bar's colours, with its generator script `assets/make_readme_header.py`, and centred badges for CI, license, platform, Python and Node versions.
 - GitHub social preview image (`assets/social-preview.png`, 1280x640) built from the BitBot mascot and the desktop bar's colours, with its generator script `assets/make_social_preview.py`.
 - Pre-commit hooks (whitespace and syntax checks, gitleaks secret scanning, Ruff, Prettier and JSON Schema validation) with a CI job that runs them on every pull request. Existing files were reformatted to match, with no behaviour change.
 
