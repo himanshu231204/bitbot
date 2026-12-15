@@ -41,7 +41,17 @@
       "if": {
         "properties": {
           "type": {
-            "enum": ["request", "tool_result", "cancel", "cancel_ack", "transcript", "speech", "diagram_proposal", "complete", "interrupted"]
+            "enum": [
+              "request",
+              "tool_result",
+              "cancel",
+              "cancel_ack",
+              "transcript",
+              "speech",
+              "diagram_proposal",
+              "complete",
+              "interrupted"
+            ]
           }
         }
       },
@@ -225,7 +235,13 @@
             "additionalProperties": false,
             "properties": {
               "code": {
-                "enum": ["malformed_message", "invalid_diagram", "unknown_tool", "session_failed", "internal"]
+                "enum": [
+                  "malformed_message",
+                  "invalid_diagram",
+                  "unknown_tool",
+                  "session_failed",
+                  "internal"
+                ]
               },
               "message": { "type": "string", "minLength": 1 },
               "recoverable": { "type": "boolean" }

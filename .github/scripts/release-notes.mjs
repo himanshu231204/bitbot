@@ -17,4 +17,9 @@ if (start === -1) {
 }
 let end = lines.findIndex((l, i) => i > start && (l.startsWith("## [") || /^\[[^\]]+\]: /.test(l)));
 if (end === -1) end = lines.length;
-process.stdout.write(lines.slice(start + 1, end).join("\n").trim() + "\n");
+process.stdout.write(
+  lines
+    .slice(start + 1, end)
+    .join("\n")
+    .trim() + "\n",
+);

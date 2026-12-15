@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Pre-commit hooks (whitespace and syntax checks, gitleaks secret scanning, Ruff, Prettier and JSON Schema validation) with a CI job that runs them on every pull request. Existing files were reformatted to match, with no behaviour change.
+
 ## [0.1.0] - 2026-12-15
 
 First foundation release. BitBot does not run as an assistant yet: the Electron desktop app is still to come, and the Gemini Live adapter has only been tested against a stand-in, not a live session.
