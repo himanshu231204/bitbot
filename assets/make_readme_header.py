@@ -13,6 +13,7 @@ Rerun after changing the logo or the wording and commit the result.
 import base64
 import io
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
@@ -103,7 +104,7 @@ def main() -> None:
     mascot_x = (WIDTH - MASCOT) / 2
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" aria-labelledby="title desc">
 <title id="title">BitBot</title>
-<desc id="desc">{TAGLINE}. {BODY}</desc>
+<desc id="desc">{escape(f"{TAGLINE}. {BODY}")}</desc>
 <defs>
 <radialGradient id="glow" cx="50%" cy="34%" r="42%">
 <stop offset="0" stop-color="{MINT}" stop-opacity="0.26"/>
