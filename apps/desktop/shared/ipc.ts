@@ -30,6 +30,7 @@ export const EVENTS = {
   diagram: "bitbot:diagram",
   error: "bitbot:error",
   mic: "bitbot:mic",
+  speechAudio: "bitbot:speech-audio",
 } as const;
 
 /** Longest typed request, in characters. Main and the bar both enforce it. */
@@ -76,6 +77,15 @@ export interface DiagramEvent {
   };
 }
 
+/** Model speech for playback: one PCM chunk, or a request to drop queued audio. */
+export type SpeechAudioEvent =
+  | {
+      kind: "chunk";
+      /** 24 kHz, 16-bit signed little-endian mono PCM, already checked by main. */
+      pcm: Uint8Array;
+    }
+  | { kind: "flush" };
+
 export interface BridgeError {
   code:
     | "malformed_message"
@@ -112,6 +122,7 @@ export interface BitBotApi {
   onScreenSharing(cb: (sharing: ScreenSharing) => void): Unsubscribe;
   onTranscript(cb: (event: TranscriptEvent) => void): Unsubscribe;
   onSpeech(cb: (event: TextEvent) => void): Unsubscribe;
+  onSpeechAudio(cb: (event: SpeechAudioEvent) => void): Unsubscribe;
   onDiagram(cb: (event: DiagramEvent) => void): Unsubscribe;
   onError(cb: (error: BridgeError) => void): Unsubscribe;
 }

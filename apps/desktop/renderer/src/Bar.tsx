@@ -9,6 +9,7 @@ import {
 } from "../../shared/ipc";
 import { sharingLine } from "../../shared/sharing";
 import { startCapture } from "./mic/capture";
+import { startPlayback } from "./speech/playback";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import logo from "../../../../assets/icons/bitbot-64.png";
@@ -42,6 +43,8 @@ export function Bar() {
   const [mic, setMic] = useState<MicStatus>({ state: "off", to: "local" });
   // Read by the audio callback, so Mute takes effect before React re-renders.
   const muted = useRef(false);
+  const running = state === "listening" || state === "working";
+  const inSession = running || state === "starting";
 
   useEffect(() => {
     let sharingUpdated = false;
@@ -114,6 +117,36 @@ export function Bar() {
     );
   }, [capturing]);
 
+  useEffect(() => {
+    if (!inSession) return;
+    const playback = startPlayback();
+    const off = window.bitbot.onSpeechAudio((event) => {
+      if (event.kind === "flush") playback.flush();
+      else if (event.kind === "chunk") playback.push(event.pcm);
+    });
+    return () => {
+      off();
+      playback.close();
+    };
+  }, [inSession]);
+
+  // Two Escape presses within one second act as Stop. A single Escape does nothing.
+  useEffect(() => {
+    let lastEscape: number | null = null;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.repeat) return;
+      const now = performance.now();
+      if (lastEscape !== null && now - lastEscape <= 1000) {
+        lastEscape = null;
+        void window.bitbot.stopTask();
+      } else {
+        lastEscape = now;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const toggleMute = () => {
     const next = !muted.current;
     muted.current = next;
@@ -121,8 +154,6 @@ export function Bar() {
   };
   const line = sharingLine(sharing, mic);
 
-  const running = state === "listening" || state === "working";
-  const inSession = running || state === "starting";
   const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
 
   const toggleSession = () => {
@@ -194,8 +225,8 @@ export function Bar() {
           id="stop"
           size="sm"
           variant="destructive"
-          disabled={state !== "working"}
-          title="Stop the current task"
+          disabled={!running}
+          title="Stop the current task and silence BitBot"
           onClick={() => void window.bitbot.stopTask()}
         >
           <Square /> Stop

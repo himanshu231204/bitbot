@@ -30,6 +30,7 @@ function harness(scenario, options = {}) {
     diagrams: [],
     errors: [],
     media: [],
+    flushes: [],
     logs: [],
     sent: [],
   };
@@ -56,6 +57,7 @@ function harness(scenario, options = {}) {
       diagram: record("diagrams"),
       error: record("errors"),
       media: record("media"),
+      flush: () => record("flushes")(true),
       log: record("logs"),
     },
     ...options,
@@ -260,6 +262,45 @@ test("speech may play for the active task and the task that just completed, unti
   const done = bridge.shutdown();
   assert.equal(bridge.canPlay(fourth), false, "nothing plays once shutdown starts");
   await done;
+});
+
+test("completion lets the last speech finish, while Stop and a new request flush playback", async () => {
+  const { bridge, seen, until } = await started("flow");
+  assert.equal(seen.flushes.length, 0);
+  const first = bridge.sendText("one");
+  assert.equal(seen.flushes.length, 1, "a new request flushes earlier speech");
+  await until(() => seen.speech.length === 1 && bridge.activeTask === null);
+  assert.equal(seen.flushes.length, 1, "complete does not cut off the last speech");
+
+  const second = bridge.sendText("two");
+  assert.equal(seen.flushes.length, 2, "a newer request flushes the completed task");
+  assert.equal(bridge.canPlay(first), false);
+  assert.equal(bridge.canPlay(second), true);
+  bridge.stopTask();
+  assert.equal(seen.flushes.length, 3, "Stop flushes");
+  await bridge.shutdown();
+  assert.equal(seen.flushes.length, 4, "shutdown flushes too");
+});
+
+test("a worker interrupted message flushes speech and later audio for the active task can still play", async () => {
+  const { bridge, seen, until } = await started("interrupted");
+  bridge.sendText("hello");
+  assert.equal(seen.flushes.length, 1);
+  await until(() => seen.flushes.length === 2);
+  await until(() => bridge.activeTask === null);
+  assert.deepEqual(
+    seen.speech.map((s) => s.text),
+    ["hello", "after barge in"],
+  );
+  assert.equal(seen.flushes.length, 2, "complete after interrupted does not flush again");
+  await bridge.shutdown();
+});
+
+test("a worker failure and shutdown flush speech", async () => {
+  const { bridge, seen, until } = await started("crash");
+  bridge.sendText("go");
+  await until(() => bridge.state === "error");
+  assert.ok(seen.flushes.length >= 2, "the failed session flushes its speech");
 });
 
 test("a lost media channel ends a running session with a recoverable error, but not during shutdown", async () => {

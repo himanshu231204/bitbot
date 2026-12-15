@@ -54,6 +54,8 @@ export interface BridgeEvents {
   error(error: BridgeError): void;
   /** Loopback media channel for the media client (#10). Never sent to the renderer. */
   media(info: MediaInfo): void;
+  /** Speech playback must drop queued audio now (Stop, new request, interrupted, failure). */
+  flush(): void;
   completed(): void;
   ending(): void;
   /** Diagnostic lines: no message text, media or keys. */
@@ -208,6 +210,8 @@ export class WorkerBridge {
     if (!trimmed || trimmed.length > MAX_TEXT_LENGTH) return null;
     if (this.stateValue !== "listening" && this.stateValue !== "working") return null;
     if (this.stopping) return null; // Shutdown has started; the worker will not read it.
+    // A new request silences the active or just-completed task's speech at once.
+    this.options.events.flush?.();
     if (this.active) this.write("cancel", this.active, { reason: "superseded" });
     // A new request also silences the last completed task's speech that is still arriving.
     this.finished = null;
@@ -229,6 +233,7 @@ export class WorkerBridge {
   stopTask(): void {
     // Stop also silences the last completed task's speech that is still arriving.
     this.finished = null;
+    this.options.events.flush?.();
     const taskId = this.active;
     if (!taskId) return;
     this.active = null;
@@ -257,6 +262,7 @@ export class WorkerBridge {
     this.active = null;
     this.finished = null;
     this.options.events.ending?.();
+    this.options.events.flush?.();
     this.write("shutdown", null, {});
     child.stdin?.end();
     const timeout = this.shutdownTimeout;
@@ -360,7 +366,8 @@ export class WorkerBridge {
       case "diagram_proposal":
         return this.onDiagram(taskId, p);
       case "interrupted":
-        return; // Playback flushing belongs to the media client (#10).
+        this.options.events.flush?.();
+        return;
       case "complete":
         this.finished = taskId;
         this.active = null;
@@ -416,6 +423,7 @@ export class WorkerBridge {
   private fail(code: BridgeError["code"], message: string): void {
     this.active = null;
     this.finished = null;
+    this.options.events.flush?.();
     this.setState("error");
     this.options.events.error?.({ code, message, recoverable: true });
     const child = this.child;

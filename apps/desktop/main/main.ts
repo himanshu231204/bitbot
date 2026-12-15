@@ -33,6 +33,7 @@ import {
   type MicFailure,
   type MicStatus,
   type ScreenSharing,
+  type SpeechAudioEvent,
 } from "../shared/ipc";
 import { consentPrompt, type Consent } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
@@ -151,32 +152,61 @@ function runSmokeTest(win: BrowserWindow): void {
  */
 /** The M1 request; the fake session's script (diagram-flow.json) answers it with a 3-box diagram. */
 const SMOKE_REQUEST = "Mic se model tak ka flow draw karo";
+const SMOKE_SPEECH_REQUEST = "say hello";
 
 async function smokeWorker(win: BrowserWindow): Promise<unknown> {
   // BITBOT_SMOKE_TIMEOUT_MS gives a slow machine longer for the round trip.
   const timeoutMs = Number(process.env.BITBOT_SMOKE_TIMEOUT_MS) || 20000;
   return win.webContents.executeJavaScript(`new Promise((resolve) => {
-    const seen = { states: [], transcripts: 0, diagramNodes: null, errors: [] };
+    const seen = { states: [], transcripts: 0, diagramNodes: null, errors: [], audio: [] };
     window.__bitbotSmoke = seen;
     let finished = false;
+    let phase = 0;
     const done = () => {
       if (finished) return;
       finished = true;
+      clearInterval(timer);
       resolve(seen);
     };
+    const chunks = () => seen.audio.filter((e) => e[0] === "chunk").length;
+    const flushes = () => seen.audio.filter((e) => e[0] === "flush").length;
     window.bitbot.onState((s) => {
       seen.states.push(s);
-      if (s === "listening" && seen.states.length === 2) {
+      if (s === "listening" && phase === 0) {
+        phase = 1;
         window.bitbot.sendText(${JSON.stringify(SMOKE_REQUEST)}).then((ok) => { seen.sent = ok; });
+      } else if (s === "listening" && phase === 1 && seen.diagramNodes !== null) {
+        phase = 2;
+        seen.flushesBeforeSpeech = flushes();
+        window.bitbot.sendText(${JSON.stringify(SMOKE_SPEECH_REQUEST)}).then((ok) => { seen.secondSent = ok; });
+      } else if (s === "listening" && phase === 2) {
+        phase = 3; // the speech request turn completed
       }
-      if (s === "listening" && seen.diagramNodes !== null) done();
     });
     window.bitbot.onTranscript(() => { seen.transcripts++; });
     window.bitbot.onDiagram((e) => { seen.diagramNodes = e.diagram.nodes.length; });
+    window.bitbot.onSpeechAudio((e) => {
+      seen.audio.push(e.kind === "chunk" ? ["chunk", e.pcm.byteLength] : ["flush"]);
+    });
     window.bitbot.onError((e) => {
       seen.errors.push(e.code === "mic_unavailable" ? e.code + " (" + e.message + ")" : e.code);
       done();
     });
+    const timer = setInterval(() => {
+      if (finished || phase !== 3 || chunks() < 2) return;
+      phase = 4;
+      seen.flushesBeforeEscape = flushes();
+      const escape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      escape();
+      setTimeout(() => {
+        seen.flushesAfterSingleEscape = flushes();
+        escape();
+        setTimeout(() => {
+          seen.flushesAfterEscape = flushes();
+          done();
+        }, 250);
+      }, 60);
+    }, 10);
     window.bitbot.startSession();
     setTimeout(done, ${timeoutMs});
   })`);
@@ -226,12 +256,6 @@ function loadContracts(): Promise<Contracts> {
   });
   return contracts;
 }
-
-/**
- * Where model speech goes once it has passed the task check. Playback (#13)
- * plugs in here; until then the checked audio is discarded.
- */
-function playSpeech(_taskId: string, _pcm: Buffer): void {}
 
 const GEMINI = process.env.BITBOT_SESSION === "gemini_live";
 const MIC_TO: MicDestination = GEMINI ? "gemini" : "local";
@@ -314,11 +338,15 @@ function createBridge(
   };
   const log = (line: string) => console.error(`[bitbot] ${line}`);
 
+  const sendSpeechAudio = (event: SpeechAudioEvent) => send(EVENTS.speechAudio, event);
+  const flushSpeech = () => sendSpeechAudio({ kind: "flush" });
+
   // The media channel for the current session. Its port and token stay in main.
   let media: MediaClient | null = null;
   let capture: DesktopCapture | null = null;
   const closeMedia = () => {
     mic.disconnect();
+    flushSpeech();
     if (capture) {
       capture.stop();
       capture = null;
@@ -340,7 +368,7 @@ function createBridge(
       token,
       canPlay: (taskId) => bridge.canPlay(taskId),
       events: {
-        audio: (taskId, pcm) => playSpeech(taskId, pcm),
+        audio: (_taskId, pcm) => sendSpeechAudio({ kind: "chunk", pcm }),
         lost: () => mediaGone(client),
         log,
       },
@@ -406,6 +434,7 @@ function createBridge(
       ending: closeMedia,
       // Never sent to the renderer: the token is a session secret.
       media: ({ port, token }) => openMedia(port, token),
+      flush: flushSpeech,
       log,
     },
   });
