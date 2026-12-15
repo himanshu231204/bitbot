@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+The first release with the desktop app. It takes typed requests and, with the default fake session, returns a diagram notice and a reply. There is no screen or microphone capture, speech playback, canvas or installer yet, and the Gemini Live adapter has not been run against a live session.
+
 ### Added
 
 - Electron + TypeScript desktop scaffold in `apps/desktop` with Electron Forge packaging with Windows installer (Squirrel) lifecycle handling, sandboxed windows, a strict Content Security Policy, a typed preload bridge, a React bar on a black background built with Vite, Tailwind CSS and shadcn/ui, unit tests and an Electron smoke test in CI; the BitBot icon set in `assets/icons` with its generator script; and the M1 contributor docs in `docs/m1` (architecture, bar and canvas UI spec, media channel guide, test plan, open-source UI stack) (#8, #28, #59).
@@ -42,5 +46,6 @@ First foundation release. BitBot does not run as an assistant yet: the Electron 
 - `QUICKSTART.md` and `DEVELOPMENT.md` for contributors, a `.env.example` for the Gemini API key, a quickstart demo input for the fake worker session, and a test that keeps that input valid (#23).
 - Release workflow: publishing a GitHub release attaches the worker wheel and source archive and the contracts package to the release, and publishes `@himanshu231204/bitbot-contracts` to GitHub Packages.
 
-[Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/himanshu231204/bitbot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/himanshu231204/bitbot/releases/tag/v0.1.0
