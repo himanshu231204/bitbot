@@ -354,8 +354,10 @@ function createBridge(
           if (SMOKE_MIC) measureSmokeChunk(pcm);
           return client.sendAudio(pcm);
         });
-        // Windows says up front when its privacy setting blocks the mic.
+        // Windows says up front when its privacy setting blocks the mic. The smoke
+        // test's fake microphone does not go through Windows (CI reports "denied").
         if (
+          !SMOKE_MIC &&
           mic.allowed &&
           process.platform !== "linux" &&
           systemPreferences.getMediaAccessStatus("microphone") === "denied"
