@@ -95,6 +95,7 @@ export class WorkerBridge {
   private nextTask = 1;
   private stopping = false;
   private exited: Promise<void> = Promise.resolve();
+  private pendingShutdown: Promise<void> | null = null;
   /** Messages dropped in the current session because they failed validation or were stale. */
   readonly dropped = { malformed: 0, invalid: 0, stale: 0 };
 
@@ -163,6 +164,7 @@ export class WorkerBridge {
     const trimmed = text.trim();
     if (!trimmed || trimmed.length > MAX_TEXT_LENGTH) return null;
     if (this.stateValue !== "listening" && this.stateValue !== "working") return null;
+    if (this.stopping) return null; // Shutdown has started; the worker will not read it.
     if (this.active) this.write("cancel", this.active, { reason: "superseded" });
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
@@ -180,8 +182,18 @@ export class WorkerBridge {
     this.write("cancel", taskId, { reason: "stop" });
   }
 
-  /** Send shutdown, wait for the worker to exit, then kill it if it has not. */
-  async shutdown(): Promise<void> {
+  /**
+   * Send shutdown, wait for the worker to exit, then kill it if it has not.
+   * Overlapping calls (two End or Start clicks) share one shutdown.
+   */
+  shutdown(): Promise<void> {
+    this.pendingShutdown ??= this.runShutdown().finally(() => {
+      this.pendingShutdown = null;
+    });
+    return this.pendingShutdown;
+  }
+
+  private async runShutdown(): Promise<void> {
     const child = this.child;
     if (!child) {
       if (this.stateValue === "error") this.setState("idle");
@@ -208,7 +220,8 @@ export class WorkerBridge {
         if (this.child === child) this.child = null;
       }
     }
-    this.setState("idle");
+    // Only end this worker's session; never reset a session that replaced it.
+    if (this.child === null) this.setState("idle");
   }
 
   /** Resolve true if the worker exits within ms, false otherwise. */

@@ -50,13 +50,14 @@ M1 surface:
 | Method | Direction | Issue |
 | --- | --- | --- |
 | `appInfo()` | renderer → main | done |
+| `sessionState()`: the current session state, for a page that reloads while a session runs | renderer → main | done (#9) |
 | `startSession()`, `endSession()`, `stopTask()` | renderer → main | done (#9) |
 | `sendText(text)`: resolves `false` with no session, or empty or over 2,000 characters | renderer → main | done (#9) |
 | `onState(cb)`, `onTranscript(cb)`, `onSpeech(cb)`, `onDiagram(cb)`, `onError(cb)` | main → renderer | done (#9) |
 | `setMuted(muted)` | renderer → main | #12 |
 | `diagramEdited(diagram)` | renderer → main | #15 |
 
-Main answers these only for the bar's own page. Errors reach the renderer as a fixed sentence per error code; the worker's own error text can quote model output, so it goes only to the log.
+Main answers these only for the bar's own page. Errors reach the renderer as a fixed sentence per error code; the worker's own error text can quote model output, so main neither sends it to the renderer nor logs it.
 
 ## Task state in main
 

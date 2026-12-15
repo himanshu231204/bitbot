@@ -55,6 +55,11 @@ export function Bar() {
       ),
       window.bitbot.onError((e) => setNotice(e.message)),
     ];
+    // After a page reload the worker may still be running; ask main where it stands.
+    window.bitbot
+      .sessionState()
+      .then(setState)
+      .catch(() => {});
     return () => offs.forEach((off) => off());
   }, []);
 
@@ -71,13 +76,15 @@ export function Bar() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const request = text.trim();
+    const submitted = text;
+    const request = submitted.trim();
     if (!request) return;
     window.bitbot
       .sendText(request)
       .then((ok) => {
         if (ok) {
-          setText("");
+          // Keep anything typed while the request was on its way.
+          setText((current) => (current === submitted ? "" : current));
           setLastLine("");
           setNotice("");
         } else {

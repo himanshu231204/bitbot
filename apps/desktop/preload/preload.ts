@@ -7,13 +7,14 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { AppInfo, BitBotApi, Unsubscribe } from "../shared/ipc";
+import type { AppInfo, BitBotApi, BridgeState, Unsubscribe } from "../shared/ipc";
 
 const APP_INFO = "bitbot:app-info";
 const START_SESSION = "bitbot:start-session";
 const END_SESSION = "bitbot:end-session";
 const STOP_TASK = "bitbot:stop-task";
 const SEND_TEXT = "bitbot:send-text";
+const SESSION_STATE = "bitbot:session-state";
 
 const STATE = "bitbot:state";
 const TRANSCRIPT = "bitbot:transcript";
@@ -32,6 +33,7 @@ function on<T>(channel: string, cb: (value: T) => void): Unsubscribe {
 
 const api: BitBotApi = {
   appInfo: () => ipcRenderer.invoke(APP_INFO) as Promise<AppInfo>,
+  sessionState: () => ipcRenderer.invoke(SESSION_STATE) as Promise<BridgeState>,
   startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,

@@ -305,6 +305,15 @@ test("a message the bridge builds wrong is logged and not sent, and nothing thro
   assert.equal(seen.sent.filter((m) => m.type === "request").length, 0);
 });
 
+test("once shutdown starts, sendText refuses requests and a second shutdown shares the first", async () => {
+  const { bridge } = await started("hang");
+  const first = bridge.shutdown();
+  assert.equal(bridge.sendText("too late"), null);
+  assert.equal(bridge.shutdown(), first);
+  await first;
+  assert.equal(bridge.state, "idle");
+});
+
 test("sendText refuses empty, too long and non-string input", async () => {
   const { bridge } = await started("flow");
   assert.equal(bridge.sendText("   "), null);
@@ -337,8 +346,13 @@ test("worker command: fake by default with the M1 script, gemini_live on request
   assert.equal(workerCommand("/repo", {}, "win32").command, "python");
 });
 
-// The real worker, fake session. Skipped when Python cannot run bitbot_worker.
-const real = workerCommand(repo);
+// The real worker, fake session with the M1 script, whatever BITBOT_SESSION or
+// BITBOT_FAKE_SCRIPT say. Skipped when Python cannot run bitbot_worker.
+const real = workerCommand(repo, {
+  ...process.env,
+  BITBOT_SESSION: "fake",
+  BITBOT_FAKE_SCRIPT: join(repo, "tests/fixtures/live/diagram-flow.json"),
+});
 const pythonOk =
   spawnSync(real.command, ["-c", "import bitbot_worker, jsonschema"], { cwd: real.cwd }).status ===
   0;

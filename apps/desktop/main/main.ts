@@ -11,7 +11,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { CHANNELS, EVENTS, type AppInfo } from "../shared/ipc";
+import { CHANNELS, EVENTS, type AppInfo, type BridgeState } from "../shared/ipc";
 import { handleSquirrelEvent } from "./squirrel";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
@@ -204,7 +204,10 @@ function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } 
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
     try {
-      bridge ??= createBridge(bar, await loadContracts());
+      // Await first, then assign with no await in between, so two Start clicks
+      // during the first load still share one bridge (and one worker).
+      const validators = await loadContracts();
+      bridge ??= createBridge(bar, validators);
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
       if (bar.isDestroyed()) return;
@@ -218,6 +221,9 @@ function registerIpc(bar: BrowserWindow): { bridge: () => WorkerBridge | null } 
     if (bridge.state === "error") await bridge.shutdown();
     bridge.start();
   });
+  ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
+    fromBar(event) && bridge ? bridge.state : "idle",
+  );
   ipcMain.handle(CHANNELS.endSession, async (event) => {
     if (fromBar(event)) await bridge?.shutdown();
   });

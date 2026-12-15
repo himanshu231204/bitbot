@@ -13,6 +13,7 @@ export const CHANNELS = {
   endSession: "bitbot:end-session",
   stopTask: "bitbot:stop-task",
   sendText: "bitbot:send-text",
+  sessionState: "bitbot:session-state",
 } as const;
 
 /** Main → renderer events. */
@@ -66,6 +67,8 @@ export type Unsubscribe = () => void;
 /** What the preload exposes on `window.bitbot`. */
 export interface BitBotApi {
   appInfo(): Promise<AppInfo>;
+  /** The session state now, for a page that (re)loads while a session runs. */
+  sessionState(): Promise<BridgeState>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;
