@@ -2,7 +2,7 @@
 // Python worker's fake session.
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -250,6 +250,50 @@ test("shutdown does not hang on a worker that survives the kill", async () => {
   assert.ok(Date.now() - t0 < 3000, "shutdown finished");
   if (process.platform !== "win32")
     assert.ok(seen.logs.includes("worker survived the kill; force-killing it"));
+});
+
+test("a worker that shutdown gave up on cannot touch the next session", async () => {
+  const children = [];
+  const spawnFirstUnkillable = (command, args, options) => {
+    const child = spawn(command, args, options);
+    children.push(child);
+    if (children.length === 1) {
+      child.realKill = child.kill.bind(child);
+      child.kill = () => true; // Neither kill takes effect.
+    }
+    return child;
+  };
+  const { bridge, seen, until } = harness("hang", { spawn: spawnFirstUnkillable });
+  bridge.start();
+  await until(() => bridge.state === "listening");
+  await bridge.shutdown();
+  assert.equal(bridge.state, "idle");
+
+  bridge.start();
+  await until(() => bridge.state === "listening");
+  assert.equal(children.length, 2);
+  // The old worker finally exits; its close must not end the new session.
+  const oldClosed = new Promise((r) => children[0].once("close", r));
+  children[0].realKill();
+  await oldClosed;
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(bridge.state, "listening");
+  assert.deepEqual(seen.errors, []);
+});
+
+test("a message the bridge builds wrong is logged and not sent, and nothing throws", async () => {
+  const rejectRequests = {
+    ...contracts,
+    validateMessage: (m) =>
+      m?.type === "request" ? ["/type rejected for this test"] : contracts.validateMessage(m),
+  };
+  const { bridge, seen, until } = harness("flow", { contracts: rejectRequests });
+  bridge.start();
+  await until(() => bridge.state === "listening");
+  assert.doesNotThrow(() => bridge.sendText("Mic se model tak ka flow draw karo"));
+  assert.ok(seen.logs.some((l) => l.startsWith("not sent: bridge built an invalid request")));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(seen.sent.filter((m) => m.type === "request").length, 0);
 });
 
 test("sendText refuses empty, too long and non-string input", async () => {

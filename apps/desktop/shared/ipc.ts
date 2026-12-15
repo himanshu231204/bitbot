@@ -24,6 +24,9 @@ export const EVENTS = {
   error: "bitbot:error",
 } as const;
 
+/** Longest typed request, in characters. Main and the bar both enforce it. */
+export const MAX_TEXT_LENGTH = 2000;
+
 export interface AppInfo {
   name: string;
   version: string;

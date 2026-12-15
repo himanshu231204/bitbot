@@ -13,13 +13,16 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createInterface } from "node:readline";
 
-import type {
-  BridgeError,
-  BridgeState,
-  DiagramEvent,
-  TextEvent,
-  TranscriptEvent,
+import {
+  MAX_TEXT_LENGTH,
+  type BridgeError,
+  type BridgeState,
+  type DiagramEvent,
+  type TextEvent,
+  type TranscriptEvent,
 } from "../shared/ipc";
+
+export { MAX_TEXT_LENGTH };
 
 export const PROTOCOL_VERSION = 0;
 
@@ -81,8 +84,6 @@ const FROM_WORKER = new Set([
   "error",
 ]);
 
-export const MAX_TEXT_LENGTH = 2000;
-
 export class WorkerBridge {
   private child: ChildProcess | null = null;
   private stateValue: BridgeState = "idle";
@@ -119,7 +120,10 @@ export class WorkerBridge {
     this.child = child;
     this.exited = new Promise((resolve) => child.once("close", () => resolve()));
 
-    createInterface({ input: child.stdout! }).on("line", (line) => this.onLine(line));
+    // A worker that shutdown gave up on must not speak for a newer session.
+    createInterface({ input: child.stdout! }).on("line", (line) => {
+      if (this.child === child) this.onLine(line);
+    });
     createInterface({ input: child.stderr! }).on("line", (line) => this.log(`worker: ${line}`));
     child.stdin!.on("error", () => {
       // The worker is gone; the close handler reports it.
@@ -132,7 +136,8 @@ export class WorkerBridge {
       );
     });
     child.once("close", (code, signal) => {
-      if (this.child === child) this.child = null;
+      if (this.child !== child) return; // Shutdown gave up on it; a newer session may be running.
+      this.child = null;
       if (this.stopping) {
         // A failed session stays in "error" until the user starts again.
         if (this.stateValue !== "error") this.setState("idle");
@@ -337,8 +342,12 @@ export class WorkerBridge {
   private write(type: string, taskId: string | null, payload: Record<string, unknown>): void {
     const message: Message = { protocol_version: PROTOCOL_VERSION, type, task_id: taskId, payload };
     const problems = this.options.contracts.validateMessage(message);
-    if (problems.length)
-      throw new Error(`bridge built an invalid ${type} message: ${problems.join("; ")}`);
+    if (problems.length) {
+      // A bug in the bridge, not worker input. A throw here can come from a stdout
+      // handler (onDiagram) and crash main, so log it and send nothing.
+      this.log(`not sent: bridge built an invalid ${type} message: ${problems.join("; ")}`);
+      return;
+    }
     const stdin = this.child?.stdin;
     if (stdin && !stdin.destroyed && stdin.writable) stdin.write(`${JSON.stringify(message)}\n`);
   }

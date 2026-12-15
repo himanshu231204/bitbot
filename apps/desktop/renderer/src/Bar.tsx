@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Mic, Play, Power, Send, Square } from "lucide-react";
-import type { BitBotApi, BridgeState } from "../../shared/ipc";
+import { MAX_TEXT_LENGTH, type BitBotApi, type BridgeState } from "../../shared/ipc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import logo from "../../../../assets/icons/bitbot-64.png";
@@ -142,7 +142,7 @@ export function Bar() {
         <Input
           id="ask-text"
           placeholder={running ? "Type a request" : "Start a session to type a request"}
-          maxLength={2000}
+          maxLength={MAX_TEXT_LENGTH}
           value={text}
           onChange={(e) => setText(e.target.value)}
           disabled={!running}
