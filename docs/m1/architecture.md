@@ -81,7 +81,7 @@ stateDiagram-v2
 
 - Stop marks the task invalid locally first, then sends `cancel`. It does not wait for `cancel_ack`.
 - A `diagram_proposal` is checked against the diagram schema and the active task. Main answers with `tool_result` (`ok: false` and a reason when it rejects it), and only then sends the diagram to the renderer.
-- `AUDIO_OUT` records on the media channel are tagged with a task ID and dropped the same way.
+- `AUDIO_OUT` records on the media channel are tagged with a task ID and dropped the same way, with one difference: speech from the task that just completed still plays until Stop, a newer request or the end of the session, because its last chunks can arrive on the media socket after `complete` arrives on stdout. Speech from a stopped or replaced task never plays. `WorkerBridge.canPlay(taskId)` answers this for the media client.
 
 ## Worker lifecycle
 
@@ -98,7 +98,7 @@ The packaged app does not bundle the worker yet, so `npm run make` builds an app
 
 - Main validates every line with `validateMessage`, drops lines that are not JSON or fail the schema, and drops message types only the desktop may send. It also checks every message it writes.
 - Main starts the worker with `python -m bitbot_worker --session gemini_live`. In tests and in development without a key, use the fake session, which needs a script: `python -m bitbot_worker --session fake --script ../../tests/fixtures/live/diagram-flow.json`, run from `workers/agent` like every worker command. Stdout is protocol only; stderr goes to the log.
-- Main waits for `ready`. If `ready.media` is present it connects to the media channel (see [media-channel.md](media-channel.md)).
+- Main waits for `ready`. If `ready.media` is present it connects to the media channel with `main/media-client.ts` (see [media-channel.md](media-channel.md)). If that channel closes while the session runs, main ends the session with a recoverable error.
 - A worker crash ends the session and shows a recoverable error in the bar. Main does not restart it in a loop; the user starts a new session.
 - On quit, main sends `shutdown`, waits up to 2 seconds, then kills the process. If the process is still running 2 seconds after the kill, main sends SIGKILL and stops waiting for it, so a stuck worker never blocks quitting or a new session, and nothing it sends later reaches that session.
 

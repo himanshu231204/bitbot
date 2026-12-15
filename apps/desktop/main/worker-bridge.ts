@@ -92,6 +92,8 @@ export class WorkerBridge {
   private child: ChildProcess | null = null;
   private stateValue: BridgeState = "idle";
   private active: string | null = null;
+  /** The task that last completed, whose speech may still be arriving; cleared by Stop or a new task. */
+  private finished: string | null = null;
   private nextTask = 1;
   private stopping = false;
   private exited: Promise<void> = Promise.resolve();
@@ -109,11 +111,39 @@ export class WorkerBridge {
     return this.active;
   }
 
+  /**
+   * Whether speech tagged with this task may play now: the active task, or the
+   * task that just completed until Stop, a newer request or the end of the
+   * session. A completed task's last speech can arrive on the media channel
+   * after its `complete` arrives on stdout, because they travel on different
+   * pipes; a stopped or replaced task never plays.
+   */
+  canPlay(taskId: string): boolean {
+    if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
+      return false;
+    return taskId !== "" && (taskId === this.active || taskId === this.finished);
+  }
+
+  /**
+   * The media channel closed while the session was running. The worker takes
+   * no new media connection after that, so end the session with a recoverable
+   * error. Does nothing while shutting down or once the session has ended.
+   */
+  mediaLost(): void {
+    if (!this.child || this.stopping || this.stateValue === "error") return;
+    this.log("media channel lost; ending the session");
+    this.fail(
+      "session_failed",
+      "BitBot lost its audio and screen link to the worker. Start a new session to continue.",
+    );
+  }
+
   /** Start the worker. Does nothing if a session is already starting or running. */
   start(): void {
     if (this.child) return;
     this.stopping = false;
     this.active = null;
+    this.finished = null;
     Object.assign(this.dropped, { malformed: 0, invalid: 0, stale: 0 });
     this.setState("starting");
     const spawn = this.options.spawn ?? nodeSpawn;
@@ -166,6 +196,8 @@ export class WorkerBridge {
     if (this.stateValue !== "listening" && this.stateValue !== "working") return null;
     if (this.stopping) return null; // Shutdown has started; the worker will not read it.
     if (this.active) this.write("cancel", this.active, { reason: "superseded" });
+    // A new request also silences the last completed task's speech that is still arriving.
+    this.finished = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
     this.setState("working");
@@ -175,6 +207,8 @@ export class WorkerBridge {
 
   /** Stop the active task. It is invalid at once; main does not wait for cancel_ack. */
   stopTask(): void {
+    // Stop also silences the last completed task's speech that is still arriving.
+    this.finished = null;
     const taskId = this.active;
     if (!taskId) return;
     this.active = null;
@@ -201,6 +235,7 @@ export class WorkerBridge {
     }
     this.stopping = true;
     this.active = null;
+    this.finished = null;
     this.write("shutdown", null, {});
     child.stdin?.end();
     const timeout = this.shutdownTimeout;
@@ -298,6 +333,7 @@ export class WorkerBridge {
       case "interrupted":
         return; // Playback flushing belongs to the media client (#10).
       case "complete":
+        this.finished = taskId;
         this.active = null;
         this.setState("listening");
         return;
@@ -306,6 +342,7 @@ export class WorkerBridge {
 
   private onDiagram(taskId: string, p: Record<string, unknown>): void {
     const callId = p.call_id as string;
+    const basedOnFrameId = p.based_on_frame_id as string | null;
     const diagram = p.diagram as Diagram;
     const problems = this.options.contracts.diagramProblems(diagram);
     if (problems.length) {
@@ -319,7 +356,7 @@ export class WorkerBridge {
       return;
     }
     this.write("tool_result", taskId, { call_id: callId, ok: true });
-    this.options.events.diagram?.({ taskId, diagram });
+    this.options.events.diagram?.({ taskId, basedOnFrameId, diagram });
   }
 
   private onError(msg: Message): void {
@@ -348,6 +385,7 @@ export class WorkerBridge {
 
   private fail(code: BridgeError["code"], message: string): void {
     this.active = null;
+    this.finished = null;
     this.setState("error");
     this.options.events.error?.({ code, message, recoverable: true });
     const child = this.child;
