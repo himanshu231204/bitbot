@@ -6,9 +6,9 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Re
 
 ## Where things stand
 
-BitBot is early. The [README](README.md) holds the product decisions, and [docs/skydive-parity.md](docs/skydive-parity.md) holds the longer architecture plan. What exists: the v0 message contract, and a Python worker that runs either against a scripted fake session or against Gemini Live through Google ADK, with a loopback media channel for frames and audio. The Electron app is a scaffold (see [docs/m1](docs/m1/README.md)), and the Gemini Live path has not been run against the real service.
+BitBot is early. [docs/design.md](docs/design.md) holds the product decisions, and [docs/skydive-parity.md](docs/skydive-parity.md) holds the longer architecture plan. What exists: the v0 message contract, and a Python worker that runs either against a scripted fake session or against Gemini Live through Google ADK, with a loopback media channel for frames and audio. The Electron app is a scaffold (see [docs/m1](docs/m1/README.md)), and the Gemini Live path has not been run against the real service.
 
-The [roadmap](ROADMAP.md) lists every planned piece of work as a GitHub issue, grouped into milestones. Pick an issue from the current milestone, comment `/claim` on it to take it, and read the [implementation handoff](README.md#implementation-handoff) for the first milestone's acceptance cases.
+The [roadmap](ROADMAP.md) lists every planned piece of work as a GitHub issue, grouped into milestones. Pick an issue from the current milestone, comment `/claim` on it to take it, and read the [implementation handoff](docs/design.md#implementation-handoff) for the first milestone's acceptance cases.
 
 ## Repository layout
 
@@ -82,7 +82,7 @@ These come from [AGENTS.md](AGENTS.md) and apply to people and AI agents alike.
 - **Contracts first.** Change `packages/contracts/schema` in the same PR as any code that sends a new message, and add fixtures that both the Node and Python tests check.
 - **No private data.** Use synthetic inputs in tests. Never commit recordings, screenshots of real accounts, API keys, tokens or `.env` files.
 - **Targets are not measurements.** Keep measured latency separate from design targets, and say which machine and network produced a number.
-- **Keep the docs true.** Update the README, or the relevant folder README, when an interface or product decision changes.
+- **Keep the docs true.** Update [docs/design.md](docs/design.md), the README or the relevant folder README when an interface or product decision changes.
 
 ## Branches and commits
 

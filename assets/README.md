@@ -12,6 +12,8 @@ Shared BitBot artwork.
 | `make_social_preview.py` | Regenerates `social-preview.png` from the logo |
 | `readme-header.svg` | Centred header at the top of the main README (mascot, name and tagline; text as outlines, mascot embedded, no external files) |
 | `make_readme_header.py` | Regenerates `readme-header.svg` from the logo |
+| `architecture.svg` | The "How BitBot fits together" diagram in the main README (solid boxes are built, dashed are planned) |
+| `make_architecture.py` | Regenerates `architecture.svg`; standard library only |
 
 To regenerate the icons after changing the logo:
 
@@ -39,3 +41,9 @@ python assets/make_readme_header.py
 ```
 
 It needs the [Inter](https://rsms.me/inter/) font installed and falls back to DejaVu Sans. The text is turned into outlines, so the SVG looks the same in every browser.
+
+To regenerate the README architecture diagram (`architecture.svg`) after changing it:
+
+```bash
+python assets/make_architecture.py
+```

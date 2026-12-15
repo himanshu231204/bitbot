@@ -1,7 +1,7 @@
 """Contract smoke tests for the Python worker side.
 
 Uses only the standard library so CI needs no install. Both runtimes check the
-same fixtures, as the README handoff asks.
+same fixtures, as the implementation handoff in docs/design.md asks.
 """
 
 import json
