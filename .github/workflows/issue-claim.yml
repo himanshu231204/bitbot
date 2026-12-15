@@ -1,0 +1,107 @@
+# Lets contributors take an issue without waiting for a maintainer.
+#   /claim            assign the issue to yourself, if nobody holds it
+#   /release          give back an issue you hold
+#   /assign @login    maintainers only: assign someone else
+# The decision logic lives in .github/scripts/issue-claim.mjs (tested in
+# tests/repo/issue-claim.test.mjs). This workflow only reads the comment and
+# applies the result, using the copy of the script on the default branch.
+name: Issue claim
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: issue-claim-${{ github.event.issue.number }}
+  cancel-in-progress: false
+  # Keep every pending command (up to 100) instead of replacing the waiting one.
+  queue: max
+
+jobs:
+  claim:
+    name: Handle /claim, /release and /assign
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.comment.user.type != 'Bot' &&
+      contains(github.event.comment.body, '/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/issue-claim.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { pathToFileURL } = require("node:url");
+            const path = `${process.env.GITHUB_WORKSPACE}/.github/scripts/issue-claim.mjs`;
+            const { planCommand } = await import(pathToFileURL(path).href);
+
+            const { issue, comment } = context.payload;
+            const commenter = comment.user.login;
+            const ref = { ...context.repo, issue_number: issue.number };
+
+            let isMaintainer = false;
+            if (/^\s*\/assign\b/i.test(comment.body)) {
+              try {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                  ...context.repo,
+                  username: commenter,
+                });
+                isMaintainer = ["admin", "maintain", "write"].includes(data.role_name);
+              } catch (error) {
+                core.warning(`Could not read the commenter's permission: ${error.message}`);
+                await github.rest.issues.createComment({
+                  ...ref,
+                  body: "I couldn't check your permission just now. Please try `/assign` again.",
+                });
+                return;
+              }
+            }
+
+            // Plan from the issue as it is now, not as it was when the comment was made,
+            // so two quick /claim comments can't both succeed.
+            const { data: current } = await github.rest.issues.get(ref);
+            const plan = planCommand({
+              body: comment.body,
+              commenter,
+              commenterType: comment.user.type,
+              isPullRequest: Boolean(current.pull_request),
+              state: current.state,
+              assignees: (current.assignees || []).map((a) => a.login),
+              isMaintainer,
+            });
+            if (!plan) return;
+
+            let message = plan.comment;
+            try {
+              if (plan.assign.length) {
+                const { data } = await github.rest.issues.addAssignees({
+                  ...ref,
+                  assignees: plan.assign,
+                });
+                // GitHub skips people it cannot assign instead of failing.
+                const now = (data.assignees || []).map((a) => a.login.toLowerCase());
+                const missed = plan.assign.filter((l) => !now.includes(l.toLowerCase()));
+                if (missed.length) throw new Error(`not assignable: ${missed.join(", ")}`);
+              }
+            } catch (error) {
+              core.warning(`Could not add assignees: ${error.message}`);
+              message = "I couldn't assign this issue. The person may need to comment here first.";
+            }
+            try {
+              if (plan.unassign.length) {
+                await github.rest.issues.removeAssignees({ ...ref, assignees: plan.unassign });
+              }
+            } catch (error) {
+              core.warning(`Could not remove assignees: ${error.message}`);
+              message = "I couldn't release this issue just now. Please try `/release` again.";
+            }
+            await github.rest.issues.createComment({ ...ref, body: message });

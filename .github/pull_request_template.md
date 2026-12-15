@@ -25,7 +25,7 @@ cd workers/agent && python -m unittest discover -s tests -t .
 
 ## Open Code Review
 
-<!-- Required. Run `npm run review` (or `npm run review -- --delegate`) on your branch and paste the block it prints below, replacing the placeholder. CI fails until this is filled in. See CONTRIBUTING.md. -->
+<!-- Required. Run `npm run review` (or `npm run review -- --delegate`) on your branch and paste the block it prints below, replacing the placeholder. CI fails until this is filled in. Optional until you have a commit in BitBot (usually your first merged pull request), and on pull requests labelled `good first issue`. See CONTRIBUTING.md. -->
 
 - [ ] I ran Open Code Review on this branch and dealt with its findings
 

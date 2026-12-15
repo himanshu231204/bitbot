@@ -64,3 +64,22 @@ export function checkBody(body) {
   if (mode && !/^<.*>$/.test(mode) && !/^(native|delegate)\b/.test(mode)) problems.push('"Mode" must be native or delegate.');
   return problems;
 }
+
+// Until an author has a commit in the repository, and on any pull request a
+// maintainer labels `good first issue`, the local review is optional: setting
+// up OCR is too much for a first change. GitHub reports authors with no commits
+// in the repository as FIRST_TIME_CONTRIBUTOR (or FIRST_TIMER on GitHub as a
+// whole). Returns why it is exempt, or null when the summary is required.
+export const EXEMPT_ASSOCIATIONS = ["FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR"];
+export const EXEMPT_LABEL = "good first issue";
+
+export function exemptReason(pullRequest) {
+  if (EXEMPT_ASSOCIATIONS.includes(pullRequest?.author_association)) {
+    return "The author has no commit in this repository yet, so the local review is optional.";
+  }
+  const labels = (pullRequest?.labels || []).map((l) => String(l?.name || "").toLowerCase());
+  if (labels.includes(EXEMPT_LABEL)) {
+    return `The pull request is labelled "${EXEMPT_LABEL}", so the local review is optional.`;
+  }
+  return null;
+}

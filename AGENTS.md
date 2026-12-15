@@ -1,6 +1,6 @@
 # Working on BitBot Desktop
 
-Read the [README](README.md) for product decisions and the [implementation handoff](README.md#implementation-handoff) for the first change. Use the same milestone and acceptance cases across Claude and Codex sessions.
+Read the [design notes](docs/design.md) for product decisions and the [implementation handoff](docs/design.md#implementation-handoff) for the first change. Use the same milestone and acceptance cases across Claude and Codex sessions.
 
 Keep Electron main responsible for authorization, cancellation and desktop dispatch. Treat worker output as a proposal. Validate it against the active task and target before applying it. Put synthetic inputs in tests and keep private recordings, account data and credentials out of the repository.
 
@@ -20,7 +20,7 @@ The rules in this file and in [CONTRIBUTING.md](CONTRIBUTING.md) come first wher
 
 ## Code review before every PR
 
-Run [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) on your branch before you open or update a pull request. It is required, and CI fails a PR whose description lacks the summary. Full details are in [CONTRIBUTING.md](CONTRIBUTING.md#code-review-before-you-open-a-pr).
+Run [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) on your branch before you open or update a pull request. It is required, and CI fails a PR whose description lacks the summary. The only exceptions are pull requests from an author GitHub marks as `FIRST_TIME_CONTRIBUTOR` or `FIRST_TIMER` (no commit in the repository yet) and pull requests a maintainer labels `good first issue`. Full details are in [CONTRIBUTING.md](CONTRIBUTING.md#code-review-before-you-open-a-pr).
 
 1. Install the CLI once:
    ```bash
