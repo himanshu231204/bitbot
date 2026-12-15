@@ -6,6 +6,18 @@ Keep Electron main responsible for authorization, cancellation and desktop dispa
 
 In each implementation PR, give the exact setup and test commands, report what ran and on which OS, and identify any remaining hardware checks. Keep measured latency separate from targets. Update the README when an interface or product decision changes.
 
+## Working method: Superpowers skills
+
+Use the [Superpowers](https://github.com/obra/superpowers) skills in [`.claude/skills`](.claude/skills/README.md) for every change. Claude Code finds them on its own; other agents (Codex and others) should open the skill's `SKILL.md` and follow it.
+
+- Start each session with `using-superpowers`, and check for a skill that fits before you act.
+- New feature or behaviour change: `brainstorming` to agree on the design, then `writing-plans`, then `executing-plans` or `subagent-driven-development`.
+- Write the code with `test-driven-development`: a failing test first, then the code.
+- A bug, failing test or odd behaviour: `systematic-debugging` before proposing a fix.
+- Before you say work is done or open a PR: `verification-before-completion`, then `requesting-code-review`. Act on feedback with `receiving-code-review`.
+
+The rules in this file and in [CONTRIBUTING.md](CONTRIBUTING.md) come first where a skill differs, including the Open Code Review step below. The skills refer to each other as `superpowers:<name>`; that means the skill of the same name in `.claude/skills`.
+
 ## Code review before every PR
 
 Run [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) on your branch before you open or update a pull request. It is required, and CI fails a PR whose description lacks the summary. Full details are in [CONTRIBUTING.md](CONTRIBUTING.md#code-review-before-you-open-a-pr).
