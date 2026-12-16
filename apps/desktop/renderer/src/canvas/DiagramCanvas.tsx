@@ -76,15 +76,16 @@ function Box({ id, data }: NodeProps<BoxNode>) {
     // Keep Enter, Escape and the arrow keys inside the text box: Escape must
     // not count toward the bar's double-Escape Stop, nor the arrows move nodes.
     event.stopPropagation();
-    if (event.key === "Enter") {
-      event.preventDefault();
-      settled.current = true;
-      commit(id, draft);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      settled.current = true;
-      cancel();
-    }
+    // Enter and Escape belong to the input method while it is composing text.
+    if (event.nativeEvent.isComposing) return;
+    if (event.key !== "Enter" && event.key !== "Escape") return;
+    event.preventDefault();
+    settled.current = true;
+    // Give focus back to the box, so the arrow keys and F2 keep working.
+    const box = event.currentTarget.closest<HTMLElement>(".react-flow__node");
+    if (event.key === "Enter") commit(id, draft);
+    else cancel();
+    box?.focus();
   };
 
   // Clicking away keeps the new name, like Enter.

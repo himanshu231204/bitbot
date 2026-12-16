@@ -169,3 +169,23 @@ test("a new diagram replaces the canvas even without a new key", async () => {
   // The earlier move does not carry over to the new diagram.
   expect(nodeEl(container, "mic").style.transform).toMatch(/translate\(0px, ?0px\)/);
 });
+
+test("Enter while an input method is composing does not end the rename", async () => {
+  await drawn();
+  fireEvent.doubleClick(screen.getByText("Model"));
+  const input = screen.getByRole("textbox", { name: "Box name" });
+  fireEvent.change(input, { target: { value: "मॉडल" } });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(screen.getByRole("textbox", { name: "Box name" })).toBeInTheDocument();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.getByText("मॉडल")).toBeInTheDocument();
+});
+
+test("after F2 and Enter the box has focus again, so the arrow keys still move it", async () => {
+  const { container } = await drawn();
+  const mic = nodeEl(container, "mic");
+  mic.focus();
+  fireEvent.keyDown(mic, { key: "F2" });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Box name" }), { key: "Enter" });
+  expect(document.activeElement).toBe(nodeEl(container, "mic"));
+});

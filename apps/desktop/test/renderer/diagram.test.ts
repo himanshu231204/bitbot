@@ -82,6 +82,12 @@ test("an empty name leaves the box as it was; a long one is cut", () => {
   expect(long[0]?.data.label).toHaveLength(MAX_LABEL_LENGTH);
 });
 
+test("an unedited name is kept whole, even past the length limit", () => {
+  const long = "y".repeat(MAX_LABEL_LENGTH + 10);
+  const { nodes } = toCanvas({ nodes: [{ id: "a", label: long }], edges: [] });
+  expect(renameNode(nodes, "a", long)).toBe(nodes);
+});
+
 test("Hindi and Hinglish labels pass through unchanged", () => {
   const hindi: Diagram = {
     nodes: [
