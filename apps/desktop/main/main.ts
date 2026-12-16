@@ -326,6 +326,20 @@ async function captureWindowsDesktop() {
   }
 }
 
+/** The bar's size once it shows a diagram: room for the canvas under the controls. */
+const CANVAS_WINDOW = { width: 720, height: 640 } as const;
+
+/**
+ * The canvas is a panel in the bar (docs/m1/ui-spec.md), so grow the bar when
+ * the first diagram arrives. Never shrink it: the user may have made it bigger.
+ */
+function showCanvas(bar: BrowserWindow): void {
+  if (bar.isDestroyed() || bar.isMaximized() || bar.isFullScreen()) return;
+  const [width = 0, height = 0] = bar.getSize();
+  if (width >= CANVAS_WINDOW.width && height >= CANVAS_WINDOW.height) return;
+  bar.setSize(Math.max(width, CANVAS_WINDOW.width), Math.max(height, CANVAS_WINDOW.height));
+}
+
 function createBridge(
   bar: BrowserWindow,
   validators: Contracts,
@@ -429,7 +443,10 @@ function createBridge(
       },
       transcript: (event) => send(EVENTS.transcript, event),
       speech: (event) => send(EVENTS.speech, event),
-      diagram: (event) => send(EVENTS.diagram, event),
+      diagram: (event) => {
+        showCanvas(bar);
+        send(EVENTS.diagram, event);
+      },
       error: (error) => send(EVENTS.error, error),
       completed: () => capture?.refresh(),
       ending: closeMedia,

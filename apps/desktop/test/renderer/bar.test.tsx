@@ -39,6 +39,8 @@ let onMicStatusCb: ((s: { state: string; to: string }) => void) | null;
 let onScreenSharingCb: ((s: string | null) => void) | null;
 let onTranscriptCb: ((e: any) => void) | null;
 let onSpeechAudioCb: ((e: any) => void) | null;
+let onDiagramCb: ((e: any) => void) | null;
+let onErrorCb: ((e: any) => void) | null;
 
 function makeBitbot(): BitBot {
   return {
@@ -74,8 +76,14 @@ function makeBitbot(): BitBot {
       onSpeechAudioCb = cb;
       return vi.fn();
     }),
-    onDiagram: vi.fn(() => vi.fn()),
-    onError: vi.fn(() => vi.fn()),
+    onDiagram: vi.fn((cb) => {
+      onDiagramCb = cb;
+      return vi.fn();
+    }),
+    onError: vi.fn((cb) => {
+      onErrorCb = cb;
+      return vi.fn();
+    }),
   };
 }
 
@@ -84,6 +92,8 @@ const actMic = (s: { state: string; to: string }) => act(() => onMicStatusCb!(s)
 const actSharing = (s: string | null) => act(() => onScreenSharingCb!(s));
 const actTranscript = (e: any) => act(() => onTranscriptCb!(e));
 const actSpeechAudio = (e: any) => act(() => onSpeechAudioCb!(e));
+const actDiagram = (e: any) => act(() => onDiagramCb!(e));
+const actError = (e: any) => act(() => onErrorCb!(e));
 
 beforeEach(() => {
   bitbot = makeBitbot();
@@ -92,6 +102,8 @@ beforeEach(() => {
   onScreenSharingCb = null;
   onTranscriptCb = null;
   onSpeechAudioCb = null;
+  onDiagramCb = null;
+  onErrorCb = null;
   (window as any).bitbot = bitbot;
   vi.spyOn(performance, "now").mockImplementation(() => 0);
 });
@@ -296,4 +308,61 @@ test("Ctrl+M does nothing while the mic is off", () => {
   render(<Bar />);
   fireEvent.keyDown(window, { key: "m", ctrlKey: true });
   expect(bitbot.setMuted).not.toHaveBeenCalled();
+});
+
+// Canvas (#15). Main sends only diagrams it checked for the active task.
+const twoBoxes = (taskId: string, first: string, second: string) => ({
+  taskId,
+  basedOnFrameId: null,
+  diagram: {
+    nodes: [
+      { id: "a", label: first },
+      { id: "b", label: second },
+    ],
+    edges: [{ from: "a", to: "b" }],
+  },
+});
+
+test("Canvas: a diagram opens the canvas", () => {
+  render(<Bar />);
+  expect(screen.queryByRole("region", { name: "Diagram" })).not.toBeInTheDocument();
+  actState("working");
+  actDiagram(twoBoxes("t-1", "Mic", "Model"));
+  const canvas = screen.getByRole("region", { name: "Diagram" });
+  expect(canvas).toHaveTextContent("Mic");
+  expect(canvas).toHaveTextContent("Model");
+});
+
+test("Canvas: a newer diagram for the same task replaces the old one", () => {
+  render(<Bar />);
+  actState("working");
+  actDiagram(twoBoxes("t-1", "Mic", "Model"));
+  actDiagram(twoBoxes("t-1", "Mic", "Ollama"));
+  const canvas = screen.getByRole("region", { name: "Diagram" });
+  expect(canvas).toHaveTextContent("Ollama");
+  expect(canvas).not.toHaveTextContent("Model");
+  expect(screen.getAllByRole("region", { name: "Diagram" })).toHaveLength(1);
+});
+
+test("Canvas: an invalid diagram shows a recoverable error and the previous diagram stays", () => {
+  render(<Bar />);
+  actState("working");
+  actDiagram(twoBoxes("t-1", "Mic", "Model"));
+  actError({
+    code: "invalid_diagram",
+    message: "BitBot proposed a diagram with a broken arrow, so it was not drawn.",
+    recoverable: true,
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent(/broken arrow/);
+  expect(screen.getByRole("region", { name: "Diagram" })).toHaveTextContent("Model");
+});
+
+test("Canvas: cleared when a new session starts", () => {
+  render(<Bar />);
+  actState("working");
+  actDiagram(twoBoxes("t-1", "Mic", "Model"));
+  actState("idle");
+  expect(screen.getByRole("region", { name: "Diagram" })).toBeInTheDocument();
+  actState("starting");
+  expect(screen.queryByRole("region", { name: "Diagram" })).not.toBeInTheDocument();
 });

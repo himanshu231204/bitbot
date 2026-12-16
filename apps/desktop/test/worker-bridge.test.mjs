@@ -529,3 +529,32 @@ test(
     assert.equal(bridge.state, "idle");
   },
 );
+
+test(
+  'the Python fake session\'s "broken diagram" is refused: a recoverable error, nothing drawn, and the worker goes on',
+  { skip: !pythonOk && "Python worker not importable" },
+  async () => {
+    const { bridge, seen, until } = harness("unused", {
+      ...real,
+      env: workerEnv(),
+      shutdownTimeoutMs: 3000,
+    });
+    bridge.start();
+    await until(() => bridge.state === "listening", 15000);
+    bridge.sendText("Draw a broken diagram");
+    // The worker checks the diagram itself, tells the model (tool_result ok
+    // false, see workers/agent/tests/test_worker.py) and reports it; the task
+    // still completes with the model's spoken answer.
+    await until(() => bridge.state === "listening" && seen.errors.length === 1, 15000);
+    assert.deepEqual(
+      seen.errors.map((e) => [e.code, e.recoverable]),
+      [["invalid_diagram", true]],
+    );
+    assert.equal(seen.diagrams.length, 0);
+    assert.ok(seen.speech.some((s) => /broken arrow/.test(s.text)));
+    // The session is still usable: the next request draws the M1 diagram.
+    bridge.sendText("Mic se model tak ka flow draw karo");
+    await until(() => bridge.state === "listening" && seen.diagrams.length === 1, 15000);
+    await bridge.shutdown();
+  },
+);
