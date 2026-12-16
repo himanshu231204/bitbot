@@ -4,6 +4,7 @@ import {
   MAX_TEXT_LENGTH,
   type BitBotApi,
   type BridgeState,
+  type DiagramEvent,
   type MicStatus,
   type ScreenSharing,
   type TranscriptEvent,
@@ -12,6 +13,7 @@ import { sharingLine } from "../../shared/sharing";
 import { startCapture } from "./mic/capture";
 import { startPlayback } from "./speech/playback";
 import { addTranscriptEvent, Transcript } from "./transcript";
+import { DiagramCanvas } from "./canvas/DiagramCanvas";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import logo from "../../../../assets/icons/bitbot-64.png";
@@ -41,6 +43,8 @@ export function Bar() {
   const [lastLine, setLastLine] = useState("");
   const [text, setText] = useState("");
   const [transcriptEvents, setTranscriptEvents] = useState<TranscriptEvent[]>([]);
+  // The diagram on the canvas, and a count that gives each new one a fresh canvas.
+  const [diagram, setDiagram] = useState<{ event: DiagramEvent; version: number } | null>(null);
   const [about, setAbout] = useState("");
   const [bridgeOk, setBridgeOk] = useState(true);
   const [mic, setMic] = useState<MicStatus>({ state: "off", to: "local" });
@@ -66,6 +70,7 @@ export function Bar() {
         if (s === "starting") {
           setNotice("");
           setTranscriptEvents([]);
+          setDiagram(null);
         }
       }),
       window.bitbot.onMicStatus((value) => {
@@ -82,11 +87,15 @@ export function Bar() {
         if (e.role === "model" && e.final) setLastLine(e.text);
       }),
       window.bitbot.onSpeech((e) => setLastLine(e.text)),
-      window.bitbot.onDiagram((e) =>
+      // Main sends only diagrams it checked for the active task, so the newest
+      // one replaces the canvas. An invalid one never arrives: main reports it
+      // as an error instead, and the previous diagram stays.
+      window.bitbot.onDiagram((e) => {
+        setDiagram((current) => ({ event: e, version: (current?.version ?? 0) + 1 }));
         setNotice(
           `Diagram ready: ${e.diagram.nodes.length} boxes, ${e.diagram.edges.length} arrows`,
-        ),
-      ),
+        );
+      }),
       window.bitbot.onError((e) => setNotice(e.message)),
     ];
     // After a page reload the worker may still be running; ask main where it stands.
@@ -308,6 +317,8 @@ export function Bar() {
       </form>
 
       <Transcript events={transcriptEvents} />
+
+      {diagram && <DiagramCanvas key={diagram.version} diagram={diagram.event.diagram} />}
 
       <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
         {lastLine}

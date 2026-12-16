@@ -1,7 +1,11 @@
 /* BitBot bar. Tailwind v4 + shadcn/ui tokens, set to the mascot's colours.
  * See docs/m1/ui-spec.md. Change tokens here, not in components. */
+/* React Flow 13 puts its styles in the "xyflow" layer; order it between
+ * Tailwind's base and components so our canvas styles win. */
+@layer theme, base, xyflow, components, utilities;
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@xyflow/react/dist/style.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -75,6 +79,33 @@
   /* A partial transcript line is still being heard: dim it (ui-spec). */
   .transcript__partial {
     @apply text-muted-foreground italic;
+  }
+
+  /* The diagram canvas (#15): black panel, rounded boxes, mint when selected. */
+  .diagram-canvas .react-flow {
+    --xy-background-color: var(--card);
+    --xy-edge-stroke: var(--muted-foreground);
+    --xy-edge-label-background-color: var(--card);
+    --xy-edge-label-color: var(--foreground);
+    --xy-attribution-background-color: transparent;
+  }
+  .diagram-node {
+    @apply flex h-12 w-40 items-center justify-center rounded-lg border border-input bg-secondary px-3 text-sm text-foreground;
+  }
+  .react-flow__node.selected .diagram-node,
+  .react-flow__node:focus-visible .diagram-node {
+    @apply border-primary;
+  }
+  /* Hindi and Hinglish labels wrap on spaces and keep their combining marks. */
+  .diagram-node__label {
+    @apply line-clamp-2 text-center break-words;
+  }
+  .diagram-node__input {
+    @apply w-full rounded-sm border border-ring bg-background px-1 text-sm text-foreground outline-none;
+  }
+  /* Arrows cannot be drawn by hand yet, so hide the connection points. */
+  .diagram-node .react-flow__handle {
+    @apply invisible;
   }
 }
 

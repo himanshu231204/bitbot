@@ -36,14 +36,15 @@ Rules:
 
 ## The canvas
 
-Opens next to the bar when a `diagram` arrives, in its own window or a panel (implementer's choice, note it in the PR). Build it with React Flow (`@xyflow/react`), which handles dragging and keeps edges attached.
+Opens as a panel under the bar's controls when a `diagram` arrives; main grows the bar window to 720 × 640 the first time (never smaller than the user made it). Built with React Flow (`@xyflow/react`), which handles dragging and keeps edges attached. Code: `apps/desktop/renderer/src/canvas/`.
 
 - Nodes are rounded boxes with a label; edges are arrows. The v0 diagram schema has no node positions (only `id` and `label`), so the canvas lays nodes out itself, left to right in input order, and keeps the user's moves locally. Sending positions to the model and back needs a schema change in `diagram.v0.schema.json` and both validators (Node and Python), with fixtures; do that in its own PR.
 - The user can drag nodes. Edges stay attached to their nodes while dragging and after drop.
-- The user can rename a node (double-click or F2), delete a node or edge (Delete), and undo (Ctrl+Z).
-- A user edit is sent to main as the new diagram (`diagramEdited`). The next model turn sees that version, not the old one.
+- The user can rename a node (double-click or F2; Enter keeps the name, Escape cancels, an empty name keeps the old one). Arrow keys move the focused node.
+- Not built yet: delete a node or edge (Delete), undo (Ctrl+Z), and sending a user edit to main as the new diagram (`diagramEdited`) so the next model turn sees that version. Sending edits to the worker needs a contract change in `message.v0.schema.json` and both validators, with fixtures; do it in its own PR. Until then edits stay on the canvas.
 - A newer diagram from the model for the **same** task replaces the canvas. A diagram from an old task never does (main drops it first).
 - An invalid diagram (for example an edge to a missing node) is not drawn. The status line shows a recoverable error and the previous diagram stays.
+- A new session clears the canvas.
 
 ## Keyboard
 

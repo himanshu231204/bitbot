@@ -1,6 +1,6 @@
 # apps/desktop
 
-The BitBot Electron app, in TypeScript. Today the bar runs the worker, takes typed requests, shares the screen, captures the microphone and plays streamed speech, silencing it on Stop, double Escape, a worker interruption or a new request. The canvas comes in the M1 issues. Read [docs/m1](../../docs/m1/README.md) first.
+The BitBot Electron app, in TypeScript. Today the bar runs the worker, takes typed requests, shares the screen, captures the microphone and plays streamed speech, silencing it on Stop, double Escape, a worker interruption or a new request. A diagram from the model opens an editable canvas under the bar (#15). Read [docs/m1](../../docs/m1/README.md) first.
 
 ## Setup
 

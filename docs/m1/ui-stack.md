@@ -14,7 +14,7 @@ BitBot's windows are built with open-source React tools only. The shortlist came
 | [lucide-react](https://lucide.dev) | Icons (shadcn/ui's default set) | ISC | In the scaffold |
 | [tw-animate-css](https://github.com/Wombosvideo/tw-animate-css) | Enter and exit animations for shadcn/ui | MIT | In the scaffold |
 | [prompt-kit](https://github.com/ibelick/prompt-kit) | Typed input and live transcript in the bar (#14) | MIT | Planned |
-| [React Flow](https://reactflow.dev) (`@xyflow/react`) | The diagram canvas: draggable nodes, edges that stay attached (#15) | MIT | Planned. Not on the shortlist; picked because the canvas needs a graph editor |
+| [React Flow](https://reactflow.dev) (`@xyflow/react`) | The diagram canvas: draggable nodes, edges that stay attached (#15) | MIT | In the app (13.1.0). Not on the shortlist; picked because the canvas needs a graph editor |
 | [Motion Primitives](https://motion-primitives.com) / [Motion](https://motion.dev) | Small cues: speaking indicator, sharing dot | MIT | Planned, optional |
 | [Dice UI](https://github.com/sadmann7/diceui), [Origin UI](https://originui.com) | Extra controls when shadcn/ui lacks one (settings, sortable lists) | MIT | Use when needed |
 | [Magic UI](https://magicui.design), [Fancy Components](https://github.com/danielpetho/fancy) | A future project website, not the app | MIT | Not in the app |
