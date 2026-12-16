@@ -114,6 +114,15 @@ test("F2 renames the focused box; Escape cancels and does not reach the bar", as
   }
 });
 
+test("clicking away keeps the new name", async () => {
+  await drawn();
+  fireEvent.doubleClick(screen.getByText("Mic"));
+  const input = screen.getByRole("textbox", { name: "Box name" });
+  fireEvent.change(input, { target: { value: "Microphone" } });
+  fireEvent.blur(input);
+  expect(screen.getByText("Microphone")).toBeInTheDocument();
+});
+
 test("an empty name keeps the old one", async () => {
   await drawn();
   fireEvent.doubleClick(screen.getByText("Mic"));

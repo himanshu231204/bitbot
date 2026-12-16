@@ -15,6 +15,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -58,10 +59,14 @@ function Box({ id, data }: NodeProps<BoxNode>) {
   const { editing, start, commit, cancel } = useContext(EditingContext);
   const [draft, setDraft] = useState(data.label);
   const input = useRef<HTMLInputElement>(null);
+  // Set once Enter or Escape has ended this edit, so a blur that follows
+  // (the text box going away) cannot undo an Escape or save twice.
+  const settled = useRef(false);
   const isEditing = editing === id;
 
   useEffect(() => {
     if (!isEditing) return;
+    settled.current = false;
     setDraft(data.label);
     input.current?.focus();
     input.current?.select();
@@ -73,11 +78,20 @@ function Box({ id, data }: NodeProps<BoxNode>) {
     event.stopPropagation();
     if (event.key === "Enter") {
       event.preventDefault();
+      settled.current = true;
       commit(id, draft);
     } else if (event.key === "Escape") {
       event.preventDefault();
+      settled.current = true;
       cancel();
     }
+  };
+
+  // Clicking away keeps the new name, like Enter.
+  const onBlur = () => {
+    if (settled.current) return;
+    settled.current = true;
+    commit(id, draft);
   };
 
   return (
@@ -92,7 +106,7 @@ function Box({ id, data }: NodeProps<BoxNode>) {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
-          onBlur={() => commit(id, draft)}
+          onBlur={onBlur}
         />
       ) : (
         <span className="diagram-node__label">{data.label}</span>
@@ -128,15 +142,16 @@ export function DiagramCanvas({ diagram }: DiagramCanvasProps) {
   const [edges] = useState<Edge[]>(() => flowEdges(diagram));
   const [editing, setEditing] = useState<string | null>(null);
 
-  const actions: Editing = {
-    editing,
-    start: useCallback((id: string) => setEditing(id), []),
-    commit: useCallback((id: string, label: string) => {
-      setNodes((current) => renameNode(current, id, label));
-      setEditing(null);
-    }, []),
-    cancel: useCallback(() => setEditing(null), []),
-  };
+  const start = useCallback((id: string) => setEditing(id), []);
+  const commit = useCallback((id: string, label: string) => {
+    setNodes((current) => renameNode(current, id, label));
+    setEditing(null);
+  }, []);
+  const cancel = useCallback(() => setEditing(null), []);
+  const actions = useMemo<Editing>(
+    () => ({ editing, start, commit, cancel }),
+    [editing, start, commit, cancel],
+  );
 
   // Arrow keys move the focused node; F2 renames it. React Flow gives each
   // node element a data-id attribute.
