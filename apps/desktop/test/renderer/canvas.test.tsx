@@ -39,9 +39,7 @@ const edgePaths = (container: HTMLElement) =>
 async function drawn(diagram = flow) {
   const view = draw(diagram);
   await waitFor(() =>
-    expect(view.container.querySelectorAll(".react-flow__edge")).toHaveLength(
-      diagram.edges.length,
-    ),
+    expect(view.container.querySelectorAll(".react-flow__edge")).toHaveLength(diagram.edges.length),
   );
   return view;
 }
@@ -53,6 +51,9 @@ test("draws a box per node and an arrow per edge", async () => {
   expect(within(canvas).getByText("Gemini Live")).toBeInTheDocument();
   expect(within(canvas).getByText("Model")).toBeInTheDocument();
   expect(within(canvas).getByText("audio")).toBeInTheDocument();
+  // Keyboard users can reach each box to move or rename it.
+  for (const id of ["mic", "live", "model"])
+    expect(nodeEl(container, id)).toHaveAttribute("tabindex", "0");
   const edges = [...container.querySelectorAll(".react-flow__edge")];
   expect(edges.every((e) => e.querySelector("path")?.getAttribute("marker-end"))).toBe(true);
 });

@@ -1,5 +1,4 @@
 import { test, expect } from "vitest";
-import { readFileSync } from "node:fs";
 import {
   COLUMN_GAP,
   MAX_LABEL_LENGTH,
@@ -13,13 +12,14 @@ import {
   toCanvas,
   type Diagram,
 } from "@/canvas/diagram";
+import script from "../../../../tests/fixtures/live/diagram-flow.json";
 
 // The M1 diagram the fake session draws (tests/fixtures/live/diagram-flow.json).
-const script = JSON.parse(
-  readFileSync(new URL("../../../../tests/fixtures/live/diagram-flow.json", import.meta.url), "utf8"),
-);
-const flow: Diagram = script.turns[0].events.find((e: { kind: string }) => e.kind === "tool_call")
-  .args.diagram;
+const flow = (
+  script.turns[0]!.events.find((e) => e.kind === "tool_call") as unknown as {
+    args: { diagram: Diagram };
+  }
+).args.diagram;
 
 test("lays nodes out left to right in input order", () => {
   const { nodes } = toCanvas(flow);

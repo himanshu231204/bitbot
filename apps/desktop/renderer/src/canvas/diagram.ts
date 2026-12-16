@@ -74,7 +74,12 @@ export function fromCanvas(nodes: CanvasNode[], edges: CanvasEdge[]): Diagram {
 }
 
 /** Move one node by (dx, dy). Other nodes and every edge are unchanged. */
-export function moveNode<T extends CanvasNode>(nodes: T[], id: string, dx: number, dy: number): T[] {
+export function moveNode<T extends CanvasNode>(
+  nodes: T[],
+  id: string,
+  dx: number,
+  dy: number,
+): T[] {
   return nodes.map((n) =>
     n.id === id ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n,
   );
