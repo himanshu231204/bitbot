@@ -61,7 +61,11 @@ export function toCanvas(diagram: Diagram): { nodes: CanvasNode[]; edges: Canvas
   return { nodes, edges };
 }
 
-/** Back to the v0 diagram shape: what the user now sees, in node order. */
+/**
+ * Back to the v0 diagram shape: what the user now sees, in node order. The
+ * tests use it to check moves and renames keep the graph; sending edits to the
+ * model (diagramEdited) will use it too.
+ */
 export function fromCanvas(nodes: CanvasNode[], edges: CanvasEdge[]): Diagram {
   return {
     nodes: nodes.map((n) => ({ id: n.id, label: n.data.label })),

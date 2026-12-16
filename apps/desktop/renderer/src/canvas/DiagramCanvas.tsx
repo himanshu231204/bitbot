@@ -134,13 +134,21 @@ export interface DiagramCanvasProps {
 }
 
 /**
- * Draw one diagram. Give it a new `key` for each new diagram from the model so
- * the newer one replaces the canvas, user moves and renames included.
+ * Draw one diagram. A new diagram replaces the canvas, user moves and renames
+ * included; Bar also gives each one a new `key`.
  */
 export function DiagramCanvas({ diagram }: DiagramCanvasProps) {
   const [nodes, setNodes] = useState<BoxNode[]>(() => flowNodes(diagram));
-  const [edges] = useState<Edge[]>(() => flowEdges(diagram));
+  const edges = useMemo(() => flowEdges(diagram), [diagram]);
   const [editing, setEditing] = useState<string | null>(null);
+  // A new diagram object starts over even if the parent keeps the same key:
+  // fresh layout, no box being renamed. Edges follow it through useMemo.
+  const [shown, setShown] = useState(diagram);
+  if (shown !== diagram) {
+    setShown(diagram);
+    setNodes(flowNodes(diagram));
+    setEditing(null);
+  }
 
   const start = useCallback((id: string) => setEditing(id), []);
   const commit = useCallback((id: string, label: string) => {

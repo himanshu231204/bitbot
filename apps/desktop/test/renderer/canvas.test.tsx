@@ -144,3 +144,28 @@ test("Hindi and Hinglish labels render as text", async () => {
   expect(screen.getByText("Model tak पहुँचना")).toBeInTheDocument();
   expect(screen.getByText("आवाज़")).toBeInTheDocument();
 });
+
+test("a new diagram replaces the canvas even without a new key", async () => {
+  const { container, rerender } = await drawn();
+  fireEvent.keyDown(nodeEl(container, "mic"), { key: "ArrowDown" });
+  rerender(
+    <div style={{ width: 800, height: 400 }}>
+      <DiagramCanvas
+        diagram={{
+          nodes: [
+            { id: "mic", label: "Mic" },
+            { id: "ollama", label: "Ollama" },
+          ],
+          edges: [{ from: "mic", to: "ollama" }],
+        }}
+      />
+    </div>,
+  );
+  await waitFor(() =>
+    expect(container.querySelector('.react-flow__edge[data-id="e0-mic-ollama"]')).not.toBeNull(),
+  );
+  expect(screen.queryByText("Gemini Live")).not.toBeInTheDocument();
+  expect(container.querySelectorAll(".react-flow__edge")).toHaveLength(1);
+  // The earlier move does not carry over to the new diagram.
+  expect(nodeEl(container, "mic").style.transform).toMatch(/translate\(0px, ?0px\)/);
+});

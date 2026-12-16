@@ -15,7 +15,7 @@ class ResizeObserverShim {
 class DOMMatrixReadOnlyShim {
   m22: number;
   constructor(transform?: string) {
-    const scale = transform?.match(/scale\(([1-9.])\)/)?.[1];
+    const scale = transform?.match(/scale\(([\d.]+)\)/)?.[1];
     this.m22 = scale !== undefined ? +scale : 1;
   }
 }
