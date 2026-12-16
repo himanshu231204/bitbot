@@ -94,6 +94,8 @@ export function moveNode<T extends CanvasNode>(
  * after trimming, so a node never loses its name by accident.
  */
 export function renameNode<T extends CanvasNode>(nodes: T[], id: string, label: string): T[] {
+  // An unedited name is kept as it is, even past the length limit.
+  if (nodes.find((n) => n.id === id)?.data.label === label) return nodes;
   const next = label.trim().slice(0, MAX_LABEL_LENGTH);
   if (!next) return nodes;
   return nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, label: next } } : n));
