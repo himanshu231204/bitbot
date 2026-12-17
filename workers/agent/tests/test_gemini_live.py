@@ -101,7 +101,9 @@ class GeminiLiveWorkerTest(unittest.IsolatedAsyncioTestCase):
                 # Wake the old reader first so it queues the failure before the
                 # worker retires its stream and handles the next request.
                 old.events.put_nowait(ConnectionError("old stream closed"))
-                h._lines.put_nowait(protocol.encode(protocol.make("cancel", "a", {"reason": "stop"})))
+                h._lines.put_nowait(
+                    protocol.encode(protocol.make("cancel", "a", {"reason": "stop"}))
+                )
                 h._lines.put_nowait(protocol.encode(request("b", "second task")))
                 await h.wait_for(lambda m: m["task_id"] == "b")
                 await new.events.put(event(turn_complete=True))

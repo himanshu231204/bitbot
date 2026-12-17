@@ -262,7 +262,10 @@ test("speech may play for the active task and the task that just completed, unti
   await until(() => seen.sent.some((m) => m.type === "request" && m.task_id === fourth));
   const cancelIndex = seen.sent.findIndex((m) => m.type === "cancel" && m.task_id === third);
   const requestIndex = seen.sent.findIndex((m) => m.type === "request" && m.task_id === fourth);
-  assert.ok(cancelIndex >= 0 && cancelIndex < requestIndex, "Stop reaches the worker before the next request");
+  assert.ok(
+    cancelIndex >= 0 && cancelIndex < requestIndex,
+    "Stop reaches the worker before the next request",
+  );
   const done = bridge.shutdown();
   assert.equal(bridge.canPlay(fourth), false, "nothing plays once shutdown starts");
   await done;

@@ -39,6 +39,7 @@ class _StreamError:
     queue: Any
     error: BaseException
 
+
 INSTRUCTION = """\
 You are BitBot, a voice assistant on the user's Windows computer. The user
 may speak English, Hindi or Hinglish; answer in the language they use.
