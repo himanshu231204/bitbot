@@ -10,6 +10,7 @@ test("accepts Conventional Commit titles, with or without a scope", () => {
     "chore(deps): bump the npm-minor-and-patch group with 3 updates",
     "ci(deps): bump actions/checkout from 4 to 5",
     "feat(contracts)!: rename the ready message",
+    'Revert "feat(desktop): editable diagram canvas in the bar"',
   ]) {
     assert.deepEqual(checkTitle(title), [], title);
   }

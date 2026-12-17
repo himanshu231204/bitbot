@@ -107,7 +107,7 @@ test("planLabelSync creates, updates and reports, matching names case-insensitiv
   ]);
   assert.deepEqual(plan.update, [
     {
-      current_name: "Size: S",
+      name: "Size: S",
       new_name: "size: S",
       color: "c2e0c6",
       description: "About a day of work",

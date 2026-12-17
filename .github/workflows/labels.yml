@@ -62,7 +62,7 @@ jobs:
             }
             for (const label of plan.update) {
               await github.rest.issues.updateLabel({ ...context.repo, ...label });
-              core.info(`Updated "${label.current_name}"`);
+              core.info(`Updated "${label.name}"`);
             }
             for (const name of plan.unlisted) {
               core.warning(`"${name}" is on GitHub but not in labels.json. Add it to the file or delete it by hand.`);

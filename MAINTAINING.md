@@ -60,7 +60,7 @@ Dependabot opens one grouped PR per ecosystem each Monday (npm, the worker's pip
 
 ## Stale items
 
-Only items labelled `status: waiting on author` can go stale: marked after 3 weeks without activity, closed a week later. Roadmap issues and PRs waiting on a maintainer are never closed by the bot. Add `pinned` to keep an item open whatever happens. When the author replies, the bot moves the item back to `status: needs triage`.
+Only items labelled `status: waiting on author` can go stale: marked after 3 weeks without activity, closed a week later. Roadmap issues and PRs waiting on a maintainer are never closed by the bot. Add `pinned` to keep an item open whatever happens. If someone replies after an item is marked stale, the bot moves it back to `status: needs triage`. A reply before then leaves the labels alone, so swap `status: waiting on author` for `status: needs triage` yourself when you see it.
 
 ## Labels
 

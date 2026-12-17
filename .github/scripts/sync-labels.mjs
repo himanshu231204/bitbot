@@ -30,8 +30,10 @@ export function checkLabels(labels) {
   return problems;
 }
 
-// What to change on GitHub: labels to create, labels to update (by their
-// current name) and names on GitHub that the file doesn't list.
+// What to change on GitHub: labels to create, labels to update and names on
+// GitHub that the file doesn't list. An update is shaped for the REST API
+// (issues.updateLabel): `name` is the label's current name, `new_name` the
+// name it should have.
 export function planLabelSync(existing, wanted) {
   const current = new Map(existing.map((l) => [key(l.name), l]));
   const listed = new Set(wanted.map((l) => key(l.name)));
@@ -52,7 +54,7 @@ export function planLabelSync(existing, wanted) {
       (have.description ?? "") !== want.description
     ) {
       update.push({
-        current_name: have.name,
+        name: have.name, // current name; the API renames it to new_name
         new_name: want.name,
         color: want.color,
         description: want.description,

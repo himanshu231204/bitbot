@@ -1,6 +1,7 @@
 // Checks a pull request title. Pull requests are squash-merged, so the title
 // becomes the commit message on main and must follow Conventional Commits:
 //   type(scope)!: summary     e.g. "fix(worker): drop late replies after Stop"
+// GitHub's own 'Revert "…"' titles are accepted too.
 // Used by .github/workflows/pr-title.yml; pure, so tests/repo can check it.
 export const TYPES = [
   "feat",
@@ -22,6 +23,8 @@ const PATTERN = /^([a-z]+)(\(([a-z0-9][a-z0-9 ._/-]*)\))?(!)?: (\S.*)$/;
 export function checkTitle(title) {
   const text = (title ?? "").trim();
   if (!text) return ["The title is empty."];
+  // GitHub's Revert button titles the PR 'Revert "<original title>"'.
+  if (/^Revert ".+"$/.test(text)) return [];
   const match = PATTERN.exec(text);
   if (!match) {
     return [

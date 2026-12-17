@@ -1,8 +1,8 @@
 # Closes issues and pull requests that wait on their author for too long.
 # Only items a maintainer has labelled `status: waiting on author` are ever
 # touched, so roadmap issues and pull requests waiting on a maintainer are
-# never closed by this workflow. When the author replies, the item goes back
-# to `status: needs triage`.
+# never closed by this workflow. If someone replies after an item is marked
+# stale, it goes back to `status: needs triage`.
 name: Stale
 
 on:
