@@ -1,2 +1,20 @@
+# Who reviews what. GitHub asks these people for a review when a pull request
+# touches matching files; the last matching line wins. Today one maintainer
+# owns everything. When a co-maintainer joins, add them to the areas they look
+# after, for example: /workers/ @himanshu231204 @new-maintainer
+
 # Default owner for everything in the repository.
 * @himanshu231204
+
+# Paths that change how the project is built, checked or kept safe.
+/.github/ @himanshu231204
+/.pre-commit-config.yaml @himanshu231204
+/.gitleaks.toml @himanshu231204
+/.opencodereview/ @himanshu231204
+/SECURITY.md @himanshu231204
+
+# Message contracts shared by the desktop app and the worker.
+/packages/contracts/schema/ @himanshu231204
+
+# Electron main owns authorization, cancellation and desktop dispatch.
+/apps/desktop/main/ @himanshu231204

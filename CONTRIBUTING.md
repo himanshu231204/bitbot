@@ -101,7 +101,8 @@ These come from [AGENTS.md](AGENTS.md) and apply to people and AI agents alike.
    - any hardware checks still needed on Windows (microphone, speaker, cursor, multiple monitors, DPI scaling),
    - measured latency, if any, kept apart from targets.
 5. CI must pass on both Ubuntu and Windows, including the **Open Code Review summary** check.
-6. A maintainer reviews and merges. Please don't merge your own PR.
+6. Give the PR a [Conventional Commits](https://www.conventionalcommits.org/) title, such as `fix(worker): drop late replies after Stop`. PRs are squash-merged, so the title becomes the commit message on `main`, and the **PR title** check fails until it fits.
+7. A maintainer reviews and merges. Please don't merge your own PR.
 
 ## Code review before you open a PR
 
@@ -133,6 +134,14 @@ Every pull request needs a local [Open Code Review](https://github.com/alibaba/o
 
 The **Open Code Review summary** CI check fails until that section is filled in, unless the pull request is exempt as described above. It checks the summary is there; it can't prove the run happened, so please be honest about it. CI also runs OCR on PRs from branches in this repository once the `NVIDIA_API_KEY` secret is set; it does not run automatically on PRs from forks. Bots such as Dependabot are exempt.
 
+## After you open a pull request
+
+- **Labels** are added from the files you changed (`area: …`, `documentation`).
+- **Automated reviews** from Open Code Review, CodeRabbit and Copilot may leave comments. Treat them like a reviewer's notes: fix what's right, and reply where you disagree. A maintainer has the final say.
+- **A maintainer replies**, usually within a week. If changes are needed, the PR gets `status: waiting on author`; push to the same branch and say so in a comment.
+- **Stale PRs.** A PR labelled `status: waiting on author` with no activity for 3 weeks is marked `stale` and closed a week later. You're welcome to reopen it when you have time. Nothing else is closed automatically.
+- **Merging.** A maintainer squash-merges once CI is green and the review is done, and the branch is deleted.
+
 ## AI-assisted contributions
 
 BitBot is built with help from coding agents such as Claude Code and Codex, and AI-assisted PRs are welcome on the same terms as any other.
@@ -147,7 +156,7 @@ BitBot is built with help from coding agents such as Claude Code and Codex, and 
 BitBot follows [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor version (0.x.0) may include breaking changes, and a patch version (0.x.y) is for fixes only.
 
 - **One version everywhere.** The root `package.json`, `apps/desktop/package.json`, `packages/contracts/package.json` and `workers/agent/pyproject.toml` always share the same version. `npm test` fails if they drift.
-- **Update the changelog in every PR.** Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the right group (Added, Changed, Deprecated, Removed, Fixed, Security), with the PR number. Skip it only for changes users and contributors won't notice, such as typo fixes.
+- **Update the changelog in every PR.** Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the right group (Added, Changed, Deprecated, Removed, Fixed, Security), with the PR number. Skip it only for changes users and contributors won't notice, such as typo fixes. Dependabot's dependency updates skip it too; the maintainer adds a line when an update matters.
 - **Message protocol versions are separate.** `protocol_version` in the worker messages changes only when the wire format breaks, not with every release.
 - **Releasing** (maintainers): move the Unreleased entries under a new version heading with the date, bump the version in all four manifests, run `npm install --package-lock-only` to update the lockfile and merge. Then create a GitHub release with tag `vX.Y.Z` on `main` and publish it. Leave the notes empty to have the workflow use the changelog section (`node .github/scripts/release-notes.mjs X.Y.Z` prints it); notes you write yourself are kept. Publishing creates the tag and starts the [release workflow](.github/workflows/release.yml), which checks the tag against the version, runs the tests, attaches the worker wheel, source archive and contracts tarball to the release, and publishes `@himanshu231204/bitbot-contracts` to GitHub Packages.
 
@@ -168,6 +177,8 @@ If none of the open issues fits, open one describing what you'd like to work on 
 - **`area: …`** says which part of the repository an issue touches: desktop, overlay, worker, contracts, integrations, connectors, ci or tests.
 - **`size: S/M/L`** is a rough effort guide: a day, a few days, a week or more.
 - **`needs: windows`** means the work must be built or checked on a real Windows 11 machine. **`needs: api key`** means it needs your own Gemini or provider account; never commit or paste the key. **`needs: design`** means the approach should be agreed in the issue before code is written.
+
+**`status: …`** labels say where an issue or PR is waiting: `needs triage` (no maintainer has looked yet), `waiting on author` (the author needs to reply or push), `blocked` (another issue, PR or upstream change comes first). `pinned` keeps an item from going stale. `breaking change`, `security` and `dependencies` mark those kinds of change. All labels are kept in [`.github/labels.json`](.github/labels.json); change a label there, in a PR, not in the GitHub settings.
 
 To take an issue, comment `/claim` on it and it is assigned to you. If you stop, comment `/release` so someone else can pick it up. A maintainer can assign someone else with `/assign @login`. If an issue is already taken, pick another one or ask on the issue.
 
