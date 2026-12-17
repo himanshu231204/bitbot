@@ -39,7 +39,10 @@ test("each skill has a SKILL.md with a matching name and a description", () => {
     assert.ok(front, `${name}/SKILL.md has no frontmatter`);
     const field = (key) => front[1].match(new RegExp(`^${key}:\\s*(.+)$`, "m"))?.[1].trim();
     assert.equal(field("name")?.replace(/^["']|["']$/g, ""), name, `${name}/SKILL.md name`);
-    assert.ok(field("description"), `${name}/SKILL.md has no description`);
+    // A description may sit on the same line or, after ">" or "|", on indented lines below.
+    const desc = front[1].match(/^description:[ \t]*(.*)((?:\r?\n[ \t]+\S.*)*)/m);
+    const text = desc && (desc[1].replace(/^[>|][-+]?$/, "") + desc[2]).trim();
+    assert.ok(text, `${name}/SKILL.md has no description`);
   }
 });
 
