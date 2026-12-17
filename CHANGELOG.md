@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - An editable diagram canvas in the bar, built with React Flow. A checked diagram from the model opens it, laid out left to right; the user can drag boxes (arrows stay attached), move the focused box with the arrow keys and rename a box with a double-click or F2, including Hindi and Hinglish labels. A newer diagram for the same task replaces it, an invalid one leaves it as it was, and the bar grows to fit it. Edits stay on the canvas for now (#15, #76).
 - Streamed speech playback in the bar: 24 kHz model audio plays through a 100 ms jitter buffer, and Stop, double Escape, a worker interruption, a new request or the end of the session flushes queued audio at once (#13, #74).
 - Maintainer tooling for a growing contributor base: labels kept as code in `.github/labels.json` (synced by `.github/workflows/labels.yml`) with new `status: …`, `breaking change`, `dependencies`, `security`, `stale` and `pinned` labels; automatic `area: …` labels on pull requests; a welcome comment on first issues and PRs; a stale policy that only touches items waiting on their author; weekly grouped Dependabot updates; a Conventional Commit check on PR titles; and a maintainer guide, `MAINTAINING.md` (#84).
+- CodeQL code scanning for the Python worker, the TypeScript app and the GitHub Actions workflows, on every pull request, every push to `main` and once a week; results appear under Security > Code scanning (#85).
 
 ### Changed
 
