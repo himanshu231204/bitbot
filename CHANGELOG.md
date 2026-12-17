@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Open-mic capture at 16 kHz with per-session consent and a Mute button. Audio is sent in 100 ms chunks, and typing works without the mic (#12, #72).
 - An editable diagram canvas in the bar, built with React Flow. A checked diagram from the model opens it, laid out left to right; the user can drag boxes (arrows stay attached), move the focused box with the arrow keys and rename a box with a double-click or F2, including Hindi and Hinglish labels. A newer diagram for the same task replaces it, an invalid one leaves it as it was, and the bar grows to fit it. Edits stay on the canvas for now (#15, #76).
 - Streamed speech playback in the bar: 24 kHz model audio plays through a 100 ms jitter buffer, and Stop, double Escape, a worker interruption, a new request or the end of the session flushes queued audio at once (#13, #74).
+- CodeQL code scanning for the Python worker, the TypeScript app and the GitHub Actions workflows, on every pull request, every push to `main` and once a week; results appear under Security > Code scanning (#85).
 
 ### Changed
 

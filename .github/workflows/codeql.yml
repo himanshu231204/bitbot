@@ -19,6 +19,13 @@ on:
   schedule:
     - cron: '28 12 * * 4'
 
+# One analysis per branch or pull request at a time. A new push to a pull
+# request cancels the older run; runs on main always finish so every commit
+# there keeps its results.
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
@@ -28,6 +35,7 @@ jobs:
     #   - https://gh.io/using-larger-runners (GitHub.com only)
     # Consider using larger runners or machines with greater resources for possible analysis time improvements.
     runs-on: ${{ (matrix.language == 'swift' && 'macos-latest') || 'ubuntu-latest' }}
+    timeout-minutes: 30 # each language takes a few minutes today
     permissions:
       # required for all workflows
       security-events: write
