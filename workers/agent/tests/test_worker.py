@@ -702,6 +702,53 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(h.of("t-legacy-2", "diagram_proposal")), 1)
         self.assert_all_valid(h)
 
+    async def test_evicting_latest_frame_allows_subsequent_frame_updates(self):
+        def frame_msg(frame_id: str, captured_at_ms: float):
+            return protocol.make(
+                "frame",
+                None,
+                {
+                    "frame_id": frame_id,
+                    "captured_at_ms": captured_at_ms,
+                    "displays": [
+                        {
+                            "display_id": "d1",
+                            "bounds": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+                            "scale_factor": 1.0,
+                        }
+                    ],
+                },
+            )
+
+        async with Harness() as h:
+            await h.send(protocol.make("media_state", None, {"mic": "live", "screen": "active"}))
+            # 1) Image-only latest_frame_id evicted after 16 frame metadata messages
+            await h.worker.on_frame_image("f-img-only", b"\xff\xd8")
+            self.assertEqual(h.worker.latest_frame_id, "f-img-only")
+            for idx in range(1, 17):
+                await h.send(frame_msg(f"f-{idx}", float(100 + idx)))
+
+            self.assertIsNone(h.worker.frame_metadata("f-img-only"))
+            self.assertEqual(h.worker.latest_frame_id, "f-16")
+            self.assertIsNotNone(h.session.latest_frame)
+            assert h.session.latest_frame is not None
+            self.assertEqual(h.session.latest_frame["frame_id"], "f-16")
+
+            # 2) High-timestamp latest_frame_id evicted by 16 lower-timestamp frames
+            await h.send(frame_msg("f-skew", 99999.0))
+            self.assertEqual(h.worker.latest_frame_id, "f-skew")
+            for idx in range(20, 35):
+                await h.send(frame_msg(f"f-{idx}", float(200 + idx)))
+            self.assertEqual(h.worker.latest_frame_id, "f-skew")
+            # 16th frame evicts f-skew even with a timestamp older than f-34
+            await h.send(frame_msg("f-35", 150.0))
+
+            self.assertIsNone(h.worker.frame_metadata("f-skew"))
+            self.assertEqual(h.worker.latest_frame_id, "f-34")
+            self.assertEqual(h.session.latest_frame["frame_id"], "f-34")
+
+        self.assert_all_valid(h)
+
 
 if __name__ == "__main__":
     unittest.main()

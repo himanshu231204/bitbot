@@ -29,7 +29,6 @@ class FakeLiveSession:
         self._late: dict[int, asyncio.Task[None]] = {}
         self._voice_tasks: dict[int, asyncio.Task[None]] = {}
         self._late_voice: dict[int, asyncio.Task[None]] = {}
-        self._open_voice_turns: set[int] = set()
         self._adopted_voice_seq: int | None = None
         self.frames: list[dict[str, Any]] = []
         self.images: list[tuple[str, int]] = []
@@ -72,7 +71,6 @@ class FakeLiveSession:
             self.merged_frames.clear()
             self.latest_frame = None
         if mic != "live":
-            self._open_voice_turns.clear()
             self._adopted_voice_seq = None
             for task in self._voice_tasks.values():
                 task.cancel()
@@ -82,7 +80,6 @@ class FakeLiveSession:
         self._adopted_voice_seq = turn_seq
 
     def discard_voice_turn(self, turn_seq: int) -> None:
-        self._open_voice_turns.discard(turn_seq)
         if self._adopted_voice_seq == turn_seq:
             self._adopted_voice_seq = None
         task = self._voice_tasks.pop(turn_seq, None)
@@ -93,7 +90,6 @@ class FakeLiveSession:
         if text is None and self._adopted_voice_seq is not None:
             seq = self._adopted_voice_seq
             self._adopted_voice_seq = None
-            self._open_voice_turns.discard(seq)
             voice_task = self._voice_tasks.pop(seq, None)
             if voice_task is not None:
                 self._running[turn] = voice_task
@@ -142,21 +138,14 @@ class FakeLiveSession:
             await self._queue.put(self._event_from_spec(turn, n, spec))
 
     async def _play_voice(self, turn_seq: int, events: list[dict[str, Any]]) -> None:
-        emitted_complete = False
         try:
             for n, spec in enumerate(events):
                 await asyncio.sleep(spec.get("delay_ms", 0) / 1000)
-                if spec.get("kind") == "turn_complete":
-                    emitted_complete = True
                 await self._queue.put(self._event_from_spec(0, n, spec, turn_seq=turn_seq))
         finally:
             self._voice_tasks.pop(turn_seq, None)
-            if emitted_complete:
-                self._open_voice_turns.discard(turn_seq)
 
     async def emit_event(self, event: LiveEvent) -> None:
-        if event.kind == "turn_complete" and event.turn == 0:
-            self._open_voice_turns.discard(event.turn_seq)
         await self._queue.put(event)
 
     async def emit_voice_turn(
@@ -171,16 +160,11 @@ class FakeLiveSession:
             LiveEvent(turn=0, kind="voice_turn", turn_seq=turn_seq, reason=reason)
         )
         if not events:
-            self._open_voice_turns.add(turn_seq)
             return
         if all(spec.get("delay_ms", 0) == 0 for spec in events):
-            has_complete = any(spec.get("kind") == "turn_complete" for spec in events)
-            if not has_complete:
-                self._open_voice_turns.add(turn_seq)
             for n, spec in enumerate(events):
                 await self._queue.put(self._event_from_spec(0, n, spec, turn_seq=turn_seq))
             return
-        self._open_voice_turns.add(turn_seq)
         task = asyncio.create_task(self._play_voice(turn_seq, events))
         if ignores_interrupt:
             self._late_voice[turn_seq] = task
@@ -250,7 +234,11 @@ class FakeLiveSession:
             self.latest_frame = merged
         elif float(meta.get("captured_at_ms", 0)) >= float(newest.get("captured_at_ms", 0)):
             self.latest_frame = merged
-        elif self.latest_frame is None or self.latest_frame["frame_id"] in self.frame_metadata:
+        elif (
+            self.latest_frame is None
+            or self.latest_frame["frame_id"] in self.frame_metadata
+            or self.latest_frame["frame_id"] not in self.merged_frames
+        ):
             self.latest_frame = newest
 
     async def send_frame(self, frame: dict[str, Any]) -> None:

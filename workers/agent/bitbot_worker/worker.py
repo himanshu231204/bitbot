@@ -181,7 +181,11 @@ class Worker:
                 return True
             frame_id = payload["frame_id"]
             self._record_frame_meta(frame_id, payload)
-            if self.latest_frame_id is None or self.latest_frame_id in self._frame_meta:
+            if (
+                self.latest_frame_id is None
+                or self.latest_frame_id in self._frame_meta
+                or self.latest_frame_id not in self._frame_order
+            ):
                 self.latest_frame_id = self._newest_meta_frame_id()
             await self.session.send_frame(payload)
         elif type_ == "request":
@@ -573,7 +577,11 @@ class Worker:
             self._frame_meta[newest_id].get("captured_at_ms", 0)
         ):
             self.latest_frame_id = frame_id
-        elif self.latest_frame_id is None or self.latest_frame_id in self._frame_meta:
+        elif (
+            self.latest_frame_id is None
+            or self.latest_frame_id in self._frame_meta
+            or self.latest_frame_id not in self._frame_order
+        ):
             self.latest_frame_id = newest_id
         if self._timing_enabled:
             self._emit_timing(
