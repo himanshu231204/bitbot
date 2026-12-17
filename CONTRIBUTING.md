@@ -127,7 +127,7 @@ Every pull request needs a local [Open Code Review](https://github.com/alibaba/o
        ocr config set providers.gemini.api_key "$GEMINI_API_KEY"
        ocr config set model gemini-3.8-flash
        ```
-   - **Delegate:** your coding agent (Claude Code, Codex and others) does the reviewing with the subscription you already have, using the `open-code-review-delegate` skill in [`.claude/skills`](.claude/skills/README.md). Run `npm run review -- --delegate`, ask your agent to review the listed files with that skill, and fill in the findings line.
+   - **Delegate:** your coding agent (Claude Code, Codex and others) does the reviewing with the subscription you already have, using the `open-code-review-delegate` skill in [`.agents/skills`](.agents/skills/README.md). Run `npm run review -- --delegate`, ask your agent to review the listed files with that skill, and fill in the findings line.
 3. Fix what it finds, or say why not. OCR reviews committed changes only, so commit your fixes before you run it again.
 4. Paste the block that `npm run review` prints into the **Open Code Review** section of the PR description, and tick the box.
 

@@ -8,7 +8,7 @@ In each implementation PR, give the exact setup and test commands, report what r
 
 ## Working method: Superpowers skills
 
-Use the [Superpowers](https://github.com/obra/superpowers) skills in [`.claude/skills`](.claude/skills/README.md) for every change. Claude Code finds them on its own; other agents (Codex and others) should open the skill's `SKILL.md` and follow it.
+Use the [Superpowers](https://github.com/obra/superpowers) skills in [`.agents/skills`](.agents/skills/README.md) for every change. Codex, Gemini CLI, Cursor, GitHub Copilot and OpenCode find them there on their own, and Claude Code finds them through the links in `.claude/skills`. Any other agent should open the skill's `.agents/skills/<name>/SKILL.md` and follow it. Add or change skills only in `.agents/skills`; the [skills README](.agents/skills/README.md#where-agents-find-them) says how.
 
 - Start each session with `using-superpowers`, and check for a skill that fits before you act.
 - New feature or behaviour change: `brainstorming` to agree on the design, then `writing-plans`, then `executing-plans` or `subagent-driven-development`.
@@ -16,7 +16,7 @@ Use the [Superpowers](https://github.com/obra/superpowers) skills in [`.claude/s
 - A bug, failing test or odd behaviour: `systematic-debugging` before proposing a fix.
 - Before you say work is done or open a PR: `verification-before-completion`, then `requesting-code-review`. Act on feedback with `receiving-code-review`.
 
-The rules in this file and in [CONTRIBUTING.md](CONTRIBUTING.md) come first where a skill differs, including the Open Code Review step below. The skills refer to each other as `superpowers:<name>`; that means the skill of the same name in `.claude/skills`.
+The rules in this file and in [CONTRIBUTING.md](CONTRIBUTING.md) come first where a skill differs, including the Open Code Review step below. The skills refer to each other as `superpowers:<name>`; that means the skill of the same name in `.agents/skills`.
 
 ## Code review before every PR
 
@@ -44,7 +44,7 @@ Run [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) on you
      ocr config set providers.gemini.api_key "$GEMINI_API_KEY"
      ocr config set model gemini-3.8-flash
      ```
-   - No key: use delegation mode in step 3. You review the files OCR lists, with the `open-code-review-delegate` skill in [`.claude/skills`](.claude/skills/README.md).
+   - No key: use delegation mode in step 3. You review the files OCR lists, with the `open-code-review-delegate` skill in [`.agents/skills`](.agents/skills/README.md).
 3. Commit your changes, then review the branch against `main`. Only committed changes are reviewed:
    ```bash
    npm run review                  # with a provider from step 2
