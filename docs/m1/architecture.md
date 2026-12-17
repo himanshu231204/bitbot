@@ -67,7 +67,7 @@ Main answers these only for the bar's own page. Errors reach the renderer as a f
 
 Main keeps one active task ID. Every worker message carries a `task_id`. Main drops any message whose task is not the active one, **before** it reaches the renderer or the media player. This is the zero-stale-actions rule.
 
-The task ID check is necessary but not enough on its own. The Gemini Live adapter keeps a partly built model transcript across turns, so text from a reply in progress can arrive labelled with the next task ID and pass this check ([#21](https://github.com/himanshu231204/bitbot/issues/21)). Until #21 is fixed, don't claim zero stale output for transcripts and speech from a live session.
+The task ID check is necessary but not enough on its own, because ADK `run_live` events carry no BitBot task ID. On Stop or supersede (including Stop while the just-completed task's buffered speech is still playing), the worker retires that turn's Gemini Live stream, drops late events, queued reader errors and `draw_diagram` calls from it, and opens a fresh conversation primed with the latest captured frame on the next request ([#21](https://github.com/himanshu231204/bitbot/issues/21)). Fake-session and ADK-harness tests verify this isolation; audible cut-off, frame handoff and multi-turn Stop behaviour against real Gemini Live on Windows hardware remain to be verified.
 
 ```mermaid
 stateDiagram-v2
@@ -83,7 +83,7 @@ stateDiagram-v2
     Error --> Idle: user dismisses
 ```
 
-- Stop marks the task invalid locally first, then sends `cancel`. It does not wait for `cancel_ack`.
+- Stop marks the task invalid locally first, flushes playback, and sends `cancel` (for the active task, or for the just-completed task whose speech may still be playing). It does not wait for `cancel_ack`.
 - A `diagram_proposal` is checked against the diagram schema and the active task. Main answers with `tool_result` (`ok: false` and a reason when it rejects it), and only then sends the diagram to the renderer.
 - `AUDIO_OUT` records on the media channel are tagged with a task ID and dropped the same way, with one difference: speech from the task that just completed still plays until Stop, a newer request or the end of the session, because its last chunks can arrive on the media socket after `complete` arrives on stdout. Speech from a stopped or replaced task never plays. `WorkerBridge.canPlay(taskId)` answers this for the media client.
 - Stop, a newer request, an active task's `interrupted` message, session failure, shutdown and media channel close all make `WorkerBridge` or main emit a playback `flush`. Main forwards checked chunks and flushes in order to the renderer, where the AudioWorklet's jitter buffer drops queued audio and waits for a fresh 100 ms prefill before playing again.

@@ -9,6 +9,7 @@ from typing import Any
 
 from bitbot_worker import protocol
 from bitbot_worker.fake_live import FakeLiveSession
+from bitbot_worker.live import LiveSession
 from bitbot_worker.worker import Worker
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
@@ -43,8 +44,8 @@ def request(task_id: str, text: str | None) -> dict[str, Any]:
 class Harness:
     """Runs a Worker on a FakeLiveSession and records what it emits."""
 
-    def __init__(self) -> None:
-        self.session = FakeLiveSession.from_file(SCRIPT)
+    def __init__(self, session: LiveSession | None = None) -> None:
+        self.session = session if session is not None else FakeLiveSession.from_file(SCRIPT)
         self.out: list[dict[str, Any]] = []
         self.audio_out: list[tuple[str, int]] = []
         self.worker = Worker(self.session, self.out.append, audio_out=self._on_audio_out)

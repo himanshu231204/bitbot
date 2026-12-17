@@ -42,6 +42,7 @@ class Worker:
         self._turn_task: dict[int, str] = {}
         self._task_turn: dict[str, int] = {}
         self._finished: set[str] = set()
+        self._completed_task: str | None = None
         self.latest_frame_id: str | None = None
         self.dropped_events = 0
 
@@ -109,6 +110,7 @@ class Worker:
             return
         if self.active_task:
             await self._cancel(self.active_task, "superseded")
+        self._completed_task = None
         self._turn += 1
         self._turn_task[self._turn] = task_id
         self._task_turn[task_id] = self._turn
@@ -123,7 +125,13 @@ class Worker:
         # be emitted for this task, then ask the session to stop.
         if task_id == self.active_task:
             self.active_task = None
+            self._completed_task = None
             self._finished.add(task_id)
+            await self.session.interrupt(self._task_turn[task_id])
+        elif self.active_task is None and task_id == self._completed_task:
+            # Stop can arrive after turn_complete while buffered speech is still
+            # playing; retire that turn's stream before the next request.
+            self._completed_task = None
             await self.session.interrupt(self._task_turn[task_id])
         self.emit("cancel_ack", task_id, {"reason": reason})
 
@@ -163,6 +171,7 @@ class Worker:
         elif event.kind == "turn_complete":
             self.active_task = None
             self._finished.add(task_id)
+            self._completed_task = task_id
             self.emit("complete", task_id)
 
     def _on_tool_call(self, task_id: str, event: LiveEvent) -> None:

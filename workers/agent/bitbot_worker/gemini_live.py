@@ -18,6 +18,8 @@ import os
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import aclosing
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -28,6 +30,15 @@ DEFAULT_MODEL = "gemini-3.8-live"
 FRAME_INTERVAL_S = 1.0  # the Live API takes at most one video frame per second
 TOOL_RESULT_TIMEOUT_S = 15.0
 APP_NAME = "bitbot"
+
+
+@dataclass(frozen=True)
+class _StreamError:
+    """An ADK stream error tagged with the queue that produced it."""
+
+    queue: Any
+    error: BaseException
+
 
 INSTRUCTION = """\
 You are BitBot, a voice assistant on the user's Windows computer. The user
@@ -84,17 +95,20 @@ class GeminiLiveSession:
     def __init__(self, model: str = DEFAULT_MODEL, *, runner_factory=None):
         self.model = model
         self._runner_factory = runner_factory
-        self._events: asyncio.Queue[LiveEvent | BaseException | None] = asyncio.Queue()
-        self._turn = 0
-        self._pending: dict[str, tuple[int, asyncio.Future[dict[str, Any]]]] = {}
+        self._events: asyncio.Queue[LiveEvent | _StreamError | BaseException | None] = (
+            asyncio.Queue()
+        )
+        self._turn: int | None = None
+        self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._in_text = ""
         self._out_text = ""
         self.model_frame_id: str | None = None
         self._last_frame_at = float("-inf")
-        self._queued_frame: tuple[str, bytes] | None = None
+        self._latest_frame: tuple[str, bytes] | None = None
         self._frame_flush: asyncio.Task[None] | None = None
         self._pump: asyncio.Task[None] | None = None
         self._queue = None  # LiveRequestQueue
+        self._session_id: str | None = None
         self._types = None  # google.genai.types
 
     # --- session lifecycle -------------------------------------------------
@@ -102,31 +116,42 @@ class GeminiLiveSession:
     async def start(self) -> None:
         if not (os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")):
             raise RuntimeError("no Gemini API key: set GOOGLE_API_KEY or GEMINI_API_KEY")
-        from google.adk.agents import LiveRequestQueue
-        from google.adk.agents.run_config import RunConfig, StreamingMode
         from google.genai import types
 
         self._types = types
+        await self._open_stream()
+
+    async def _open_stream(self) -> None:
+        from google.adk.agents import LiveRequestQueue
+        from google.adk.agents.run_config import RunConfig, StreamingMode
+
+        types = self._types
         runner, user_id, session_id = await (self._runner_factory or self._default_runner)()
-        self._queue = LiveRequestQueue()
-        run_config = RunConfig(
-            streaming_mode=StreamingMode.BIDI,
-            response_modalities=["AUDIO"],
-            # ADK reconnects on GoAway with the latest resumption handle.
-            session_resumption=types.SessionResumptionConfig(),
-            # Audio and video sessions end after 2 minutes without compression.
-            context_window_compression=types.ContextWindowCompressionConfig(
-                sliding_window=types.SlidingWindow()
-            ),
-            save_live_blob=False,
-        )
-        stream = runner.run_live(
-            user_id=user_id,
-            session_id=session_id,
-            live_request_queue=self._queue,
-            run_config=run_config,
-        )
-        self._pump = asyncio.create_task(self._read(stream))
+        queue = LiveRequestQueue()
+        try:
+            run_config = RunConfig(
+                streaming_mode=StreamingMode.BIDI,
+                response_modalities=["AUDIO"],
+                # ADK reconnects on GoAway with the latest resumption handle.
+                session_resumption=types.SessionResumptionConfig(),
+                # Audio and video sessions end after 2 minutes without compression.
+                context_window_compression=types.ContextWindowCompressionConfig(
+                    sliding_window=types.SlidingWindow()
+                ),
+                save_live_blob=False,
+            )
+            stream = runner.run_live(
+                user_id=user_id,
+                session_id=session_id,
+                live_request_queue=queue,
+                run_config=run_config,
+            )
+        except BaseException:
+            queue.close()
+            raise
+        self._session_id = session_id
+        self._queue = queue
+        self._pump = asyncio.create_task(self._read(stream, queue))
 
     async def _default_runner(self):
         from google.adk.agents import LlmAgent
@@ -145,9 +170,8 @@ class GeminiLiveSession:
         return runner, user_id, session_id
 
     async def close(self) -> None:
-        for _, future in self._pending.values():
-            if not future.done():
-                future.set_result({"ok": False, "detail": "session closed"})
+        self._turn = None
+        self._reject_pending("session closed")
         if self._frame_flush:
             self._frame_flush.cancel()
         if self._queue is not None:
@@ -162,8 +186,19 @@ class GeminiLiveSession:
     # --- input -------------------------------------------------------------
 
     async def start_turn(self, turn: int, text: str | None) -> None:
+        if self._queue is None:
+            try:
+                await self._open_stream()
+            except Exception as exc:
+                await self._events.put(exc)
+                return
+            if self._latest_frame is not None:
+                # Electron may skip unchanged captures. Prime the new stream
+                # with its first frame before sending the next user's input.
+                self._send_frame_now(*self._latest_frame, time.monotonic())
         self._turn = turn
         self._in_text = ""
+        self._out_text = ""
         if text is not None:
             types = self._types
             self._queue.send_content(types.Content(role="user", parts=[types.Part(text=text)]))
@@ -172,22 +207,25 @@ class GeminiLiveSession:
         return None  # geometry stays with the desktop; images arrive by media channel
 
     async def send_frame_image(self, frame_id: str, jpeg: bytes) -> None:
+        self._latest_frame = (frame_id, jpeg)
+        if self._queue is None:
+            return
         now = time.monotonic()
         if now - self._last_frame_at >= FRAME_INTERVAL_S:
+            if self._frame_flush:
+                self._frame_flush.cancel()
+                self._frame_flush = None
             self._send_frame_now(frame_id, jpeg, now)
             return
         # Too soon: keep only the newest frame and send it when allowed.
-        self._queued_frame = (frame_id, jpeg)
         if self._frame_flush is None or self._frame_flush.done():
             delay = FRAME_INTERVAL_S - (now - self._last_frame_at)
             self._frame_flush = asyncio.create_task(self._flush_frame(delay))
 
     async def _flush_frame(self, delay: float) -> None:
         await asyncio.sleep(delay)
-        if self._queued_frame is not None:
-            frame_id, jpeg = self._queued_frame
-            self._queued_frame = None
-            self._send_frame_now(frame_id, jpeg, time.monotonic())
+        if self._queue is not None and self._latest_frame is not None:
+            self._send_frame_now(*self._latest_frame, time.monotonic())
 
     def _send_frame_now(self, frame_id: str, jpeg: bytes, now: float) -> None:
         self._queue.send_realtime(self._types.Blob(data=jpeg, mime_type="image/jpeg"))
@@ -195,20 +233,35 @@ class GeminiLiveSession:
         self.model_frame_id = frame_id
 
     async def send_audio(self, pcm: bytes) -> None:
-        self._queue.send_realtime(self._types.Blob(data=pcm, mime_type="audio/pcm;rate=16000"))
+        if self._queue is not None:
+            self._queue.send_realtime(self._types.Blob(data=pcm, mime_type="audio/pcm;rate=16000"))
 
     async def send_tool_result(self, call_id: str, ok: bool, detail: str) -> None:
-        entry = self._pending.get(call_id)
-        if entry and not entry[1].done():
-            entry[1].set_result({"ok": ok, "detail": detail})
+        future = self._pending.get(call_id)
+        if future is not None and not future.done():
+            future.set_result({"ok": ok, "detail": detail})
 
     async def interrupt(self, turn: int) -> None:
-        # Gemini Live has no call to cancel generation. The worker drops this
-        # turn's later output and the desktop silences playback; here the
-        # turn's pending tool calls are answered so the model stops waiting.
-        for call_turn, future in list(self._pending.values()):
-            if call_turn == turn and not future.done():
-                future.set_result({"ok": False, "detail": "the user stopped this task"})
+        if turn != self._turn:
+            return
+        # Live events have no BitBot turn ID. Retire the stream before another
+        # task can claim it, without waiting for the model's final events.
+        queue, self._queue = self._queue, None
+        self._session_id = None
+        self._turn = None
+        self.model_frame_id = None
+        self._reject_pending("the user stopped this task")
+        if self._frame_flush:
+            self._frame_flush.cancel()
+            self._frame_flush = None
+        queue.close()
+        self._pump.cancel()
+
+    def _reject_pending(self, detail: str) -> None:
+        for future in self._pending.values():
+            if not future.done():
+                future.set_result({"ok": False, "detail": detail})
+        self._pending = {}
 
     # --- the tool the model calls ------------------------------------------
 
@@ -221,12 +274,18 @@ class GeminiLiveSession:
           nodes: The boxes, each with a unique id and a short label.
           edges: The arrows, each from a source node id to a target node id.
         """
+        turn = self._turn
+        session = getattr(tool_context, "session", None)
+        if turn is None or getattr(session, "id", None) != self._session_id:
+            return {"ok": False, "detail": "the task is no longer active"}
+
         call_id = getattr(tool_context, "function_call_id", None) or uuid.uuid4().hex
         future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
-        self._pending[call_id] = (self._turn, future)
+        pending = self._pending
+        pending[call_id] = future
         await self._events.put(
             LiveEvent(
-                turn=self._turn,
+                turn=turn,
                 kind="tool_call",
                 call_id=call_id,
                 name="draw_diagram",
@@ -239,17 +298,21 @@ class GeminiLiveSession:
         except TimeoutError:
             return {"ok": False, "detail": "the desktop did not answer in time"}
         finally:
-            self._pending.pop(call_id, None)
+            pending.pop(call_id, None)
 
     # --- output ------------------------------------------------------------
 
-    async def _read(self, stream) -> None:
+    async def _read(self, stream, queue) -> None:
         try:
-            async for event in stream:
-                for live_event in self.translate(event):
-                    await self._events.put(live_event)
+            async with aclosing(stream):
+                async for event in stream:
+                    if queue is not self._queue:
+                        return
+                    for live_event in self.translate(event):
+                        await self._events.put(live_event)
         except Exception as exc:
-            await self._events.put(exc)
+            if queue is self._queue:
+                await self._events.put(_StreamError(queue, exc))
 
     def translate(self, event: Any) -> list[LiveEvent]:
         """Turn one ADK event into worker events for the current turn."""
@@ -257,6 +320,8 @@ class GeminiLiveSession:
         error = getattr(event, "error_code", None)
         if error:
             raise RuntimeError(f"live session error {error}")
+        if turn is None:
+            return out
 
         transcription = getattr(event, "input_transcription", None)
         if transcription is not None:
@@ -305,6 +370,10 @@ class GeminiLiveSession:
             item = await self._events.get()
             if item is None:
                 return
+            if isinstance(item, _StreamError):
+                if item.queue is self._queue:
+                    raise item.error
+                continue
             if isinstance(item, BaseException):
                 raise item
             yield item

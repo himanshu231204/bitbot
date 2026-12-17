@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The Open Code Review summary check no longer requires the summary for authors GitHub marks as `FIRST_TIME_CONTRIBUTOR` or `FIRST_TIMER` (no commit in the repository yet), or on pull requests labelled `good first issue`, and it re-runs when labels change. The contributing guide, `AGENTS.md` and the PR template say so (#73).
 - The release workflow uses the version's changelog section as the release notes when none are written, and runs on current GitHub Actions versions (#69).
 
+### Fixed
+
+- Late Gemini Live speech and diagram proposals from a stopped or superseded task can no longer carry the next task's ID (#21, #82).
+
 ## [0.2.0] - 2026-12-16
 
 The first release with the desktop app. It takes typed requests and, with the default fake session, returns a diagram notice and a reply. There is no screen or microphone capture, speech playback, canvas or installer yet, and the Gemini Live adapter has not been run against a live session.
