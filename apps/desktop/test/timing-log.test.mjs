@@ -1,0 +1,194 @@
+// Opt-in monotonic timing logger: disabled by default, strict privacy allowlist when enabled.
+import { afterEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const app = fileURLToPath(new URL("../", import.meta.url));
+const require = createRequire(import.meta.url);
+const { TimingLog } = require(join(app, "dist/main/timing-log.js"));
+
+const tempDirs = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makeTempFile(name = "timing.jsonl") {
+  const dir = mkdtempSync(join(tmpdir(), "bitbot-timing-log-"));
+  tempDirs.push(dir);
+  return join(dir, name);
+}
+
+const baseMeta = {
+  machine: {
+    platform: "win32",
+    release: "10.0.26100",
+    arch: "x64",
+    cpus: 8,
+    node: "22.13.0",
+    electron: "45.7.0",
+  },
+  network: "wifi",
+  provider: {
+    session: "gemini_live",
+    model: "gemini-2.5-flash",
+  },
+};
+
+test("when path is undefined or blank, TimingLog is disabled and writes nothing", () => {
+  const unset = new TimingLog(undefined, baseMeta);
+  assert.equal(unset.enabled, false);
+  unset.record({
+    domain: "desktop",
+    tsMs: 12.5,
+    stage: "frame_capture",
+    frameId: "f-1",
+  });
+  unset.close();
+
+  const blank = new TimingLog("   ", baseMeta);
+  assert.equal(blank.enabled, false);
+  blank.record({
+    domain: "desktop",
+    tsMs: 20,
+    stage: "request_sent",
+    taskId: "t-1",
+  });
+  blank.close();
+});
+
+test("writes sanitized meta and allowlisted event lines without private extras", () => {
+  const filePath = makeTempFile("nested/session.jsonl");
+  const unsafeMeta = {
+    ...baseMeta,
+    hostname: "SECRET-LAPTOP",
+    username: "alice",
+    path: "C:\\Users\\alice\\private",
+    apiKey: "AIzaSyCanaryKey123",
+    machine: {
+      ...baseMeta.machine,
+      hostname: "SECRET-LAPTOP",
+      username: "alice",
+      homedir: "C:\\Users\\alice",
+    },
+    provider: {
+      ...baseMeta.provider,
+      token: "canary-provider-token",
+    },
+  };
+
+  const log = new TimingLog(filePath, unsafeMeta);
+  assert.equal(log.enabled, true);
+
+  log.record({
+    domain: "desktop",
+    tsMs: 100.123456,
+    stage: "frame_capture",
+    frameId: "f-1",
+    media: "frame",
+    queueDepth: 2,
+    droppedAudio: 0,
+    droppedFrames: 1,
+    text: "CANARY_TRANSCRIPT_SHOULD_NOT_LEAK",
+    pcm: "CANARY_PCM_BYTES",
+    jpeg: "CANARY_JPEG_BYTES",
+    token: "CANARY_TOKEN_VALUE",
+    path: "C:\\Users\\alice\\screenshot.jpg",
+  });
+
+  log.record({
+    domain: "worker",
+    tsMs: 5000.5,
+    stage: "turn_start",
+    taskId: "t-1",
+    frameId: null,
+    media: "text",
+    queueDepth: 1,
+    droppedAudio: 3,
+    droppedFrames: 2,
+    transcript: "private user utterance",
+  });
+
+  // Invalid events must be dropped silently.
+  log.record({ domain: "desktop", tsMs: -5, stage: "frame_capture", frameId: "bad-neg" });
+  log.record({ domain: "desktop", tsMs: Number.NaN, stage: "frame_capture", frameId: "bad-nan" });
+  log.record({ domain: "desktop", tsMs: Number.POSITIVE_INFINITY, stage: "frame_capture" });
+  log.record({ domain: "desktop", tsMs: 150, stage: "not_a_real_stage" });
+  log.record({ domain: "renderer", tsMs: 150, stage: "frame_capture" });
+
+  log.close();
+  // Recording after close is a no-op; closing twice is safe.
+  log.record({ domain: "desktop", tsMs: 200, stage: "request_sent", taskId: "t-after-close" });
+  log.close();
+
+  const raw = readFileSync(filePath, "utf8");
+  for (const forbidden of [
+    "SECRET-LAPTOP",
+    "alice",
+    "AIzaSyCanaryKey123",
+    "canary-provider-token",
+    "CANARY_TRANSCRIPT_SHOULD_NOT_LEAK",
+    "CANARY_PCM_BYTES",
+    "CANARY_JPEG_BYTES",
+    "CANARY_TOKEN_VALUE",
+    "screenshot.jpg",
+    "private user utterance",
+    "bad-neg",
+    "bad-nan",
+    "not_a_real_stage",
+    "t-after-close",
+  ]) {
+    assert.equal(
+      raw.includes(forbidden),
+      false,
+      `unexpected private/invalid content: ${forbidden}`,
+    );
+  }
+
+  const lines = raw.trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(lines.length, 3);
+
+  const [metaLine, ev1, ev2] = lines;
+  assert.equal(metaLine.kind, "meta");
+  assert.deepEqual(Object.keys(metaLine).sort(), [
+    "kind",
+    "machine",
+    "network",
+    "provider",
+    "started_at_iso",
+  ]);
+  assert.deepEqual(metaLine.machine, baseMeta.machine);
+  assert.equal(metaLine.network, "wifi");
+  assert.deepEqual(metaLine.provider, baseMeta.provider);
+  assert.ok(!Number.isNaN(Date.parse(metaLine.started_at_iso)));
+
+  assert.deepEqual(ev1, {
+    kind: "event",
+    domain: "desktop",
+    ts_ms: 100.123,
+    stage: "frame_capture",
+    frame_id: "f-1",
+    media: "frame",
+    queue_depth: 2,
+    dropped_audio: 0,
+    dropped_frames: 1,
+  });
+
+  assert.deepEqual(ev2, {
+    kind: "event",
+    domain: "worker",
+    ts_ms: 5000.5,
+    stage: "turn_start",
+    task_id: "t-1",
+    frame_id: null,
+    media: "text",
+    queue_depth: 1,
+    dropped_audio: 3,
+    dropped_frames: 2,
+  });
+});
