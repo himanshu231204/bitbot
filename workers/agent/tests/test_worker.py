@@ -575,6 +575,133 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assert_all_valid(h)
 
+    async def test_out_of_order_frame_image_never_regresses_latest_frame_id(self):
+        def frame_msg(frame_id: str, captured_at_ms: float):
+            return protocol.make(
+                "frame",
+                None,
+                {
+                    "frame_id": frame_id,
+                    "captured_at_ms": captured_at_ms,
+                    "displays": [
+                        {
+                            "display_id": "d1",
+                            "bounds": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+                            "scale_factor": 1.0,
+                        }
+                    ],
+                },
+            )
+
+        async with Harness() as h:
+            await h.send(protocol.make("media_state", None, {"mic": "live", "screen": "active"}))
+            # Delayed image for already-known older f-1 must not regress f-2
+            await h.send(frame_msg("f-1", 1000.0))
+            await h.send(frame_msg("f-2", 2000.0))
+            await h.worker.on_frame_image("f-1", b"\xff\xd8")
+            self.assertEqual(h.worker.latest_frame_id, "f-2")
+            self.assertIsNotNone(h.session.latest_frame)
+            assert h.session.latest_frame is not None
+            self.assertEqual(h.session.latest_frame["frame_id"], "f-2")
+
+            # Delayed image for older f-0 arriving before its metadata restores f-3 once f-0 metadata lands
+            await h.send(frame_msg("f-3", 3000.0))
+            await h.worker.on_frame_image("f-0", b"\xff\xd8")
+            await h.send(frame_msg("f-0", 500.0))
+            self.assertEqual(h.worker.latest_frame_id, "f-3")
+            self.assertEqual(h.session.latest_frame["frame_id"], "f-3")
+
+            await h.worker.on_frame_image("f-3", b"\xff\xd8\xff")
+            await h.send(request("t-f", "Mic se model tak ka flow draw karo"))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-f")
+
+        proposal = h.of("t-f", "diagram_proposal")[0]["payload"]
+        self.assertEqual(proposal["based_on_frame_id"], "f-3")
+        self.assertEqual(h.session.latest_frame["image_bytes"], 3)
+        self.assert_all_valid(h)
+
+    async def test_stale_superseded_cancel_does_not_clear_active_voice_turn_seq(self):
+        async with Harness() as h:
+            await h.send(protocol.make("media_state", None, {"mic": "live", "screen": "active"}))
+            await h.send(request("t-old", "double complete"))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-old")
+
+            await h.session.emit_voice_turn(
+                1,
+                [{"kind": "input_transcript", "text": "active voice", "final": False}],
+            )
+            await h.wait_for(lambda m: m["type"] == "voice_turn")
+            await h.send(
+                protocol.make("request", "t-voice", {"input": {"kind": "voice", "turn_seq": 1}})
+            )
+            await h.wait_for(lambda m: m["type"] == "transcript" and m["task_id"] == "t-voice")
+
+            # Stale cancel for already-finished t-old must not disrupt active t-voice
+            await h.send(protocol.make("cancel", "t-old", {"reason": "superseded"}))
+            await h.wait_for(lambda m: m["type"] == "cancel_ack" and m["task_id"] == "t-old")
+
+            await h.session.emit_event(
+                LiveEvent(0, "output_transcript", text="kept going", final=True, turn_seq=1)
+            )
+            await h.session.emit_event(LiveEvent(0, "turn_complete", turn_seq=1))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-voice")
+
+        self.assertEqual(
+            [m["payload"]["text"] for m in h.of("t-voice", "transcript")],
+            ["active voice", "kept going"],
+        )
+        self.assert_all_valid(h)
+
+    async def test_cancelled_and_reordered_open_voice_turns_do_not_break_later_voice_requests(self):
+        async with Harness() as h:
+            await h.send(protocol.make("media_state", None, {"mic": "live", "screen": "active"}))
+            # 1) Cancelled incomplete emit_voice_turn must not hijack later un-sequenced voice request
+            await h.session.emit_voice_turn(
+                1,
+                [{"kind": "input_transcript", "text": "aborted", "final": False}],
+            )
+            await h.wait_for(lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 1)
+            await h.send(protocol.make("cancel", "t-c", {"reason": "stop"}))
+            await h.wait_for(lambda m: m["type"] == "cancel_ack" and m["task_id"] == "t-c")
+
+            await h.send(request("t-legacy", None))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-legacy")
+            self.assertEqual(len(h.of("t-legacy", "diagram_proposal")), 1)
+
+            # 2) Two open voice turns: authorizing the second adopts turn_seq=3 and discards turn_seq=2
+            await h.session.emit_voice_turn(
+                2,
+                [
+                    {"kind": "input_transcript", "text": "first", "final": False},
+                    {"kind": "audio", "delay_ms": 50, "pcm_bytes": 320},
+                ],
+            )
+            await h.session.emit_voice_turn(
+                3,
+                [
+                    {"kind": "input_transcript", "text": "second", "final": False},
+                    {"kind": "audio", "delay_ms": 20, "pcm_bytes": 640},
+                    {"kind": "turn_complete"},
+                ],
+            )
+            await h.wait_for(lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 3)
+            await h.send(
+                protocol.make("request", "t-second", {"input": {"kind": "voice", "turn_seq": 3}})
+            )
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-second")
+            await asyncio.sleep(0.06)
+
+            await h.send(request("t-legacy-2", None))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-legacy-2")
+
+        self.assertEqual(
+            [m["payload"]["text"] for m in h.of("t-second", "transcript")],
+            ["second"],
+        )
+        self.assertEqual(h.audio_out, [("t-second", 640)])
+        self.assertEqual(len(h.of("t-legacy-2", "diagram_proposal")), 1)
+        self.assert_all_valid(h)
+
 
 if __name__ == "__main__":
     unittest.main()

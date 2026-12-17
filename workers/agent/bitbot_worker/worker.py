@@ -181,13 +181,8 @@ class Worker:
                 return True
             frame_id = payload["frame_id"]
             self._record_frame_meta(frame_id, payload)
-            current_meta = (
-                self._frame_meta.get(self.latest_frame_id) if self.latest_frame_id else None
-            )
-            if current_meta is None or payload.get("captured_at_ms", 0) >= current_meta.get(
-                "captured_at_ms", 0
-            ):
-                self.latest_frame_id = frame_id
+            if self.latest_frame_id is None or self.latest_frame_id in self._frame_meta:
+                self.latest_frame_id = self._newest_meta_frame_id()
             await self.session.send_frame(payload)
         elif type_ == "request":
             await self._start(task_id, payload["input"])
@@ -228,6 +223,16 @@ class Worker:
             self._frame_meta.pop(evicted_id, None)
             self._frame_images.pop(evicted_id, None)
 
+    def _newest_meta_frame_id(self) -> str | None:
+        best_id: str | None = None
+        best_ts = float("-inf")
+        for fid, meta in self._frame_meta.items():
+            ts = float(meta.get("captured_at_ms", 0))
+            if ts >= best_ts:
+                best_ts = ts
+                best_id = fid
+        return best_id
+
     def _record_frame_meta(self, frame_id: str, meta: dict[str, Any]) -> None:
         self._frame_meta[frame_id] = dict(meta)
         self._frame_meta.move_to_end(frame_id)
@@ -240,9 +245,12 @@ class Worker:
             self._retired_voice_seqs.popitem(last=False)
 
     def _drop_pending_voice_turns(self) -> None:
+        discard = getattr(self.session, "discard_voice_turn", None)
         for pending in self._pending_voice.values():
             self.dropped_events += len(pending.events)
             self._retire_voice_seq(pending.turn_seq)
+            if callable(discard):
+                discard(pending.turn_seq)
         self._pending_voice.clear()
         self._latest_pending_voice_seq = None
 
@@ -274,6 +282,9 @@ class Worker:
             self._active_voice_seq = turn_seq
             self._flush_voice_turn(task_id, pending)
             if self.active_task == task_id:
+                prepare = getattr(self.session, "prepare_voice_turn", None)
+                if callable(prepare):
+                    prepare(turn_seq)
                 await self.session.start_turn(self._turn, None)
             return
 
@@ -327,8 +338,6 @@ class Worker:
             await self.session.interrupt(self._task_turn[task_id])
         if reason != "superseded":
             self._drop_pending_voice_turns()
-        else:
-            self._active_voice_seq = None
         self.emit("cancel_ack", task_id, {"reason": reason})
 
     async def _pump_events(self) -> None:
@@ -417,6 +426,9 @@ class Worker:
             _, evicted = self._pending_voice.popitem(last=False)
             self._retire_voice_seq(evicted.turn_seq)
             self.dropped_events += len(evicted.events)
+            discard = getattr(self.session, "discard_voice_turn", None)
+            if callable(discard):
+                discard(evicted.turn_seq)
             if self._latest_pending_voice_seq == evicted.turn_seq:
                 self._latest_pending_voice_seq = None
         self._pending_voice[event.turn_seq] = _PendingVoiceTurn(
@@ -550,10 +562,19 @@ class Worker:
         """A desktop frame from the media channel."""
         if self._media_state_set and self._screen_state != "active":
             return
-        self.latest_frame_id = frame_id
         self._frame_images[frame_id] = len(jpeg)
         self._frame_images.move_to_end(frame_id)
         self._touch_frame(frame_id)
+        meta = self._frame_meta.get(frame_id)
+        newest_id = self._newest_meta_frame_id()
+        if meta is None or newest_id is None:
+            self.latest_frame_id = frame_id
+        elif float(meta.get("captured_at_ms", 0)) >= float(
+            self._frame_meta[newest_id].get("captured_at_ms", 0)
+        ):
+            self.latest_frame_id = frame_id
+        elif self.latest_frame_id is None or self.latest_frame_id in self._frame_meta:
+            self.latest_frame_id = newest_id
         if self._timing_enabled:
             self._emit_timing(
                 None,
