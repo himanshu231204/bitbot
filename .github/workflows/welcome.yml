@@ -21,12 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/first-interaction@v1
+      - uses: actions/first-interaction@v3
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          issue-message: |
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          issue_message: |
             Thanks for opening your first issue in BitBot! A maintainer will add labels and reply, usually within a week. If you'd like to work on it yourself, say so here, or comment `/claim` on any open issue to take it.
-          pr-message: |
+          pr_message: |
             Thanks for your first pull request to BitBot! Here's what happens next:
 
             - CI runs on Ubuntu and Windows. Your first pull request doesn't need the Open Code Review summary.
