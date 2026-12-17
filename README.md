@@ -16,7 +16,7 @@
 
 BitBot is an open-source, voice-first assistant for Windows. You talk while you work, it sees your screen through Gemini Live, answers out loud, and points, draws or clicks for you. Electron main stays in charge: the model only proposes, and the desktop checks every proposal before anything happens.
 
-> **Early development.** BitBot is not a usable assistant yet. Today you can type a request in the desktop bar and get a diagram proposal and a reply from a fake session, and the app can capture the desktop and microphone. Voice replies, pointing and desktop actions are next on the [roadmap](ROADMAP.md).
+> **Early development.** The desktop app has a testable fake session, screen and microphone capture, speech playback, and an editable diagram canvas. On-screen pointing and native Windows actions are planned. See [Show me where](ROADMAP.md#m2-show-me-where) and [Do it for me](ROADMAP.md#m3-do-it-for-me).
 
 ## How it works
 
@@ -59,8 +59,8 @@ You don't need Windows, an API key or a microphone to help. The contracts and th
 | Milestone | Goal |
 | --- | --- |
 | M1: Voice and canvas | Say an idea, hear a short explanation and get an editable diagram |
-| M2: Show me where | Point to a control on screen while explaining it |
-| M3: Do it for me | Scoped desktop, browser and PowerShell actions, with Stop that really stops |
+| M2: Show me where | Highlight a control in the current Windows app. See [the overlay issue](https://github.com/himanshu231204/bitbot/issues/30) and [the VS Code acceptance test](https://github.com/himanshu231204/bitbot/issues/34). |
+| M3: Do it for me | Scoped desktop, browser and PowerShell actions. [Verify a native Windows click end to end](https://github.com/himanshu231204/bitbot/issues/78). |
 | M4: Live mode hardening | Consent, privacy pauses, cost limits and long sessions |
 | M5: Connectors | Gmail and Buffer through a plugin host for MCP servers |
 | M6: Offline mode | A local fallback through Ollama, and benchmarks |
