@@ -229,15 +229,19 @@ export class WorkerBridge {
     return this.write("frame", null, { ...frame }, sendImage);
   }
 
-  /** Stop the active task. It is invalid at once; main does not wait for cancel_ack. */
+  /** Stop the active or just-completed task. It is invalid at once; main does not wait for cancel_ack. */
   stopTask(): void {
-    // Stop also silences the last completed task's speech that is still arriving.
+    // Stop also silences the last completed task's speech that is still arriving,
+    // and cancels it in the worker so its live stream cannot carry into the next task.
+    const taskId = this.active ?? this.finished;
+    const wasActive = this.active !== null;
     this.finished = null;
     this.options.events.flush?.();
-    const taskId = this.active;
     if (!taskId) return;
-    this.active = null;
-    this.setState("listening");
+    if (wasActive) {
+      this.active = null;
+      this.setState("listening");
+    }
     this.write("cancel", taskId, { reason: "stop" });
   }
 

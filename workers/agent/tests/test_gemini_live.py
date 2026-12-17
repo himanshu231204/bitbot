@@ -81,6 +81,35 @@ def tool_context(call_id: str, session_id: str = "s-1"):
 @unittest.skipIf(gemini_live is None, "google-adk is not installed")
 class GeminiLiveWorkerTest(unittest.IsolatedAsyncioTestCase):
     async def test_stop_then_start_drops_old_speech_tool_and_completion(self):
+        await self.assert_old_output_dropped(complete_before_stop=False)
+
+    async def test_stop_after_completion_still_isolates_the_next_task(self):
+        await self.assert_old_output_dropped(complete_before_stop=True)
+
+    async def test_queued_failure_from_retired_stream_does_not_end_the_next_task(self):
+        old, new = StubRunner(), StubRunner()
+        sessions = iter(((old, "s-1"), (new, "s-2")))
+
+        async def factory():
+            runner, session_id = next(sessions)
+            return runner, "local-user", session_id
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session) as h:
+                await h.send(request("a", "first task"))
+                # Wake the old reader first so it queues the failure before the
+                # worker retires its stream and handles the next request.
+                old.events.put_nowait(ConnectionError("old stream closed"))
+                h._lines.put_nowait(protocol.encode(protocol.make("cancel", "a", {"reason": "stop"})))
+                h._lines.put_nowait(protocol.encode(request("b", "second task")))
+                await h.wait_for(lambda m: m["task_id"] == "b")
+                await new.events.put(event(turn_complete=True))
+                await new.events.put(None)
+                outcome = await h.wait_for(lambda m: m["type"] in {"error", "complete"})
+                self.assertEqual((outcome["type"], outcome["task_id"]), ("complete", "b"))
+
+    async def assert_old_output_dropped(self, *, complete_before_stop):
         runners = [StubRunner(deliver_on_cancel=True), StubRunner()]
         old, new = runners
         sessions = iter(zip(runners, ("s-1", "s-2"), strict=True))
@@ -99,11 +128,15 @@ class GeminiLiveWorkerTest(unittest.IsolatedAsyncioTestCase):
                     event(output_transcription=types.Transcription(text="A started."))
                 )
                 await h.wait_for(lambda m: m["payload"].get("text") == "A started.")
+                if complete_before_stop:
+                    await old.events.put(event(turn_complete=True))
+                    await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "a")
 
                 await h.send(protocol.make("cancel", "a", {"reason": "stop"}))
                 self.assertEqual(len(h.of("a", "cancel_ack")), 1)
                 await h.worker.on_audio(b"\x00" * 3200)
                 await h.send(request("b", "second task"))
+                await h.send(protocol.make("cancel", "a", {"reason": "stop"}))
                 await old.events.put(
                     event(
                         content=audio_event(b"\x02" * 480).content,

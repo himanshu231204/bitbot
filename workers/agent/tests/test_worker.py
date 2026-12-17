@@ -199,6 +199,22 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(out[0]["payload"]["recoverable"])
         self.assertEqual(list(VALIDATOR.iter_errors(out[0])), [])
 
+    async def test_cancel_after_completion_interrupts_once_and_not_newer_tasks(self):
+        async with Harness() as h:
+            await h.send(request("t-1", "double complete"))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-1")
+            await h.send(protocol.make("cancel", "t-1", {"reason": "stop"}))
+            await h.send(protocol.make("cancel", "t-1", {"reason": "stop"}))
+            await h.send(request("t-2", "double complete"))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-2")
+            await h.send(request("t-3", "slow explanation please"))
+            await h.wait_for(lambda m: m["type"] == "speech" and m["task_id"] == "t-3")
+            await h.send(protocol.make("cancel", "t-2", {"reason": "stop"}))
+            self.assertEqual(h.worker.active_task, "t-3")
+        self.assertEqual(h.session.interrupted, [1, 3])
+        self.assertEqual(len(h.of("t-1", "cancel_ack")), 2)
+        self.assertEqual(len(h.of("t-2", "cancel_ack")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

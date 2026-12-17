@@ -19,6 +19,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -29,6 +30,14 @@ DEFAULT_MODEL = "gemini-3.8-live"
 FRAME_INTERVAL_S = 1.0  # the Live API takes at most one video frame per second
 TOOL_RESULT_TIMEOUT_S = 15.0
 APP_NAME = "bitbot"
+
+
+@dataclass(frozen=True)
+class _StreamError:
+    """An ADK stream error tagged with the queue that produced it."""
+
+    queue: Any
+    error: BaseException
 
 INSTRUCTION = """\
 You are BitBot, a voice assistant on the user's Windows computer. The user
@@ -85,7 +94,9 @@ class GeminiLiveSession:
     def __init__(self, model: str = DEFAULT_MODEL, *, runner_factory=None):
         self.model = model
         self._runner_factory = runner_factory
-        self._events: asyncio.Queue[LiveEvent | BaseException | None] = asyncio.Queue()
+        self._events: asyncio.Queue[LiveEvent | _StreamError | BaseException | None] = (
+            asyncio.Queue()
+        )
         self._turn: int | None = None
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._in_text = ""
@@ -208,7 +219,8 @@ class GeminiLiveSession:
 
     async def _flush_frame(self, delay: float) -> None:
         await asyncio.sleep(delay)
-        self._send_frame_now(*self._latest_frame, time.monotonic())
+        if self._queue is not None and self._latest_frame is not None:
+            self._send_frame_now(*self._latest_frame, time.monotonic())
 
     def _send_frame_now(self, frame_id: str, jpeg: bytes, now: float) -> None:
         self._queue.send_realtime(self._types.Blob(data=jpeg, mime_type="image/jpeg"))
@@ -295,7 +307,7 @@ class GeminiLiveSession:
                         await self._events.put(live_event)
         except Exception as exc:
             if queue is self._queue:
-                await self._events.put(exc)
+                await self._events.put(_StreamError(queue, exc))
 
     def translate(self, event: Any) -> list[LiveEvent]:
         """Turn one ADK event into worker events for the current turn."""
@@ -353,6 +365,10 @@ class GeminiLiveSession:
             item = await self._events.get()
             if item is None:
                 return
+            if isinstance(item, _StreamError):
+                if item.queue is self._queue:
+                    raise item.error
+                continue
             if isinstance(item, BaseException):
                 raise item
             yield item
