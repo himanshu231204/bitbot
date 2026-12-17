@@ -20,6 +20,7 @@ const {
   encodeTagged,
   decodeTagged,
   MAX_BODY,
+  MAX_QUEUED_AUDIO_BYTES,
 } = require(join(app, "dist/main/media-client.js"));
 const { WorkerBridge } = require(join(app, "dist/main/worker-bridge.js"));
 const { workerCommand, workerEnv } = require(join(app, "dist/main/worker-config.js"));
@@ -69,7 +70,7 @@ async function fakeServer() {
 
 /** A client that records everything it emits. */
 function client(port, options = {}) {
-  const seen = { audio: [], lost: 0, logs: [] };
+  const seen = { audio: [], lost: 0, logs: [], drops: [] };
   const playable = new Set(options.playable ?? ["t-1"]);
   const c = new MediaClient({
     port,
@@ -78,8 +79,12 @@ function client(port, options = {}) {
     events: {
       audio: (taskId, pcm) => seen.audio.push([taskId, Buffer.from(pcm)]),
       lost: () => seen.lost++,
+      drop: (info) => seen.drops.push(info),
       log: (line) => seen.logs.push(line),
     },
+    ...(options.maxQueuedAudioBytes !== undefined
+      ? { maxQueuedAudioBytes: options.maxQueuedAudioBytes }
+      : {}),
     ...options.extra,
   });
   cleanups.push(() => c.close());
@@ -177,38 +182,182 @@ test("bad mic audio and bad frames are refused before anything is sent", async (
   );
 });
 
-test("mic audio is dropped, not queued, past 64 KiB waiting; a big frame does not count", async () => {
+test("mic audio drops oldest queued chunks past MAX_QUEUED_AUDIO_BYTES; a big frame does not count", async () => {
   const { port } = await fakeServer();
-  const { c } = client(port);
+  const { c, seen } = client(port);
   await c.connect();
+  assert.equal(MAX_QUEUED_AUDIO_BYTES, 32 * 1024);
   // A frame far larger than the audio limit is in flight; audio still goes.
   assert.equal(c.sendFrame("f-big", Buffer.concat([JPEG, Buffer.alloc(512 * 1024)])), true);
+  // First chunk starts writing immediately; subsequent chunks queue behind it.
   assert.equal(c.sendAudio(Buffer.alloc(3200)), true);
-  // Fill the audio allowance in one call stack, before any write completes.
-  let sent = 1;
-  while (c.sendAudio(Buffer.alloc(3200))) sent++;
-  assert.equal(sent, Math.floor((64 * 1024) / (3200 + 5)));
+  const fit = Math.floor(MAX_QUEUED_AUDIO_BYTES / (3200 + 5));
+  for (let i = 0; i < fit; i++) {
+    assert.equal(c.sendAudio(Buffer.alloc(3200)), true);
+  }
+  assert.equal(c.audioQueueLength, fit);
+  assert.equal(c.dropped.micAudio, 0);
+  // Pushing past MAX_QUEUED_AUDIO_BYTES shifts the oldest queued chunk.
+  assert.equal(c.sendAudio(Buffer.alloc(3200)), true);
+  assert.equal(c.audioQueueLength, fit);
   assert.equal(c.dropped.micAudio, 1);
-  // Once written, the allowance is free again.
-  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(seen.drops, [
+    { kind: "audio", reason: "backpressure", count: 1, queueDepth: fit },
+  ]);
+  // Once written, the queue drains and new chunks send cleanly.
+  await until(() => c.audioQueueLength === 0, 5000, "audio queue drained");
   assert.equal(c.sendAudio(Buffer.alloc(3200)), true);
 });
 
-test("a frame is dropped, not queued, while the previous one is still being written", async () => {
+test("audio queue drops oldest queued chunks under backpressure and reports discontinuity", async () => {
   const { port, state } = await fakeServer();
-  const { c } = client(port);
+  const { c, seen } = client(port, { maxQueuedAudioBytes: 6400 });
+  await c.connect();
+  const chunk = (tag) => Buffer.alloc(1600, tag); // 1605 bytes per record; 3 fit in 6400 B
+
+  // Chunk 0 writes immediately; chunks 1..5 queue behind the in-flight write.
+  assert.equal(c.sendAudio(chunk(0)), true);
+  for (let i = 1; i <= 5; i++) {
+    assert.equal(c.sendAudio(chunk(i)), true);
+  }
+  assert.equal(c.audioQueueLength, 3);
+  assert.equal(c.dropped.micAudio, 2);
+  assert.deepEqual(seen.drops, [
+    { kind: "audio", reason: "backpressure", count: 1, queueDepth: 3 },
+    { kind: "audio", reason: "backpressure", count: 1, queueDepth: 3 },
+  ]);
+
+  await until(() => state.received.length === 5, 5000, "HELLO + 4 surviving audio chunks");
+  assert.deepEqual(
+    state.received.slice(1).map((r) => r.body[0]),
+    [0, 3, 4, 5],
+  );
+});
+
+test("clearAudioQueue drops unsent queued audio on mute before it reaches the socket", async () => {
+  const { port, state } = await fakeServer();
+  const { c, seen } = client(port);
+  await c.connect();
+  const chunk = (tag) => Buffer.alloc(1600, tag);
+
+  assert.equal(c.sendAudio(chunk(1)), true);
+  assert.equal(c.sendAudio(chunk(2)), true);
+  assert.equal(c.sendAudio(chunk(3)), true);
+  assert.equal(c.sendAudio(chunk(4)), true);
+  assert.equal(c.audioQueueLength, 3);
+
+  assert.equal(c.clearAudioQueue(), 3);
+  assert.equal(c.audioQueueLength, 0);
+  assert.equal(c.clearAudioQueue(), 0);
+  assert.equal(c.dropped.micAudio, 3);
+  assert.deepEqual(seen.drops, [{ kind: "audio", reason: "mute", count: 3, queueDepth: 0 }]);
+
+  await until(() => state.received.length === 2, 5000, "HELLO + in-flight chunk");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(
+    state.received.slice(1).map((r) => r.body[0]),
+    [1],
+  );
+});
+
+test("a superseded pending frame is dropped while an earlier frame is in flight", async () => {
+  const { port, state } = await fakeServer();
+  const { c, seen } = client(port);
   await c.connect();
   assert.equal(c.sendFrame("f-1", JPEG), true);
-  assert.equal(c.sendFrame("f-2", JPEG), false);
-  assert.equal(c.dropped.frames, 1);
-  await until(() => state.received.length === 2, 5000, "first frame");
-  await new Promise((r) => setTimeout(r, 20)); // the write callback runs
+  assert.equal(c.sendFrame("f-2", JPEG), true);
+  assert.equal(c.dropped.frames, 0);
   assert.equal(c.sendFrame("f-3", JPEG), true);
-  await until(() => state.received.length === 3, 5000, "third frame");
+  assert.equal(c.dropped.frames, 1);
+  assert.deepEqual(seen.drops, [
+    { kind: "frame", reason: "backpressure", count: 1, queueDepth: 1 },
+  ]);
+  await until(() => state.received.length === 3, 5000, "first and newest frames");
   assert.deepEqual(
     state.received.slice(1).map((r) => decodeTagged(r.body).tag),
     ["f-1", "f-3"],
   );
+});
+
+test("pendingFrame keeps only the newest JPEG under slow socket and clearPendingFrame discards it", async () => {
+  const { port, state } = await fakeServer();
+  const { c, seen } = client(port);
+  await c.connect();
+  const frameBytes = (marker) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, marker, 0xff, 0xd9]);
+
+  // f-1 is in flight, f-2 enters 1-slot pendingFrame, f-3 replaces f-2.
+  assert.equal(c.sendFrame("f-1", frameBytes(1)), true);
+  assert.equal(c.sendFrame("f-2", frameBytes(2)), true);
+  assert.equal(c.sendFrame("f-3", frameBytes(3)), true);
+  assert.equal(c.dropped.frames, 1);
+  assert.deepEqual(seen.drops, [
+    { kind: "frame", reason: "backpressure", count: 1, queueDepth: 1 },
+  ]);
+  await until(() => state.received.length === 3, 5000, "f-1 and f-3 received");
+  await new Promise((r) => setTimeout(r, 20)); // allow f-3 write callback to clear frameInFlight
+  assert.deepEqual(
+    state.received.slice(1).map((r) => {
+      const decoded = decodeTagged(r.body);
+      return [decoded.tag, decoded.payload[5]];
+    }),
+    [
+      ["f-1", 1],
+      ["f-3", 3],
+    ],
+  );
+
+  // Repeat with clearPendingFrame() while in flight: cleared pending frame must not reach server.
+  assert.equal(c.sendFrame("f-4", frameBytes(4)), true);
+  assert.equal(c.sendFrame("f-5", frameBytes(5)), true);
+  assert.equal(c.clearPendingFrame(), true);
+  assert.equal(c.clearPendingFrame(), false);
+  assert.equal(c.dropped.frames, 2);
+  assert.deepEqual(seen.drops[1], { kind: "frame", reason: "pause", count: 1, queueDepth: 0 });
+  await until(() => state.received.length === 4, 5000, "only f-4 received");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(
+    state.received.slice(1).map((r) => decodeTagged(r.body).tag),
+    ["f-1", "f-3", "f-4"],
+  );
+});
+
+test("close, lose, and oversized audio cap leave queues empty without false mute/pause drops", async () => {
+  const { port, state } = await fakeServer();
+  const { c: tiny, seen: tinySeen } = client(port, { maxQueuedAudioBytes: 100 });
+  await tiny.connect();
+  assert.equal(tiny.sendAudio(Buffer.alloc(200)), false);
+  assert.equal(tiny.dropped.micAudio, 1);
+  assert.deepEqual(tinySeen.drops, [
+    { kind: "audio", reason: "backpressure", count: 1, queueDepth: 0 },
+  ]);
+  // Queue a frame and audio on another client, then close() immediately.
+  const { c: closed, seen: closedSeen } = client(port);
+  await closed.connect();
+  assert.equal(closed.sendAudio(Buffer.alloc(1600)), true);
+  assert.equal(closed.sendAudio(Buffer.alloc(1600)), true);
+  assert.equal(closed.sendFrame("f-1", JPEG), true);
+  assert.equal(closed.sendFrame("f-2", JPEG), true);
+  assert.equal(closed.audioQueueLength, 1);
+  closed.close();
+  assert.equal(closed.audioQueueLength, 0);
+  assert.equal(closed.clearAudioQueue(), 0);
+  assert.equal(closed.clearPendingFrame(), false);
+  assert.deepEqual(closedSeen.drops, []);
+
+  // Same when the worker drops the connection (lose()).
+  const { c: broken, seen: brokenSeen } = client(port);
+  await broken.connect();
+  await until(() => state.connections === 3, 5000, "third socket");
+  assert.equal(broken.sendAudio(Buffer.alloc(1600)), true);
+  assert.equal(broken.sendAudio(Buffer.alloc(1600)), true);
+  assert.equal(broken.sendFrame("f-3", JPEG), true);
+  assert.equal(broken.sendFrame("f-4", JPEG), true);
+  state.socket.destroy();
+  await until(() => brokenSeen.lost === 1, 5000, "lost callback");
+  assert.equal(broken.audioQueueLength, 0);
+  assert.equal(broken.clearAudioQueue(), 0);
+  assert.equal(broken.clearPendingFrame(), false);
+  assert.deepEqual(brokenSeen.drops, []);
 });
 
 test("speech plays only for a playable task; a stopped task's audio is dropped", async () => {

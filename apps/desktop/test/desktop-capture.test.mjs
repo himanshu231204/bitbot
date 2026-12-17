@@ -79,9 +79,13 @@ test("rejects incomplete multi-monitor captures instead of guessing which screen
 function stream(t, capture = async () => ({ displays, jpeg })) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
   const sent = [];
+  const recorded = [];
   let accept = true;
   const active = new DesktopCapture({
     capture,
+    captureRecorded: (metadata) => {
+      recorded.push(metadata);
+    },
     send: (metadata, image) => {
       sent.push({ metadata, image });
       return accept;
@@ -93,6 +97,7 @@ function stream(t, capture = async () => ({ displays, jpeg })) {
   return {
     active,
     sent,
+    recorded,
     accept: (value) => {
       accept = value;
     },
@@ -179,4 +184,68 @@ test("a slow capture keeps the send rate capped and preserves a refresh requeste
   await tick(1);
   assert.equal(sent.length, 2);
   assert.equal(sent[1].metadata.captured_at_ms, 2500);
+});
+
+test("stop clears lastSent and refreshPending so resuming sends a fresh frame and discards in-flight capture", async (t) => {
+  let resolveSlow;
+  let slow = false;
+  const { active, sent, recorded, accept, tick } = stream(t, () =>
+    slow
+      ? new Promise((resolve) => {
+          resolveSlow = resolve;
+        })
+      : Promise.resolve({ displays, jpeg }),
+  );
+  active.start();
+  await flush();
+  assert.equal(sent.length, 1);
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].captured_at_ms, 0);
+
+  // Identical frame is skipped and does not fire captureRecorded.
+  await tick(1000);
+  assert.equal(sent.length, 1);
+  assert.equal(recorded.length, 1);
+
+  // Backpressure still fires captureRecorded before send().
+  accept(false);
+  active.refresh();
+  await tick(1000);
+  assert.equal(recorded.length, 2);
+  assert.equal(recorded[1].captured_at_ms, 2000);
+  assert.equal(sent.length, 2);
+
+  // Start an in-flight capture while refreshPending is true (preserved by failed forced send),
+  // then stop() before it resolves.
+  accept(true);
+  slow = true;
+  await tick(1000);
+  active.refresh();
+  active.stop();
+  assert.equal(active.lastSent, undefined);
+  assert.equal(active.refreshPending, false);
+  resolveSlow({ displays: [primary], jpeg });
+  await tick(3000);
+  assert.equal(sent.length, 2);
+  assert.equal(recorded.length, 2);
+
+  // Resuming (a new DesktopCapture after pause) sends a fresh frame immediately even with the same pixels.
+  const resumedSent = [];
+  const resumedRecorded = [];
+  const resumed = new DesktopCapture({
+    capture: async () => ({ displays, jpeg }),
+    captureRecorded: (metadata) => resumedRecorded.push(metadata),
+    send: (metadata, image) => {
+      resumedSent.push({ metadata, image });
+      return true;
+    },
+    now: Date.now,
+    failed: () => assert.fail("unexpected capture error"),
+  });
+  t.after(() => resumed.stop());
+  resumed.start();
+  await flush();
+  assert.equal(resumedSent.length, 1);
+  assert.equal(resumedRecorded.length, 1);
+  assert.ok(resumedRecorded[0].captured_at_ms > recorded[1].captured_at_ms);
 });
