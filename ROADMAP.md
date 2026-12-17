@@ -41,7 +41,7 @@ Say an idea and get a short spoken explanation plus an editable diagram, with mi
 
 ## [M2: Show me where](https://github.com/himanshu231204/bitbot/milestone/2)
 
-BitBot points at a control on screen without clicking, across monitors and display scaling.
+BitBot points at a control on screen without clicking, across monitors and display scaling. For example, asking where the terminal is in VS Code should show a ring and a short label over the Terminal menu. Electron main checks that the target still matches the observation before showing the overlay. Stop clears the guidance.
 
 | Issue | Area | Size |
 | --- | --- | --- |
@@ -66,6 +66,7 @@ BitBot clicks and types for the user, with a visible cursor, a dispatch gate, ta
 | [#40](https://github.com/himanshu231204/bitbot/issues/40) Integrations: browser actions with Playwright and an element ring (Brave) (needs: windows) | integrations | L |
 | [#41](https://github.com/himanshu231204/bitbot/issues/41) Integrations: narrow PowerShell actions with typed inputs | integrations | M |
 | [#42](https://github.com/himanshu231204/bitbot/issues/42) Acceptance: YouTube-to-X interruption test (needs: windows, needs: api key) | tests | M |
+| [#78](https://github.com/himanshu231204/bitbot/issues/78) Acceptance: verify a native Windows click end to end | tests | S |
 
 ## [M4: Live mode hardening](https://github.com/himanshu231204/bitbot/milestone/4)
 
