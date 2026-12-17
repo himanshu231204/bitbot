@@ -12,6 +12,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from bitbot_worker import protocol
+
+from .helpers import Harness, request
+
 try:
     from bitbot_worker import gemini_live
     from bitbot_worker.gemini_live import GeminiLiveSession
@@ -27,26 +31,137 @@ def event(**fields):
     return Event(author="bitbot", **fields)
 
 
+def audio_event(pcm: bytes):
+    return event(
+        content=types.Content(
+            role="model",
+            parts=[types.Part(inline_data=types.Blob(data=pcm, mime_type="audio/pcm;rate=24000"))],
+        )
+    )
+
+
 class StubRunner:
     """Records run_live arguments and streams events the test pushes."""
 
-    def __init__(self):
+    def __init__(self, *, deliver_on_cancel=False):
         self.calls = []
         self.events: asyncio.Queue = asyncio.Queue()
+        self.deliver_on_cancel = deliver_on_cancel
+        self.closed = asyncio.Event()
 
     def run_live(self, **kwargs):
         self.calls.append(kwargs)
 
         async def stream():
-            while True:
-                item = await self.events.get()
-                if item is None:
-                    return
-                if isinstance(item, BaseException):
-                    raise item
-                yield item
+            try:
+                while True:
+                    try:
+                        item = await self.events.get()
+                    except asyncio.CancelledError:
+                        if not self.deliver_on_cancel:
+                            raise
+                        # Simulate one final delivery during stream teardown.
+                        yield await self.events.get()
+                        return
+                    if item is None:
+                        return
+                    if isinstance(item, BaseException):
+                        raise item
+                    yield item
+            finally:
+                self.closed.set()
 
         return stream()
+
+
+def tool_context(call_id: str, session_id: str = "s-1"):
+    return SimpleNamespace(function_call_id=call_id, session=SimpleNamespace(id=session_id))
+
+
+@unittest.skipIf(gemini_live is None, "google-adk is not installed")
+class GeminiLiveWorkerTest(unittest.IsolatedAsyncioTestCase):
+    async def test_stop_then_start_drops_old_speech_tool_and_completion(self):
+        runners = [StubRunner(deliver_on_cancel=True), StubRunner()]
+        old, new = runners
+        sessions = iter(zip(runners, ("s-1", "s-2"), strict=True))
+
+        async def factory():
+            runner, session_id = next(sessions)
+            return runner, "local-user", session_id
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session) as h:
+                await h.send(request("a", "first task"))
+                await h.worker.on_frame_image("f-1", b"latest frame")
+                await old.events.put(audio_event(b"\x01" * 960))
+                await old.events.put(
+                    event(output_transcription=types.Transcription(text="A started."))
+                )
+                await h.wait_for(lambda m: m["payload"].get("text") == "A started.")
+
+                await h.send(protocol.make("cancel", "a", {"reason": "stop"}))
+                self.assertEqual(len(h.of("a", "cancel_ack")), 1)
+                await h.worker.on_audio(b"\x00" * 3200)
+                await h.send(request("b", "second task"))
+                await old.events.put(
+                    event(
+                        content=audio_event(b"\x02" * 480).content,
+                        output_transcription=types.Transcription(text=" A late.", finished=True),
+                        turn_complete=True,
+                    )
+                )
+                result = await asyncio.wait_for(
+                    session.draw_diagram([{"id": "old", "label": "Old"}], [], tool_context("old")),
+                    timeout=2,
+                )
+                self.assertFalse(result["ok"])
+                await asyncio.wait_for(old.closed.wait(), timeout=2)
+                self.assertEqual(len(new.calls), 1)
+                frame, text = queued(session)
+                self.assertEqual(frame.blob.data, b"latest frame")
+                self.assertEqual(text.content.parts[0].text, "second task")
+                self.assertEqual(h.worker.active_task, "b")
+
+                proposal = asyncio.create_task(
+                    session.draw_diagram(
+                        [{"id": "new", "label": "New"}], [], tool_context("new", "s-2")
+                    )
+                )
+                self.addAsyncCleanup(cancel_task, proposal)
+                offered = await h.wait_for(lambda m: m["type"] == "diagram_proposal")
+                self.assertEqual(offered["payload"]["based_on_frame_id"], "f-1")
+                await h.send(protocol.make("tool_result", "b", {"call_id": "new", "ok": True}))
+                self.assertTrue((await asyncio.wait_for(proposal, 2))["ok"])
+                await new.events.put(audio_event(b"\x03" * 1920))
+                await new.events.put(
+                    event(
+                        output_transcription=types.Transcription(text="B finished.", finished=True)
+                    )
+                )
+                await new.events.put(event(turn_complete=True))
+                await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "b")
+                await new.events.put(None)
+
+        self.assertEqual(
+            {
+                "audio": h.audio_out,
+                "b_proposals": [m["payload"]["call_id"] for m in h.of("b", "diagram_proposal")],
+                "b_speech": [m["payload"]["text"] for m in h.of("b", "speech")],
+                "b_completions": len(h.of("b", "complete")),
+            },
+            {
+                "audio": [("a", 960), ("b", 1920)],
+                "b_proposals": ["new"],
+                "b_speech": ["B finished."],
+                "b_completions": 1,
+            },
+        )
+
+
+async def cancel_task(task):
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 def queued(session):
@@ -177,7 +292,7 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             self.session.draw_diagram(
                 [gemini_live.DiagramNode(id="mic", label="Mic"), {"id": "model", "label": "Model"}],
                 [gemini_live.DiagramEdge(source="mic", target="model", label="audio")],
-                SimpleNamespace(function_call_id="fc-1"),
+                tool_context("fc-1"),
             )
         )
         (proposal,) = await self.next_events(1)
@@ -194,29 +309,18 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
         await self.session.send_tool_result("fc-1", True, "drawn")
         self.assertEqual(await asyncio.wait_for(call, 1), {"ok": True, "detail": "drawn"})
 
-    async def test_stop_answers_the_stopped_turns_pending_calls_only(self):
+    async def test_stop_answers_pending_call_without_waiting_for_turn_complete(self):
         await self.session.start_turn(1, "a")
-        old = asyncio.create_task(
-            self.session.draw_diagram([], [], SimpleNamespace(function_call_id="old"))
-        )
-        await self.next_events(1)
-        await self.session.start_turn(2, "b")
-        new = asyncio.create_task(
-            self.session.draw_diagram([], [], SimpleNamespace(function_call_id="new"))
-        )
+        old = asyncio.create_task(self.session.draw_diagram([], [], tool_context("old")))
         await self.next_events(1)
         await self.session.interrupt(1)
         self.assertEqual((await asyncio.wait_for(old, 1))["ok"], False)
-        self.assertFalse(new.done())
-        await self.session.send_tool_result("new", True, "")
-        self.assertTrue((await asyncio.wait_for(new, 1))["ok"])
 
     async def test_unanswered_call_times_out(self):
+        await self.session.start_turn(1, "draw")
         with mock.patch.object(gemini_live, "TOOL_RESULT_TIMEOUT_S", 0.02):
-            result = await self.session.draw_diagram(
-                [], [], SimpleNamespace(function_call_id="slow")
-            )
-        self.assertFalse(result["ok"])
+            result = await self.session.draw_diagram([], [], tool_context("slow"))
+            self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
 
 
 @unittest.skipIf(gemini_live is None, "google-adk is not installed")
