@@ -23,7 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- Late Gemini Live speech and diagram proposals from a stopped or superseded task can no longer carry the next task's ID (#21).
+- Late Gemini Live speech and diagram proposals from a stopped or superseded task can no longer carry the next task's ID (#21, #82).
 
 ## [0.2.0] - 2026-12-16
 

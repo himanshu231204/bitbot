@@ -368,6 +368,24 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
                 await session.start()
         factory.assert_not_called()
 
+    async def test_open_stream_closes_queue_when_run_live_fails(self):
+        queues = []
+
+        class BrokenRunner:
+            def run_live(self, **kwargs):
+                queues.append(kwargs["live_request_queue"])
+                raise RuntimeError("run_live failed")
+
+        async def factory():
+            return BrokenRunner(), "local-user", "s-1"
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            with self.assertRaisesRegex(RuntimeError, "run_live failed"):
+                await session.start()
+        self.assertEqual(len(queues), 1)
+        self.assertTrue(queues[0]._queue.get_nowait().close)
+
     async def test_default_runner_declares_a_non_blocking_diagram_tool(self):
         session = GeminiLiveSession("test-model")
         runner, user_id, session_id = await session._default_runner()

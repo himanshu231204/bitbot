@@ -128,23 +128,27 @@ class GeminiLiveSession:
         types = self._types
         runner, user_id, session_id = await (self._runner_factory or self._default_runner)()
         queue = LiveRequestQueue()
-        run_config = RunConfig(
-            streaming_mode=StreamingMode.BIDI,
-            response_modalities=["AUDIO"],
-            # ADK reconnects on GoAway with the latest resumption handle.
-            session_resumption=types.SessionResumptionConfig(),
-            # Audio and video sessions end after 2 minutes without compression.
-            context_window_compression=types.ContextWindowCompressionConfig(
-                sliding_window=types.SlidingWindow()
-            ),
-            save_live_blob=False,
-        )
-        stream = runner.run_live(
-            user_id=user_id,
-            session_id=session_id,
-            live_request_queue=queue,
-            run_config=run_config,
-        )
+        try:
+            run_config = RunConfig(
+                streaming_mode=StreamingMode.BIDI,
+                response_modalities=["AUDIO"],
+                # ADK reconnects on GoAway with the latest resumption handle.
+                session_resumption=types.SessionResumptionConfig(),
+                # Audio and video sessions end after 2 minutes without compression.
+                context_window_compression=types.ContextWindowCompressionConfig(
+                    sliding_window=types.SlidingWindow()
+                ),
+                save_live_blob=False,
+            )
+            stream = runner.run_live(
+                user_id=user_id,
+                session_id=session_id,
+                live_request_queue=queue,
+                run_config=run_config,
+            )
+        except BaseException:
+            queue.close()
+            raise
         self._session_id = session_id
         self._queue = queue
         self._pump = asyncio.create_task(self._read(stream, queue))
