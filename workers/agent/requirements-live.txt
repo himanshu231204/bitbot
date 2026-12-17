@@ -51,4 +51,4 @@ typing_extensions==4.16.0
 urllib3==2.8.1
 uvicorn==0.57.0
 watchdog==7.1.1
-websockets==15.0.1
+websockets==17.4
