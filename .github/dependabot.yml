@@ -20,8 +20,15 @@ updates:
       npm-minor-and-patch:
         update-types: [minor, patch]
 
+  # The requirements files are a full pip freeze, so most pins are packages that
+  # google-adk pulls in and caps (websockets, OpenTelemetry, tenacity, ...).
+  # Updating those one by one only produces PRs that can't install, so only the
+  # worker's direct dependencies are updated; the rest follow google-adk.
   - package-ecosystem: pip
     directory: "/workers/agent" # pinned requirements-live.txt and requirements-dev.txt
+    allow:
+      - dependency-name: "google-adk"
+      - dependency-name: "jsonschema"
     schedule:
       interval: weekly
       day: monday
