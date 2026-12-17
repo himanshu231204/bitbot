@@ -42,7 +42,11 @@ test("each skill has a SKILL.md with a matching name and a description", () => {
     // A description may sit on the same line or, after ">" or "|", on indented lines below.
     const desc = front[1].match(/^description:[ \t]*(.*)((?:\r?\n[ \t]+\S.*)*)/m);
     const text = desc && (desc[1].replace(/^[>|][-+]?$/, "") + desc[2]).trim();
-    assert.ok(text, `${name}/SKILL.md has no description`);
+    // An empty quoted scalar ("" or '') is no description either.
+    assert.ok(
+      text?.replace(/^(["'])([\s\S]*)\1$/, "$2").trim(),
+      `${name}/SKILL.md has no description`,
+    );
   }
 });
 
