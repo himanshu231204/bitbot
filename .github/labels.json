@@ -1,0 +1,167 @@
+[
+  {
+    "color": "f143ab",
+    "description": "Barrier affecting people with disabilities",
+    "name": "accessibility"
+  },
+  {
+    "color": "EDEDED",
+    "description": "CI, packaging and release automation",
+    "name": "area: ci"
+  },
+  {
+    "color": "BFD4F2",
+    "description": "Plugin host, MCP, Gmail and Buffer",
+    "name": "area: connectors"
+  },
+  {
+    "color": "FBCA04",
+    "description": "Message, diagram and manifest schemas and fixtures",
+    "name": "area: contracts"
+  },
+  {
+    "color": "1D76DB",
+    "description": "Electron main, preload and renderer",
+    "name": "area: desktop"
+  },
+  {
+    "color": "C5DEF5",
+    "description": "Windows UI Automation, browser and PowerShell adapters",
+    "name": "area: integrations"
+  },
+  {
+    "color": "0E8A16",
+    "description": "Click-through pointer, ring and annotation overlay",
+    "name": "area: overlay"
+  },
+  {
+    "color": "D4C5F9",
+    "description": "Fixtures, end-to-end and acceptance tests",
+    "name": "area: tests"
+  },
+  {
+    "color": "5319E7",
+    "description": "Python worker, ADK and the Gemini Live session",
+    "name": "area: worker"
+  },
+  {
+    "name": "breaking change",
+    "color": "e11d21",
+    "description": "Changes a contract, setting or behaviour people rely on"
+  },
+  {
+    "color": "d73a4a",
+    "description": "Something isn't working",
+    "name": "bug"
+  },
+  {
+    "name": "dependencies",
+    "color": "0366d6",
+    "description": "Dependency updates, usually from Dependabot"
+  },
+  {
+    "color": "0075ca",
+    "description": "Improvements or additions to documentation",
+    "name": "documentation"
+  },
+  {
+    "color": "cfd3d7",
+    "description": "This issue or pull request already exists",
+    "name": "duplicate"
+  },
+  {
+    "color": "a2eeef",
+    "description": "New feature or request",
+    "name": "enhancement"
+  },
+  {
+    "color": "7057ff",
+    "description": "Good for newcomers",
+    "name": "good first issue"
+  },
+  {
+    "color": "008672",
+    "description": "Extra attention is needed",
+    "name": "help wanted"
+  },
+  {
+    "color": "e4e669",
+    "description": "This doesn't seem right",
+    "name": "invalid"
+  },
+  {
+    "color": "D93F0B",
+    "description": "Needs a Gemini API key or a provider account to finish",
+    "name": "needs: api key"
+  },
+  {
+    "color": "F9D0C4",
+    "description": "Agree the approach in the issue before writing code",
+    "name": "needs: design"
+  },
+  {
+    "color": "B60205",
+    "description": "Must be built or verified on a real Windows 11 machine",
+    "name": "needs: windows"
+  },
+  {
+    "name": "pinned",
+    "color": "0e8a16",
+    "description": "Never marked stale"
+  },
+  {
+    "color": "d876e3",
+    "description": "Further information is requested",
+    "name": "question"
+  },
+  {
+    "color": "000000",
+    "description": "Roadmap tracking issue",
+    "name": "roadmap"
+  },
+  {
+    "name": "security",
+    "color": "ee0701",
+    "description": "Security hardening (report vulnerabilities privately, see SECURITY.md)"
+  },
+  {
+    "color": "2E8B57",
+    "description": "A week or more; may be split",
+    "name": "size: L"
+  },
+  {
+    "color": "7BCF85",
+    "description": "A few days of work",
+    "name": "size: M"
+  },
+  {
+    "color": "C2E0C6",
+    "description": "About a day of work",
+    "name": "size: S"
+  },
+  {
+    "name": "stale",
+    "color": "ededed",
+    "description": "No activity while waiting on the author; closes soon"
+  },
+  {
+    "name": "status: blocked",
+    "color": "b60205",
+    "description": "Blocked by another issue, PR or upstream change"
+  },
+  {
+    "name": "status: needs triage",
+    "color": "fbca04",
+    "description": "New; a maintainer has not looked at it yet"
+  },
+  {
+    "name": "status: waiting on author",
+    "color": "d4c5f9",
+    "description": "Waiting for the author to reply or push changes"
+  },
+  {
+    "color": "ffffff",
+    "description": "This will not be worked on",
+    "name": "wontfix"
+  }
+]

@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Open-mic capture at 16 kHz with per-session consent and a Mute button. Audio is sent in 100 ms chunks, and typing works without the mic (#12, #72).
 - An editable diagram canvas in the bar, built with React Flow. A checked diagram from the model opens it, laid out left to right; the user can drag boxes (arrows stay attached), move the focused box with the arrow keys and rename a box with a double-click or F2, including Hindi and Hinglish labels. A newer diagram for the same task replaces it, an invalid one leaves it as it was, and the bar grows to fit it. Edits stay on the canvas for now (#15, #76).
 - Streamed speech playback in the bar: 24 kHz model audio plays through a 100 ms jitter buffer, and Stop, double Escape, a worker interruption, a new request or the end of the session flushes queued audio at once (#13, #74).
+- Maintainer tooling for a growing contributor base: labels kept as code in `.github/labels.json` (synced by `.github/workflows/labels.yml`) with new `status: …`, `breaking change`, `dependencies`, `security`, `stale` and `pinned` labels; automatic `area: …` labels on pull requests; a welcome comment on first issues and PRs; a stale policy that only touches items waiting on their author; weekly grouped Dependabot updates; a Conventional Commit check on PR titles; and a maintainer guide, `MAINTAINING.md` (#84).
 
 ### Changed
 
@@ -21,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The README is shorter: what BitBot is, its status, how it works, quick start, roadmap and docs. The design sections (Skydive baseline, continuous loop, framework decision, architecture, plugins, real-time plan, Windows distribution, build order and implementation handoff) moved unchanged to `docs/design.md`, and links to the handoff now point there (#73).
 - The Open Code Review summary check no longer requires the summary for authors GitHub marks as `FIRST_TIME_CONTRIBUTOR` or `FIRST_TIMER` (no commit in the repository yet), or on pull requests labelled `good first issue`, and it re-runs when labels change. The contributing guide, `AGENTS.md` and the PR template say so (#73).
 - The release workflow uses the version's changelog section as the release notes when none are written, and runs on current GitHub Actions versions (#69).
+- New bug reports and feature requests get `status: needs triage`. `CODEOWNERS` lists the sensitive paths separately, ready for a co-maintainer. The contributing guide explains what happens after a PR is opened, squash-merging with a Conventional Commit title, and the `status: …` labels (#84).
 
 ### Fixed
 
