@@ -22,9 +22,7 @@ const metaLine = JSON.stringify({
 
 const ev = (fields) => JSON.stringify({ kind: "event", ...fields });
 
-test(
-  "omits incomplete spans instead of counting them as 0 and keeps desktop/worker domains isolated",
-  () => {
+test("omits incomplete spans and keeps desktop/worker domains isolated", () => {
   const lines = [
     metaLine,
     // Desktop frame capture -> frame sent (3 complete spans: 10, 20, 30 ms; 1 incomplete f-4)

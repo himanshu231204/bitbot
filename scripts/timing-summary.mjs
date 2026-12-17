@@ -289,8 +289,13 @@ export function formatTimingSummary(summary) {
 
   const { localCaptureFps, localCaptureFrames, providerSendFps, providerSendFrames } =
     summary.cadence;
-  const { maxQueueDepth, droppedAudio, droppedFrames, droppedAudioByDomain, droppedFramesByDomain } =
-    summary.queues;
+  const {
+    maxQueueDepth,
+    droppedAudio,
+    droppedFrames,
+    droppedAudioByDomain,
+    droppedFramesByDomain,
+  } = summary.queues;
 
   return [
     `Machine: ${machineLabel}`,
