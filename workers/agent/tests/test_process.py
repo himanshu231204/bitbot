@@ -113,6 +113,38 @@ class ProcessTests(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
 
+    def test_protocol_decodes_media_state_and_voice_turn_seq(self):
+        valid_media_state = protocol.make(
+            "media_state", None, {"mic": "live", "screen": "active", "timing": True}
+        )
+        self.assertEqual(protocol.decode(protocol.encode(valid_media_state)), valid_media_state)
+
+        valid_media_state_no_timing = protocol.make(
+            "media_state", None, {"mic": "muted", "screen": "paused"}
+        )
+        self.assertEqual(
+            protocol.decode(protocol.encode(valid_media_state_no_timing)),
+            valid_media_state_no_timing,
+        )
+
+        valid_voice_req = protocol.make(
+            "request", "t-1", {"input": {"kind": "voice", "turn_seq": 1}}
+        )
+        self.assertEqual(protocol.decode(protocol.encode(valid_voice_req)), valid_voice_req)
+
+        invalid_cases = [
+            protocol.make("media_state", "t-1", {"mic": "live", "screen": "active"}),
+            protocol.make("media_state", None, {"mic": "broken", "screen": "active"}),
+            protocol.make("media_state", None, {"mic": "live", "screen": "broken"}),
+            protocol.make("media_state", None, {"mic": "live", "screen": "active", "timing": "yes"}),
+            protocol.make("request", "t-1", {"input": {"kind": "voice", "turn_seq": 0}}),
+            protocol.make("request", "t-1", {"input": {"kind": "voice", "turn_seq": True}}),
+        ]
+        for bad in invalid_cases:
+            with self.subTest(bad=bad):
+                with self.assertRaises(protocol.MalformedMessage):
+                    protocol.decode(protocol.encode(bad))
+
 
 if __name__ == "__main__":
     unittest.main()
