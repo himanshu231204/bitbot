@@ -37,5 +37,5 @@ Thumbs.db
 .ocr/
 
 # Superpowers skill workspaces: brainstorm mockups and their session key,
-# plan workspaces (.claude/skills)
+# plan workspaces (.agents/skills)
 .superpowers/

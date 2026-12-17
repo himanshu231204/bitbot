@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The agent skills moved from `.claude/skills` to `.agents/skills`, where Codex, Gemini CLI, Cursor, GitHub Copilot and OpenCode find them, so every coding agent uses the same 17 skills. `.claude/skills` keeps a link to each one for Claude Code, a repository test keeps the two in step, and `AGENTS.md`, the contributing and development guides and the skills README point to the new place and explain symlinks on Windows.
 - The README is shorter: what BitBot is, its status, how it works, quick start, roadmap and docs. The design sections (Skydive baseline, continuous loop, framework decision, architecture, plugins, real-time plan, Windows distribution, build order and implementation handoff) moved unchanged to `docs/design.md`, and links to the handoff now point there (#73).
 - The Open Code Review summary check no longer requires the summary for authors GitHub marks as `FIRST_TIME_CONTRIBUTOR` or `FIRST_TIMER` (no commit in the repository yet), or on pull requests labelled `good first issue`, and it re-runs when labels change. The contributing guide, `AGENTS.md` and the PR template say so (#73).
 - The release workflow uses the version's changelog section as the release notes when none are written, and runs on current GitHub Actions versions (#69).
