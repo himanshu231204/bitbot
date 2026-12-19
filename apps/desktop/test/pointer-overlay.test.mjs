@@ -29,7 +29,7 @@ const flush = async () => {
   await Promise.resolve();
 };
 
-function harness({ protection = true, deferReady = false, failLoad = false } = {}) {
+function harness({ protection = true, deferReady = false, failLoad = false, workAreaHeight } = {}) {
   const unavailable = [];
   const windows = [];
   const ipc = new EventEmitter();
@@ -57,7 +57,17 @@ function harness({ protection = true, deferReady = false, failLoad = false } = {
     w.protected = false;
     w.webContents = new EventEmitter();
     w.webContents.mainFrame = {};
-    w.contentBounds = { x: options.x, y: options.y, width: options.width, height: options.height };
+    // Windows shrinks a new window to the work area (the display minus the taskbar).
+    w.contentBounds = {
+      x: options.x,
+      y: options.y,
+      width: options.width,
+      height: Math.min(options.height, workAreaHeight ?? options.height),
+    };
+    w.setContentBounds = (bounds) => {
+      w.calls.push(["setContentBounds", bounds]);
+      w.contentBounds = { ...bounds };
+    };
     w.getContentBounds = () => ({ ...w.contentBounds });
     w.webContents.getURL = () => w.webContents.mainFrame.url;
     w.webContents.getZoomFactor = () => 1;
@@ -483,5 +493,16 @@ test("creation failures are not reported, so an owner rebuilding on report canno
   assert.deepEqual(await show(h), { ok: false, reason: "unavailable" });
   await flush();
   assert.deepEqual(h.unavailable, []);
+  h.overlay.dispose();
+});
+test("work_area_clamp: the window is resized to cover the whole display, taskbar included", async () => {
+  const h = harness({ workAreaHeight: 672 });
+  const cmd = command();
+  const pending = show(h, cmd);
+  await flush();
+  assert.equal(paints(h.windows[0]).length, 1);
+  assert.deepEqual(h.windows[0].getContentBounds(), left.dip);
+  h.ack(h.windows[0], cmd);
+  assert.deepEqual(await pending, { ok: true });
   h.overlay.dispose();
 });

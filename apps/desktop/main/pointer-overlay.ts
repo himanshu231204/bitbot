@@ -133,6 +133,10 @@ export class PointerOverlay {
     try {
       window.setContentProtection(true);
       window.setIgnoreMouseEvents(true);
+      // Windows shrinks a new window to the work area, leaving the taskbar strip
+      // uncovered. Size it to the whole display before loading; validWindow still
+      // rejects it if the platform refuses.
+      window.setContentBounds({ ...display.dip });
       // A previously painted surface must not flash while Chromium prepares the next marker.
       window.setOpacity(0);
       if (!window.isContentProtected() || window.getOpacity() !== 0) {
