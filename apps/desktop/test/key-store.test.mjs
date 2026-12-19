@@ -68,7 +68,12 @@ test("nothing is stored when the OS store is unavailable", () => {
 test("a corrupt or foreign file reads as no key", () => {
   const { dir, ks } = store();
   writeFileSync(join(dir, "gemini-key.bin"), "garbage");
-  const bad = { ...fakeCipher(), decrypt: () => { throw new Error("bad blob"); } };
+  const bad = {
+    ...fakeCipher(),
+    decrypt: () => {
+      throw new Error("bad blob");
+    },
+  };
   assert.equal(new KeyStore(join(dir, "gemini-key.bin"), bad).get(), null);
   assert.ok(ks);
 });
@@ -104,14 +109,19 @@ test("the renderer API can save or remove a key but has no way to read it", () =
   const read = (f) => readFileSync(join(app, f), "utf8");
   const { CHANNELS } = require(join(app, "dist/shared/ipc.js"));
   assert.deepEqual(
-    Object.keys(CHANNELS).filter((k) => /apikey/i.test(k)).sort(),
+    Object.keys(CHANNELS)
+      .filter((k) => /apikey/i.test(k))
+      .sort(),
     ["apiKeyStatus", "removeApiKey", "setApiKey"],
   );
   for (const file of ["shared/ipc.ts", "preload/preload.ts"]) {
     assert.doesNotMatch(read(file), /(get|read|load|reveal)ApiKey/i, file);
   }
   // The status payload's whole shape: two booleans, no key field.
-  assert.match(read("shared/ipc.ts"), /interface ApiKeyStatus \{[^}]*required: boolean;[^}]*configured: boolean;\s*\}/s);
+  assert.match(
+    read("shared/ipc.ts"),
+    /interface ApiKeyStatus \{[^}]*required: boolean;[^}]*configured: boolean;\s*\}/s,
+  );
 });
 
 test("the key reaches the worker only through its environment, never the renderer or a log call", () => {

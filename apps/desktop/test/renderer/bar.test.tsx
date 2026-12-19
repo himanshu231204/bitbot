@@ -487,7 +487,6 @@ test("Canvas: cleared when a new session starts", () => {
   expect(screen.queryByRole("region", { name: "Diagram" })).not.toBeInTheDocument();
 });
 
-
 // First-run API key setup (issue #17). The key goes to main once and is never shown again.
 test("a Gemini session without a key asks for it and saves it without echoing it", async () => {
   bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });

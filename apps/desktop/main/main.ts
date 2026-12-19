@@ -277,7 +277,8 @@ const GEMINI = process.env.BITBOT_SESSION === "gemini_live";
 let keyStore: KeyStore | null = null;
 const shellKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
 const hasApiKey = () => Boolean(keyStore?.has() || shellKey());
-const KEY_MISSING_TEXT = "Add your Gemini API key to start a session. It is kept in Windows secure storage.";
+const KEY_MISSING_TEXT =
+  "Add your Gemini API key to start a session. It is kept in Windows secure storage.";
 const KEY_REJECTED_HINT =
   "If Google rejected your Gemini API key, replace it: Settings > API key, then start again.";
 const MIC_TO: MicDestination = GEMINI ? "gemini" : "local";
@@ -691,7 +692,8 @@ function registerIpc(
     configured: fromBar(event) && hasApiKey(),
   }));
   ipcMain.handle(CHANNELS.setApiKey, (event, key: unknown): SetApiKeyResult => {
-    if (!fromBar(event) || !keyStore) return { ok: false, reason: "BitBot could not save the key." };
+    if (!fromBar(event) || !keyStore)
+      return { ok: false, reason: "BitBot could not save the key." };
     // A running worker keeps the key it started with; the new one applies to the next session.
     return keyStore.set(key);
   });

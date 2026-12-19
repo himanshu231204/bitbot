@@ -76,7 +76,10 @@ export class KeyStore {
       fs.renameSync(tmp, this.file);
       return { ok: true };
     } catch {
-      return { ok: false, reason: "BitBot could not save the key. Check disk space and try again." };
+      return {
+        ok: false,
+        reason: "BitBot could not save the key. Check disk space and try again.",
+      };
     }
   }
 
@@ -88,7 +91,10 @@ export class KeyStore {
 const KEY_SHAPE = /AIza[0-9A-Za-z_-]{20,}/g;
 
 /** Remove the key, and anything shaped like a Google API key, from a log line. */
-export function redactSecrets(line: string, secrets: readonly (string | null | undefined)[]): string {
+export function redactSecrets(
+  line: string,
+  secrets: readonly (string | null | undefined)[],
+): string {
   let out = line;
   for (const s of secrets) if (s) out = out.split(s).join("[redacted]");
   return out.replace(KEY_SHAPE, "[redacted]");

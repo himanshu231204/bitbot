@@ -433,7 +433,12 @@ export function Bar() {
           </div>
           {keyStatus.configured && (
             <div className="flex gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={() => setEditingKey(false)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setEditingKey(false)}
+              >
                 Cancel
               </Button>
               <Button type="button" size="sm" variant="outline" onClick={removeKey}>
