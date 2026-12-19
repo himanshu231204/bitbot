@@ -4,6 +4,20 @@ const { app, BrowserWindow, ipcMain, screen } = require("electron");
 const { PointerOverlay } = require("../../../dist/main/pointer-overlay.js");
 const { mapTarget } = require("../../../dist/main/pointer-geometry.js");
 
+// Diagnostics only: record what the manager's checks saw, since a failed
+// window is destroyed before it can be inspected.
+const trace = [];
+const watch = (target, name, label) => {
+  const original = target[name].bind(target);
+  target[name] = (...args) => {
+    const value = original(...args);
+    trace.push(
+      `${label}.${name}(${args.map((a) => JSON.stringify(a)).join(",")}) -> ${JSON.stringify(value)}`,
+    );
+    return value;
+  };
+};
+
 app.on("window-all-closed", () => {});
 app
   .whenReady()
@@ -22,6 +36,29 @@ app
       createWindow(options) {
         const win = new BrowserWindow(options);
         windows.push(win);
+        const label = `win${windows.length - 1}`;
+        for (const name of [
+          "isContentProtected",
+          "isFocused",
+          "getOpacity",
+          "getContentBounds",
+          "isVisible",
+        ])
+          watch(win, name, label);
+        for (const name of ["getURL", "getZoomFactor"]) watch(win.webContents, name, label);
+        for (const event of [
+          "did-start-navigation",
+          "will-navigate",
+          "will-redirect",
+          "render-process-gone",
+        ])
+          win.webContents.on(event, (details) =>
+            trace.push(
+              `${label} event ${event} ${JSON.stringify({ url: details?.url, isMainFrame: details?.isMainFrame })}`,
+            ),
+          );
+        for (const event of ["move", "resize", "closed"])
+          win.on(event, () => trace.push(`${label} event ${event}`));
         loaded.push(
           new Promise((resolve, reject) => {
             win.webContents.once("did-finish-load", resolve);
@@ -108,5 +145,9 @@ app
   })
   .catch((e) => {
     console.error("pointer smoke failed:", e.message);
+    console.error(
+      `pointer smoke trace (expected page ${require("node:url").pathToFileURL(require("node:path").join(__dirname, "../../../dist/overlay/index.html"))}):`,
+    );
+    for (const line of trace.slice(-60)) console.error("  " + line);
     app.exit(1);
   });
