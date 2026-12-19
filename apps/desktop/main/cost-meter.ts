@@ -105,14 +105,12 @@ export function parseSpendLimit(value: string | undefined, geminiLive = true): n
   if (!geminiLive || value === undefined) return null;
   const trimmed = value.trim();
   const n = Number(trimmed);
-  if (
-    /^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed) &&
-    Number.isFinite(n) &&
-    n > 0
-  ) {
+  if (/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed) && Number.isFinite(n) && n > 0) {
     return n;
   }
-  throw new RangeError("BITBOT_SESSION_LIMIT_USD must be a positive, finite dollar amount or unset.");
+  throw new RangeError(
+    "BITBOT_SESSION_LIMIT_USD must be a positive, finite dollar amount or unset.",
+  );
 }
 
 export { formatUsd } from "../shared/pricing";

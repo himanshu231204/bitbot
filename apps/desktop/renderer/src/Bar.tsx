@@ -66,7 +66,9 @@ function formatMediaNotice(notice: MediaNotice): string {
 /** Show the limitations of the estimate, even when a session has missing usage. */
 function formatCost(cost: CostStatus): string {
   const limit =
-    cost.limitUsd === null ? "" : ` · estimate limit ${formatUsd(cost.limitUsd)} (not a billing cap)`;
+    cost.limitUsd === null
+      ? ""
+      : ` · estimate limit ${formatUsd(cost.limitUsd)} (not a billing cap)`;
   if (cost.tracking === "unavailable" || cost.estimatedUsd === null)
     return `Cost estimate not available: missing usage reports. Charges may continue.${limit}`;
   return `Estimated cost ${formatUsd(cost.estimatedUsd)}${limit} · reference rates checked ${cost.ratesCheckedOn} (not verified for this model)`;
