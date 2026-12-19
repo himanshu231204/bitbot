@@ -15,7 +15,7 @@
 - Never click, type or move the system mouse; the overlay stays unwired from the production app and worker.
 - Speeds: `"deliberate" | "balanced" | "fast"`, default `"balanced"` when missing. Duration clamps: Deliberate 350–900 ms, Balanced 200–550 ms, Fast 120–300 ms.
 - Curve: quadratic, control point about 15% of the distance off the straight line, ease-in-out. Pulse lasts about 300 ms.
-- Glyph is about 12×19 DIP with a dark outline, plus a "BitBot" pill tag below and right of it, in the mint palette (`#57e4a6`, `#10251e`, `#eafff2`). It must not copy any other product's look.
+- Glyph is about 12×19 DIP with a dark outline, plus a "BitBot" pill tag below and right of it, in BitBot's brand colours (mint `#6ef0b4`, near-black `#08110e`, off-white `#e8f3ef`, from `apps/desktop/renderer/src` and the mascot icon); the overlay's ring and label move to the same colours. It must not copy any other product's look.
 - Keep #114/#117 safety: opacity 0 until the current paint is acknowledged (except an in-place same-display update, which is already visible), ack on the second animation frame, generation fencing, 500 ms paint deadline from readiness.
 - After a clear, Stop, abort, timeout, failure or a show on another display, the cursor enters fresh from 24 px down-left of its target. It never starts at a stale target.
 - Reduced motion: no travel or pulse; the cursor appears at the target.

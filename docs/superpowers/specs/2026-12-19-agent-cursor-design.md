@@ -8,7 +8,7 @@ The user wants BitBot's guide pointer to feel like a real cursor, the way Skydiv
 
 ## Goals
 
-- An arrow cursor about the size of the Windows default pointer, in BitBot's own mint style, with a small "BitBot" tag beside it so it is never mistaken for the user's own mouse.
+- An arrow cursor about the size of the Windows default pointer, in BitBot's brand green (mint `#6ef0b4` on near-black `#08110e`), with a small "BitBot" tag beside it so it is never mistaken for the user's own mouse.
 - When BitBot points again while its cursor is still showing, the cursor travels from where it last pointed to the new control along a gentle curve.
 - Three travel speeds, Deliberate, Balanced (default) and Fast, matching the speeds in [docs/design.md](../../design.md#visible-cursor-and-user-takeover).
 - One pulse around the control when the cursor arrives.
