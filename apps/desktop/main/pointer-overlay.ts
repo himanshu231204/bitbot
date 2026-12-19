@@ -458,7 +458,8 @@ export class PointerOverlay {
       try {
         window.setOpacity(0);
         window.hide();
-        if (active.entry.loaded && active.dispatched) {
+        // An in-place update inherits the painted cursor, so clear it even before dispatch.
+        if (active.entry.loaded && (active.dispatched || active.inPlace)) {
           const clear: PaintCommand = {
             kind: "clear",
             generation: active.command.generation,

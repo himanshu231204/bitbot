@@ -596,3 +596,27 @@ test("other_display or after clear enters fresh", async () => {
   assert.deepEqual(await p3, { ok: true });
   h.overlay.dispose();
 });
+test("in-place update cancelled before dispatch clears the renderer", async () => {
+  const h = harness();
+  const [w] = h.windows;
+  const first = command(1);
+  const p1 = show(h, first);
+  await flush();
+  h.ack(w, first);
+  assert.deepEqual(await p1, { ok: true });
+  const mark = w.calls.length;
+  const stop = new AbortController();
+  const p2 = show(h, command(2), stop.signal);
+  stop.abort();
+  assert.deepEqual(await p2, { ok: false, reason: "superseded" });
+  await flush();
+  const after = w.calls.slice(mark);
+  assert.equal(
+    after.some(([name, cmd]) => name === "pointer:paint" && cmd.kind === "show"),
+    false,
+  );
+  // The renderer still holds the first cursor; it must be told to drop it.
+  assert.ok(after.some(([name, cmd]) => name === "pointer:paint" && cmd.kind === "clear"));
+  assert.equal(w.visible, false);
+  h.overlay.dispose();
+});
