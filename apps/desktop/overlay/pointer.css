@@ -1,0 +1,81 @@
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  pointer-events: none;
+}
+#pointer-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: hidden;
+}
+#pointer-ring {
+  fill: #6ef0b4;
+  fill-opacity: 0.1;
+  stroke: #6ef0b4;
+  stroke-width: 3;
+}
+#pointer-tip path {
+  fill: #6ef0b4;
+  stroke: #08110e;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+#label-bg {
+  fill: #08110e;
+  stroke: #6ef0b4;
+  stroke-width: 1;
+}
+#pointer-label {
+  font:
+    600 13px system-ui,
+    sans-serif;
+  fill: #e8f3ef;
+  dominant-baseline: middle;
+}
+#pointer-pulse {
+  fill: none;
+  stroke: #6ef0b4;
+  stroke-width: 2;
+}
+#pointer-tag rect {
+  fill: #6ef0b4;
+  stroke: #08110e;
+  stroke-width: 1;
+}
+#pointer-tag text {
+  font:
+    700 9px system-ui,
+    sans-serif;
+  fill: #08110e;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+@media (forced-colors: active) {
+  #pointer-pulse {
+    stroke: Highlight;
+  }
+  #pointer-tag rect {
+    fill: Canvas;
+    stroke: Highlight;
+  }
+  #pointer-tag text {
+    fill: CanvasText;
+  }
+  #pointer-ring,
+  #label-bg {
+    stroke: Highlight;
+    fill: Canvas;
+  }
+  #pointer-tip path {
+    fill: Highlight;
+    stroke: CanvasText;
+  }
+  #pointer-label {
+    fill: CanvasText;
+  }
+}
