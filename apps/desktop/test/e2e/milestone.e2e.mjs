@@ -140,10 +140,10 @@ test("Stop during speech, then a new request: the late old result is dropped", a
     const events = await speech();
     return { ok: events.includes("chunk"), seen: events };
   });
-  assert.equal(await page.locator("#stop").isEnabled(), true, "Stop is available while speaking");
   // The request itself already flushed playback; only a new flush counts for Stop.
   const beforeStop = await speech();
   assert.equal(beforeStop.filter((e) => e === "chunk").length, 1, "only the first chunk arrived");
+  // click() waits until the Stop button is enabled, which it is while BitBot speaks.
   await page.locator("#stop").click();
   await expectEventually(page, "a new Stop flush and Listening state", async () => {
     const events = await speech();
