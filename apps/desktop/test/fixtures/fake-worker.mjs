@@ -87,6 +87,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     return;
   }
+  if (msg.type === "tool_result" && scenario === "memory") {
+    out("memory_recap", t, { preferences: ["Uses Brave"] });
+    out("complete", t);
+    // A recap for the task that just finished is still welcome.
+    out("memory_recap", t, { summary: "Asked which browser; answered from memory." });
+    return;
+  }
   if (msg.type !== "request") return;
   switch (scenario) {
     case "secret-diagnostic":
@@ -190,6 +197,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("clear_annotations", t, { call_id: "call-clear" });
       out("complete", t);
       break;
+    case "memory":
+      // The model waits for main's answer (see the tool_result branch above).
+      out("recall_memory", t, { call_id: "call-recall", query: "which browser do I use" });
+      break;
+    case "memory-stale":
+      out("memory_recap", "t-old", { summary: "from an old task" });
+      out("recall_memory", "t-old", { call_id: "call-old", query: "old" });
+      out("memory_recap", t, { summary: "current" });
+      break; // no complete: the test stops the task
     case "crash":
       process.exit(3);
   }

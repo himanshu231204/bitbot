@@ -35,6 +35,7 @@ import {
   type BridgeState,
   type CostStatus,
   type MediaNotice,
+  type MemoryStatus,
   type MicDestination,
   type MicFailure,
   type MicStatus,
@@ -47,12 +48,14 @@ import {
 } from "../shared/ipc";
 import { CostMeter, parseSpendLimit } from "./cost-meter";
 import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
-import { consentPrompt, type Consent } from "./consent";
+import { consentPrompt, memoryEnablePrompt, memoryForgetPrompt, type Consent } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { DesktopDrawing } from "./desktop-drawing";
 import { DesktopOverlay } from "./desktop-overlay";
 import type { FrameDisplay, OverlayDisplay } from "./drawing";
 import { MediaClient } from "./media-client";
+import { GeminiEmbedder } from "./memory-embedder";
+import { MemoryService } from "./memory-service";
 import { MicSession } from "./mic";
 import { createOverlayWindow } from "./overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
@@ -478,6 +481,7 @@ function createBridge(
   mic: MicSession,
   consent: () => Consent,
   timingLog: TimingLog,
+  memory: MemoryService,
   limitUsd: number | null,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
@@ -662,6 +666,11 @@ function createBridge(
     requireMedia: shareTarget !== null || GEMINI,
     canAcceptVoiceTurn: () => mic.state === "live",
     timing: timingLog,
+    memory: {
+      context: () => memory.context(),
+      recall: (query) => memory.recall(query),
+      saveRecap: (proposal) => memory.saveRecap(proposal),
+    },
     events: {
       state: (state) => {
         const wasStarting = lastState === "starting";
@@ -719,6 +728,7 @@ function registerIpc(
   bar: BrowserWindow,
   mic: MicSession,
   timingLog: TimingLog,
+  memory: MemoryService,
 ): { bridge: () => WorkerBridge | null } {
   let handle: BridgeHandle | null = null;
   let starting: Promise<void> | null = null;
@@ -803,6 +813,7 @@ function registerIpc(
         mic,
         () => consent,
         timingLog,
+        memory,
         limitUsd,
       );
     } catch (err) {
@@ -881,6 +892,45 @@ function registerIpc(
     if (muted) handle?.clearAudioQueue();
     handle?.sendMediaState();
   });
+  ipcMain.handle(CHANNELS.memoryStatus, (event): MemoryStatus =>
+    fromBar(event) ? memory.status() : { enabled: false, count: 0 },
+  );
+  // Main asks the user itself, so a compromised page cannot turn memory on or
+  // wipe it without a click in a native dialog.
+  const confirm = async (prompt: { message: string; detail: string; buttons: string[] }) => {
+    const { response } = await dialog.showMessageBox(bar, {
+      type: "question",
+      message: prompt.message,
+      detail: prompt.detail,
+      buttons: prompt.buttons,
+      defaultId: 0,
+      cancelId: 0,
+    });
+    return response === 1 && !bar.isDestroyed();
+  };
+  ipcMain.handle(
+    CHANNELS.setMemoryEnabled,
+    async (event, enabled: unknown): Promise<MemoryStatus> => {
+      if (!fromBar(event) || typeof enabled !== "boolean") return memory.status();
+      if (enabled && !memory.enabled && !(await confirm(memoryEnablePrompt(GEMINI)))) {
+        return memory.status();
+      }
+      memory.setEnabled(enabled);
+      handle?.bridge.sendMemoryContext();
+      return memory.status();
+    },
+  );
+  ipcMain.handle(CHANNELS.forgetMemory, async (event): Promise<MemoryStatus> => {
+    if (!fromBar(event)) return memory.status();
+    const { count } = memory.status();
+    if (!(await confirm(memoryForgetPrompt(count)))) return memory.status();
+    // Stop first, so the worker's live stream is idle when it drops the conversation.
+    handle?.bridge.stopTask();
+    memory.forgetAll();
+    handle?.bridge.sendMemoryForget();
+    handle?.bridge.sendMemoryContext();
+    return memory.status();
+  });
   ipcMain.on(CHANNELS.micAudio, (event, chunk: unknown) => {
     if (!bar.isDestroyed() && event.sender === bar.webContents) mic.accept(chunk);
   });
@@ -924,21 +974,33 @@ if (handleSquirrelEvent(() => app.quit())) {
       safeStorageCipher(safeStorage),
     );
     const timingLog = createTimingLog();
+    const memory = new MemoryService({
+      dir: app.getPath("userData"),
+      // Embeddings need the Gemini key, so only a Gemini session uses them.
+      embedder: GEMINI
+        ? new GeminiEmbedder({
+            getApiKey: () => process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY,
+          })
+        : null,
+      log: (line) => console.error(`[bitbot] ${line}`),
+    });
     hardenSession(() => window, mic);
     const bar = (window = createBar());
-    const ipc = registerIpc(bar, mic, timingLog);
+    const ipc = registerIpc(bar, mic, timingLog, memory);
     // Send shutdown to the worker and wait for it before quitting.
     let quitting = false;
     app.on("before-quit", (event) => {
       const bridge = ipc.bridge();
       if (quitting || !bridge || bridge.state === "idle") {
         timingLog.close();
+        memory.close();
         return;
       }
       event.preventDefault();
       quitting = true;
       void bridge.shutdown().finally(() => {
         timingLog.close();
+        memory.close();
         app.quit();
       });
     });

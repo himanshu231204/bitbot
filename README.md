@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6.svg)](QUICKSTART.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg)](workers/agent/pyproject.toml)
-[![Node 22.13+](https://img.shields.io/badge/node-22.13%2B-339933.svg)](package.json)
+[![Node 22.16+](https://img.shields.io/badge/node-22.16%2B-339933.svg)](package.json)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 </div>
@@ -29,13 +29,14 @@ BitBot is an open-source, voice-first assistant for Windows. You talk while you 
 - **Electron main** (`apps/desktop`) runs the bar, captures the desktop at up to 1 frame per second and the mic at 16 kHz, and checks every message from the worker against the active task.
 - **The Python worker** (`workers/agent`) runs Google ADK. It talks to Gemini Live, or to a scripted fake session so tests need no API key.
 - **Shared contracts** (`packages/contracts`) are versioned JSON Schemas that both sides validate, so a change to a message is a change to the schema first.
+- **Memory** is optional and off by default. BitBot keeps the conversation across Stop while the app runs, and with "Remember conversations" on it saves short text notes in a local SQLite file that only Electron main opens. Memory text is sent to Google for embeddings only while that setting is on. See [docs/memory.md](docs/memory.md).
 - **Planned:** a click-through overlay that points and draws on screen, actions in Windows apps and the browser, and connectors such as Gmail and Buffer through MCP.
 
 The design decisions behind this (the Skydive comparison, the live loop, framework choice, interruption and privacy rules) are in [docs/design.md](docs/design.md).
 
 ## Quick start
 
-Needs Git, Node.js 22.13+ and Python 3.11+. No API key, GPU or Windows machine is needed for the tests.
+Needs Git, Node.js 22.16+ and Python 3.11+. No API key, GPU or Windows machine is needed for the tests.
 
 ```bash
 git clone https://github.com/himanshu231204/bitbot.git
@@ -79,6 +80,7 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture details, Windows notes, API keys and debugging |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branches, commits, reviews and how pull requests work |
 | [docs/design.md](docs/design.md) | Product and architecture decisions, and the first milestone's handoff |
+| [docs/memory.md](docs/memory.md) | What BitBot remembers, where it is stored and what is sent to Google |
 | [docs/skydive-parity.md](docs/skydive-parity.md) | The long plan: what Skydive does and how BitBot matches it on Windows |
 | [docs/m1](docs/m1/README.md) | First-milestone docs: UI spec, media channel and test plan |
 
