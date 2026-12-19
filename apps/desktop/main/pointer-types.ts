@@ -21,6 +21,10 @@ export interface PointerPlacement {
   ring: Rect;
 }
 
+/** How fast the cursor travels between targets. */
+export type CursorSpeed = "deliberate" | "balanced" | "fast";
+export const CURSOR_SPEEDS: readonly CursorSpeed[] = ["deliberate", "balanced", "fast"];
+
 /** The overlay receives paint commands only, never desktop input commands. */
 export type PaintCommand =
   | {
@@ -29,6 +33,8 @@ export type PaintCommand =
       commandId: string;
       placement: PointerPlacement;
       label: string;
+      /** Missing means "balanced"; main always sends it. */
+      speed?: CursorSpeed;
     }
   | { kind: "clear"; generation: number; commandId: string };
 export type PointerResult =

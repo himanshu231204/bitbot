@@ -111,7 +111,37 @@ app
       assert.equal(dom.width, display.dip.width);
       assert.equal(dom.height, display.dip.height);
       assert.notEqual(dom.stroke, "none");
-      overlay.clear(2);
+      // Same display, no clear: the window stays up and the cursor travels in place.
+      const moved = mapTarget(
+        { x: p.x + p.width / 2 + 100, y: p.y + p.height / 2 - 80, width: 40, height: 40 },
+        displays,
+      );
+      assert.ok(moved);
+      assert.deepEqual(
+        await overlay.show(
+          {
+            kind: "show",
+            generation: 2,
+            commandId: "synthetic-travel",
+            placement: moved,
+            label: "BitBot travel guide",
+            speed: "fast",
+          },
+          new AbortController().signal,
+        ),
+        { ok: true },
+      );
+      assert.equal(visible[0].isVisible(), true);
+      assert.equal(visible[0].getOpacity(), 1);
+      await new Promise((r) => setTimeout(r, 500));
+      const travelled = await visible[0].webContents.executeJavaScript(
+        '({label:document.getElementById("pointer-label").textContent, tip:document.getElementById("pointer-tip").getAttribute("transform"), tag:document.querySelector("#pointer-tag text").textContent})',
+      );
+      assert.equal(travelled.label, "BitBot travel guide");
+      assert.equal(travelled.tag, "BitBot");
+      assert.equal(travelled.tip, `translate(${moved.tip.x} ${moved.tip.y})`);
+      assert.equal(visible[0].getOpacity(), 1);
+      overlay.clear(3);
       assert.equal(
         windows.some((w) => !w.isDestroyed() && w.isVisible()),
         false,
@@ -120,7 +150,7 @@ app
         await overlay.show(
           {
             kind: "show",
-            generation: 3,
+            generation: 4,
             commandId: "synthetic-again",
             placement,
             label: "BitBot second guide",
@@ -135,7 +165,7 @@ app
         ),
         "BitBot second guide",
       );
-      overlay.clear(4);
+      overlay.clear(5);
       assert.equal(visible[0].isVisible(), false);
       console.log("BITBOT_POINTER_SMOKE ok");
     } finally {
