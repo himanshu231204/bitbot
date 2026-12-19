@@ -506,3 +506,93 @@ test("work_area_clamp: the window is resized to cover the whole display, taskbar
   assert.deepEqual(await pending, { ok: true });
   h.overlay.dispose();
 });
+
+test("speed defaults to balanced and only known speeds pass", async () => {
+  const h = harness();
+  const [w] = h.windows;
+  const first = command(1);
+  const p1 = show(h, first);
+  await flush();
+  assert.equal(paints(w)[0][1].speed, "balanced");
+  h.ack(w, first);
+  assert.deepEqual(await p1, { ok: true });
+  const fast = { ...command(2), speed: "fast" };
+  const p2 = show(h, fast);
+  await flush();
+  assert.equal(paints(w).at(-1)[1].speed, "fast");
+  h.ack(w, fast);
+  assert.deepEqual(await p2, { ok: true });
+  assert.deepEqual(await show(h, { ...command(3), speed: "warp" }), {
+    ok: false,
+    reason: "invalid_target",
+  });
+  h.overlay.dispose();
+});
+test("same_display_after_ack updates in place", async () => {
+  const h = harness();
+  const [w] = h.windows;
+  const first = command(1);
+  const p1 = show(h, first);
+  await flush();
+  h.ack(w, first);
+  assert.deepEqual(await p1, { ok: true });
+  const mark = w.calls.length;
+  const second = command(2);
+  const p2 = show(h, second);
+  await flush();
+  const after = w.calls.slice(mark);
+  assert.equal(
+    after.some(([name]) => name === "hide"),
+    false,
+  );
+  assert.equal(
+    after.some(([name, cmd]) => name === "pointer:paint" && cmd.kind === "clear"),
+    false,
+  );
+  assert.equal(w.opacity, 1);
+  assert.equal(w.visible, true);
+  assert.equal(paints(w).length, 2);
+  h.ack(w, second);
+  assert.deepEqual(await p2, { ok: true });
+  h.overlay.dispose();
+});
+test("same_display_before_ack enters fresh", async () => {
+  const h = harness();
+  const [w] = h.windows;
+  const p1 = show(h, command(1));
+  await flush();
+  const mark = w.calls.length;
+  const second = command(2);
+  const p2 = show(h, second);
+  assert.deepEqual(await p1, { ok: false, reason: "superseded" });
+  await flush();
+  assert.ok(w.calls.slice(mark).some(([name]) => name === "hide"));
+  assert.equal(w.opacity, 0);
+  h.ack(w, second);
+  assert.deepEqual(await p2, { ok: true });
+  h.overlay.dispose();
+});
+test("other_display or after clear enters fresh", async () => {
+  const h = harness();
+  const [w, other] = h.windows;
+  const first = command(1);
+  const p1 = show(h, first);
+  await flush();
+  h.ack(w, first);
+  await p1;
+  const right = command(2, "right");
+  const p2 = show(h, right);
+  await flush();
+  assert.equal(w.visible, false);
+  assert.equal(other.opacity, 0);
+  h.ack(other, right);
+  assert.deepEqual(await p2, { ok: true });
+  h.overlay.clear(3);
+  const again = command(4, "right");
+  const p3 = show(h, again);
+  await flush();
+  assert.equal(other.opacity, 0);
+  h.ack(other, again);
+  assert.deepEqual(await p3, { ok: true });
+  h.overlay.dispose();
+});

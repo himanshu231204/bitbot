@@ -10,6 +10,7 @@ import type {
 } from "electron";
 import { secureWebPreferences } from "./security";
 import { validDisplays, validRect } from "./pointer-geometry";
+import { CURSOR_SPEEDS } from "./pointer-types";
 import type { PaintCommand, PointerDisplay, PointerResult } from "./pointer-types";
 
 const PAINT = "pointer:paint";
@@ -49,6 +50,10 @@ interface ActivePaint {
   timeout?: ReturnType<typeof setTimeout>;
   deadline: number;
   dispatched: boolean;
+  /** The renderer acknowledged this paint and the window was revealed. */
+  painted: boolean;
+  /** Updates a cursor that is already showing on this display, without hiding it. */
+  inPlace: boolean;
   settled: boolean;
   resolve(value: PointerResult): void;
 }
@@ -246,10 +251,29 @@ export class PointerOverlay {
     if (!validGeneration(command.generation) || command.generation <= this.generation) {
       return Promise.resolve({ ok: false, reason: "superseded" });
     }
-    this.endActive("superseded");
+    const entry = this.entries.get(command.placement?.displayId);
+    // A cursor already painted and visible on the same display moves in place, so the
+    // renderer can glide it. Every other transition hides and clears it first.
+    const previous = this.active;
+    const inPlace =
+      !!previous &&
+      !!entry &&
+      previous.painted &&
+      previous.settled &&
+      previous.entry === entry &&
+      !signal.aborted &&
+      !entry.failed &&
+      !entry.window.isDestroyed() &&
+      entry.window.isVisible() &&
+      this.validCommand(command, entry.display);
+    if (inPlace) {
+      previous.signal.removeEventListener("abort", previous.abort);
+      this.active = null;
+    } else {
+      this.endActive("superseded");
+    }
     this.generation = command.generation;
     if (signal.aborted) return Promise.resolve({ ok: false, reason: "superseded" });
-    const entry = this.entries.get(command.placement?.displayId);
     if (!entry) return Promise.resolve({ ok: false, reason: "invalid_target" });
     if (entry.failed || entry.window.isDestroyed())
       return Promise.resolve({ ok: false, reason: "unavailable" });
@@ -271,6 +295,7 @@ export class PointerOverlay {
         },
       },
       label: command.label.replace(/[\u0000-\u001f\u007f]/g, " ").trim(),
+      speed: command.speed ?? "balanced",
     };
     return new Promise((resolve) => {
       const active: ActivePaint = {
@@ -279,6 +304,8 @@ export class PointerOverlay {
         signal,
         resolve,
         dispatched: false,
+        painted: false,
+        inPlace,
         settled: false,
         deadline: this.clock.now() + READY_TIMEOUT_MS,
         abort: () => {
@@ -314,12 +341,14 @@ export class PointerOverlay {
           active.deadline = this.clock.now() + PAINT_TIMEOUT_MS;
           arm(PAINT_TIMEOUT_MS);
           try {
-            entry.window.setOpacity(0);
-            if (entry.window.getOpacity() !== 0) {
-              this.failEntry(entry);
-              return;
+            if (!active.inPlace) {
+              entry.window.setOpacity(0);
+              if (entry.window.getOpacity() !== 0) {
+                this.failEntry(entry);
+                return;
+              }
+              entry.window.showInactive();
             }
-            entry.window.showInactive();
             if (this.active !== active || signal.aborted) return;
             if (!this.validWindow(entry)) {
               this.failEntry(entry);
@@ -346,6 +375,7 @@ export class PointerOverlay {
     const { width, height } = display.dip;
     return (
       command.kind === "show" &&
+      (command.speed === undefined || CURSOR_SPEEDS.includes(command.speed)) &&
       typeof command.commandId === "string" &&
       /^[a-zA-Z0-9_-]{1,128}$/.test(command.commandId) &&
       typeof command.label === "string" &&
@@ -404,6 +434,7 @@ export class PointerOverlay {
       this.failEntry(entry);
       return;
     }
+    active.painted = true;
     this.finish(active, { ok: true });
     // Keep the abort listener until clear so post-ack cancellation still hides the pointer.
   };
