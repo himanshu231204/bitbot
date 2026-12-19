@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Offline fallback session in the worker (#51): `python -m bitbot_worker --session ollama [--model NAME] [--ollama-host URL]` runs Gemma through a local Ollama server (loopback only) with streamed text, screen frames as images, and the same four tool proposals as Gemini Live. It checks that Ollama runs, the model is installed and supports tools (and vision, for images) before opening, and fails with a message that names the fix. `ready.payload.session` accepts `ollama`. Not in this slice: local speech recognition and speech output, the 16 GB benchmark (#52), and a desktop setting to pick this session.
+
 ## [0.3.0] - 2026-12-20
 
 A developer preview. It runs from source (Node.js and Python); there is no installer, no signed build and no bundled worker yet (#53, #54, #55). The default fake session needs no API key. Gemini Live is opt-in with `BITBOT_SESSION=gemini_live` and your own `GEMINI_API_KEY`, and it has not yet been run against the real service on Windows hardware (#18), so treat it as experimental. Two-monitor capture is checked only with simulated displays (#70). The screen reading and pointing tools are in the worker, but the app refuses those requests until the Windows UI Automation reader (#31) and overlay (#30) land.
