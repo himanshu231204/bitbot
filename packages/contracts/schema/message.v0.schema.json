@@ -29,11 +29,12 @@
         "error",
         "voice_turn",
         "media_status",
-        "timing"
+        "timing",
+        "usage"
       ]
     },
     "task_id": {
-      "description": "The task this message belongs to. Null only for session-level messages: frame, shutdown, media_state, ready, voice_turn, media_status, and an error or timing event that no task caused.",
+      "description": "The task this message belongs to. Null only for session-level messages: frame, shutdown, media_state, ready, voice_turn, media_status, usage, and an error or timing event that no task caused.",
       "type": ["string", "null"],
       "minLength": 1
     },
@@ -44,7 +45,15 @@
       "if": {
         "properties": {
           "type": {
-            "enum": ["frame", "shutdown", "ready", "voice_turn", "media_state", "media_status"]
+            "enum": [
+              "frame",
+              "shutdown",
+              "ready",
+              "voice_turn",
+              "media_state",
+              "media_status",
+              "usage"
+            ]
           }
         }
       },
@@ -393,6 +402,23 @@
                   "timeout"
                 ]
               }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "usage" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "description": "New provider tokens since the last usage message. Main prices them; the worker never sees prices.",
+            "type": "object",
+            "required": ["input_tokens", "output_tokens"],
+            "additionalProperties": false,
+            "properties": {
+              "input_tokens": { "type": "integer", "minimum": 0 },
+              "output_tokens": { "type": "integer", "minimum": 0 }
             }
           }
         }

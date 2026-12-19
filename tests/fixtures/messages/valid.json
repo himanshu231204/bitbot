@@ -9,6 +9,7 @@
   { "protocol_version": 0, "type": "voice_turn", "task_id": null, "payload": { "turn_seq": 1, "reason": "speech" } },
   { "protocol_version": 0, "type": "media_state", "task_id": null, "payload": { "mic": "live", "screen": "active", "timing": false } },
   { "protocol_version": 0, "type": "media_status", "task_id": null, "payload": { "event": "audio_dropped", "count": 2, "reason": "backpressure" } },
+  { "protocol_version": 0, "type": "usage", "task_id": null, "payload": { "input_tokens": 120, "output_tokens": 0 } },
   { "protocol_version": 0, "type": "timing", "task_id": "t-1", "payload": { "stage": "first_audio", "at_ms": 1234.5, "media": "audio", "frame_id": null, "queue_depth": 1, "dropped_audio": 0, "dropped_frames": 0 } },
   { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "user", "text": "Mic se model tak", "final": false } },
   { "protocol_version": 0, "type": "speech", "task_id": "t-1", "payload": { "text": "Mic ka audio Gemini Live tak jaata hai." } },

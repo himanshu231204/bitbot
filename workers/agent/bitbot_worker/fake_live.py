@@ -131,6 +131,8 @@ class FakeLiveSession:
             queue_depth=spec.get("queue_depth"),
             dropped_audio=spec.get("dropped_audio"),
             dropped_frames=spec.get("dropped_frames"),
+            input_tokens=spec.get("input_tokens", 0),
+            output_tokens=spec.get("output_tokens", 0),
         )
 
     async def _play(self, turn: int, events: list[dict[str, Any]]) -> None:

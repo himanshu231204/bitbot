@@ -21,6 +21,7 @@ EventKind = Literal[
     "voice_turn",
     "media_status",
     "timing",
+    "usage",
 ]
 
 
@@ -49,6 +50,9 @@ class LiveEvent:
     queue_depth: int | None = None
     dropped_audio: int | None = None
     dropped_frames: int | None = None
+    # For "usage": new tokens since the last usage event.
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 class LiveSession(Protocol):

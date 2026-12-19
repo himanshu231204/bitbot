@@ -1555,5 +1555,48 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                 await runner.events.put(None)
 
 
+@unittest.skipIf(gemini_live is None, "google-adk is not installed")
+class GeminiUsageTest(unittest.TestCase):
+    """Synthetic cumulative-per-connection metadata exercises delta estimation."""
+
+    def make(self):
+        return GeminiLiveSession("test-model", runner_factory=lambda: None)
+
+    @staticmethod
+    def usage(prompt, response):
+        return event(
+            usage_metadata=types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=prompt, candidates_token_count=response
+            )
+        )
+
+    @staticmethod
+    def deltas(emitted):
+        return [(e.input_tokens, e.output_tokens) for e in emitted if e.kind == "usage"]
+
+    def test_cumulative_counts_become_deltas(self):
+        session = self.make()
+        self.assertEqual(self.deltas(session.translate(self.usage(100, 10))), [(100, 10)])
+        self.assertEqual(self.deltas(session.translate(self.usage(250, 30))), [(150, 20)])
+        # An unchanged total adds nothing.
+        self.assertEqual(self.deltas(session.translate(self.usage(250, 30))), [])
+
+    def test_new_stream_restarts_the_baseline_without_losing_spend(self):
+        session = self.make()
+        session.translate(self.usage(500, 50))
+        session.reset_usage_baseline()
+        # The new connection counts from zero: its first total is all new spend.
+        self.assertEqual(self.deltas(session.translate(self.usage(80, 8))), [(80, 8)])
+
+    def test_a_total_that_drops_is_treated_as_a_new_connection(self):
+        session = self.make()
+        session.translate(self.usage(500, 50))
+        self.assertEqual(self.deltas(session.translate(self.usage(20, 2))), [(20, 2)])
+
+    def test_missing_usage_metadata_emits_nothing(self):
+        session = self.make()
+        self.assertEqual(self.deltas(session.translate(event())), [])
+
+
 if __name__ == "__main__":
     unittest.main()

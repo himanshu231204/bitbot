@@ -12,6 +12,7 @@ import type {
   AppInfo,
   BitBotApi,
   BridgeState,
+  CostStatus,
   MediaNotice,
   MicFailure,
   MicStatus,
@@ -28,6 +29,7 @@ const STOP_TASK = "bitbot:stop-task";
 const SEND_TEXT = "bitbot:send-text";
 const SESSION_STATE = "bitbot:session-state";
 const SCREEN_STATUS = "bitbot:screen-status";
+const COST_STATUS = "bitbot:cost-status";
 const SET_SCREEN_PAUSED = "bitbot:set-screen-paused";
 const PLAYBACK_FLUSHED = "bitbot:playback-flushed";
 const MIC_STATUS = "bitbot:mic-status";
@@ -41,6 +43,7 @@ const REMOVE_API_KEY = "bitbot:remove-api-key";
 const STATE = "bitbot:state";
 const SCREEN = "bitbot:screen";
 const MEDIA_NOTICE = "bitbot:media-notice";
+const COST = "bitbot:cost";
 const TRANSCRIPT = "bitbot:transcript";
 const SPEECH = "bitbot:speech";
 const DIAGRAM = "bitbot:diagram";
@@ -78,6 +81,8 @@ const api: BitBotApi = {
   onState: (cb) => on(STATE, cb),
   onScreenStatus: (cb) => on<ScreenStatus>(SCREEN, cb),
   onMediaNotice: (cb) => on<MediaNotice>(MEDIA_NOTICE, cb),
+  costStatus: () => ipcRenderer.invoke(COST_STATUS) as Promise<CostStatus | null>,
+  onCost: (cb) => on<CostStatus>(COST, cb),
   onTranscript: (cb) => on(TRANSCRIPT, cb),
   onSpeech: (cb) => on(SPEECH, cb),
   onSpeechAudio: (cb) => on<SpeechAudioEvent>(SPEECH_AUDIO, cb),
