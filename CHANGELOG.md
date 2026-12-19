@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Memory (#92). The Gemini conversation is kept across Stop and reconnects while the app runs. With the new **Remember conversations** setting (off by default, confirmed in a dialog from main), Electron main saves short text recaps and preferences in a local SQLite file with FTS5 keyword and sqlite-vec vector search, and **Forget everything** deletes them. The model can call `recall_memory` and `remember_preference`. New contract messages `memory_context`, `memory_forget`, `recall_memory` and `memory_recap`. Memory text is sent to Google for embeddings only while the setting is on. See [docs/memory.md](docs/memory.md).
+- First-run Gemini API key setup. The key is encrypted with Windows secure storage (Electron `safeStorage`, DPAPI), kept only in Electron main, passed to the worker through its environment and redacted from logs (#17).
 - Windows 11 setup guide: prerequisites, virtual environment, API key handling in PowerShell and cmd, running with Gemini Live, permissions and troubleshooting (#27). Not yet verified by hand on Windows.
 
 ## [0.3.0] - 2026-12-20

@@ -91,6 +91,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (msg.type !== "request") return;
   switch (scenario) {
+    case "secret-diagnostic":
+      process.stderr.write(
+        `credentials: ${process.env.GEMINI_API_KEY} ${process.env.GOOGLE_API_KEY}\n`,
+      );
+      out("complete", t);
+      break;
     case "flow":
     case "hang":
       out("transcript", t, { role: "user", text: msg.payload.input.text, final: true });
