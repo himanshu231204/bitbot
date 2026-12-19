@@ -29,6 +29,116 @@
       ]
     },
     {
+      "match": ["login se dashboard tak"],
+      "events": [
+        { "kind": "output_transcript", "text": "Login se dashboard tak ka flow bana raha hoon." },
+        {
+          "kind": "tool_call",
+          "name": "draw_diagram",
+          "call_id": "call-login",
+          "args": {
+            "diagram": {
+              "nodes": [
+                { "id": "login", "label": "Login" },
+                { "id": "auth", "label": "Auth check" },
+                { "id": "dashboard", "label": "Dashboard" }
+              ],
+              "edges": [
+                { "from": "login", "to": "auth", "label": "credentials" },
+                { "from": "auth", "to": "dashboard" }
+              ]
+            }
+          }
+        },
+        { "kind": "speech", "text": "Login ke baad auth check hota hai, phir dashboard khulta hai." },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["pull request gets merged"],
+      "events": [
+        { "kind": "output_transcript", "text": "Drawing how a pull request gets merged." },
+        {
+          "kind": "tool_call",
+          "name": "draw_diagram",
+          "call_id": "call-pr",
+          "args": {
+            "diagram": {
+              "nodes": [
+                { "id": "branch", "label": "Branch" },
+                { "id": "pr", "label": "Pull request" },
+                { "id": "review", "label": "Review" },
+                { "id": "merge", "label": "Merge" }
+              ],
+              "edges": [
+                { "from": "branch", "to": "pr", "label": "push" },
+                { "from": "pr", "to": "review" },
+                { "from": "review", "to": "merge", "label": "approved" }
+              ]
+            }
+          }
+        },
+        { "kind": "speech", "text": "A branch is pushed, reviewed, and then merged." },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["release pipeline"],
+      "events": [
+        {
+          "kind": "tool_call",
+          "name": "draw_diagram",
+          "call_id": "call-pipeline",
+          "args": {
+            "diagram": {
+              "nodes": [
+                { "id": "commit", "label": "Commit" },
+                { "id": "build", "label": "Build" },
+                { "id": "test", "label": "Test" },
+                { "id": "package", "label": "Package" },
+                { "id": "sign", "label": "Sign" },
+                { "id": "publish", "label": "Publish" }
+              ],
+              "edges": [
+                { "from": "commit", "to": "build" },
+                { "from": "build", "to": "test" },
+                { "from": "test", "to": "package" },
+                { "from": "package", "to": "sign" },
+                { "from": "sign", "to": "publish" }
+              ]
+            }
+          }
+        },
+        { "kind": "speech", "text": "Six steps from commit to publish." },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["hindi label"],
+      "events": [
+        {
+          "kind": "tool_call",
+          "name": "draw_diagram",
+          "call_id": "call-hindi",
+          "args": {
+            "diagram": {
+              "nodes": [
+                { "id": "user", "label": "User" },
+                { "id": "app", "label": "App" },
+                { "id": "server", "label": "Server" }
+              ],
+              "edges": [
+                { "from": "user", "to": "app", "label": "अनुरोध भेजो" },
+                { "from": "app", "to": "server", "label": "जवाब मिला" }
+              ]
+            }
+          }
+        },
+        { "kind": "speech", "text": "User se app, aur app se server tak." },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
       "match": ["broken diagram"],
       "events": [
         {
