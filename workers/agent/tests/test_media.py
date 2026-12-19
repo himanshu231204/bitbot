@@ -1,6 +1,8 @@
 """The loopback media channel, over a real socket."""
 
 import asyncio
+import contextlib
+import io
 import struct
 import unittest
 
@@ -96,6 +98,81 @@ class MediaServerTest(unittest.IsolatedAsyncioTestCase):
         await self.settle(lambda: not self.server.connected.is_set())
         self.assertEqual(self.audio, [])
         writer.close()
+
+    async def assert_new_client_works(self):
+        await self.settle(lambda: not self.server.connected.is_set())
+        _, writer = await self.connect()
+        await asyncio.wait_for(self.server.connected.wait(), 2)
+        writer.write(media.encode_record(media.AUDIO_IN, b"\x07\x08"))
+        await writer.drain()
+        await self.settle(lambda: self.audio)
+        self.assertEqual(self.audio, [b"\x07\x08"])
+        writer.close()
+
+    async def test_unknown_record_kind_closes_the_channel_and_is_reported(self):
+        reader, writer = await self.connect()
+        await asyncio.wait_for(self.server.connected.wait(), 2)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            writer.write(media.encode_record(99, b"junk"))
+            await writer.drain()
+            await self.assert_closed_by_server(reader)
+            await self.settle(lambda: not self.server.connected.is_set())
+        self.assertIn("unexpected record kind 99", errors.getvalue())
+        self.assertEqual((self.audio, self.frames), ([], []))
+        writer.close()
+        await self.assert_new_client_works()
+
+    async def test_output_only_kind_from_the_desktop_is_rejected(self):
+        reader, writer = await self.connect()
+        await asyncio.wait_for(self.server.connected.wait(), 2)
+        with contextlib.redirect_stderr(io.StringIO()):
+            writer.write(media.encode_record(media.AUDIO_OUT, b"\x00\x01tid"))
+            await writer.drain()
+            await self.assert_closed_by_server(reader)
+            await self.settle(lambda: not self.server.connected.is_set())
+        writer.close()
+
+    async def test_malformed_frame_tag_closes_the_channel_and_is_reported(self):
+        reader, writer = await self.connect()
+        await asyncio.wait_for(self.server.connected.wait(), 2)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            writer.write(media.encode_record(media.FRAME, b"\x00"))
+            await writer.drain()
+            await self.assert_closed_by_server(reader)
+            await self.settle(lambda: not self.server.connected.is_set())
+        self.assertIn("tagged record too short", errors.getvalue())
+        self.assertEqual(self.frames, [])
+        writer.close()
+
+    async def test_record_cut_off_mid_body_is_dropped_and_a_new_client_is_accepted(self):
+        _, writer = await self.connect()
+        await asyncio.wait_for(self.server.connected.wait(), 2)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            # Header promises 3200 bytes; only 100 arrive before the socket closes.
+            writer.write(struct.pack(">BI", media.AUDIO_IN, 3200) + b"\x01" * 100)
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+            await self.settle(lambda: not self.server.connected.is_set())
+        self.assertEqual(self.audio, [])
+        # A premature close is a normal disconnect, not a protocol error.
+        self.assertEqual(errors.getvalue(), "")
+        self.assertFalse(self.server.send_audio_out("t-1", b"\x00"))
+        await self.assert_new_client_works()
+
+    async def test_record_cut_off_inside_the_header_is_dropped_and_a_new_client_is_accepted(self):
+        _, writer = await self.connect()
+        await asyncio.wait_for(self.server.connected.wait(), 2)
+        writer.write(struct.pack(">BI", media.AUDIO_IN, 10)[:3])
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+        await self.settle(lambda: not self.server.connected.is_set())
+        self.assertEqual(self.audio, [])
+        await self.assert_new_client_works()
 
     def test_tagged_records_reject_bad_tags(self):
         with self.assertRaises(media.MediaError):

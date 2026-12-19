@@ -140,12 +140,19 @@ test("Stop during speech, then a new request: the late old result is dropped", a
     const events = await speech();
     return { ok: events.includes("chunk"), seen: events };
   });
+  assert.match(await text(page, "#status"), /working/i, "the old turn is still active");
+  // The request itself already flushed playback; only a new flush counts for Stop.
+  const beforeStop = await speech();
+  assert.equal(beforeStop.filter((e) => e === "chunk").length, 1, "only the first chunk arrived");
   await page.locator("#stop").click();
-  await expectEventually(page, "playback to be flushed by Stop", async () => {
+  await expectEventually(page, "a new Stop flush and Listening state", async () => {
     const events = await speech();
-    return { ok: events.includes("flush"), seen: events };
+    const status = await text(page, "#status");
+    return {
+      ok: events.slice(beforeStop.length).includes("flush") && /listening/i.test(status),
+      seen: { events, status },
+    };
   });
-  const atStop = (await speech()).length;
 
   await ask(page, "now the new answer");
   await waitForNodes(page, ["new-a", "new-b"]);
@@ -160,7 +167,7 @@ test("Stop during speech, then a new request: the late old result is dropped", a
   assert.doesNotMatch(await page.locator("#canvas").innerText(), /Old [AB]/);
   const events = await speech();
   assert.ok(
-    !events.slice(atStop).includes("chunk"),
+    !events.slice(beforeStop.length).includes("chunk"),
     `the old answer's late audio was played after Stop: ${JSON.stringify(events)}`,
   );
 });

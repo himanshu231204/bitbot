@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - End-to-end milestone tests for the desktop app with the fake worker, using Playwright (`npm run e2e -w @bitbot/desktop`): diagram and node move, invalid edge, Stop with a late old result, and a worker that cannot start. They run in CI on Linux and Windows (#16).
+- Windows 11 setup guide: prerequisites, virtual environment, API key handling in PowerShell and cmd, running with Gemini Live, permissions and troubleshooting (#27). Not yet verified by hand on Windows.
 
 ## [0.3.0] - 2026-12-20
 
