@@ -1,0 +1,5 @@
+{
+  "name": "bitbot-pointer-smoke",
+  "private": true,
+  "main": "main.cjs"
+}

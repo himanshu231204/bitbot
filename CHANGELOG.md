@@ -9,8 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Memory (#92). The Gemini conversation is kept across Stop and reconnects while the app runs. With the new **Remember conversations** setting (off by default, confirmed in a dialog from main), Electron main saves short text recaps and preferences in a local SQLite file with FTS5 keyword and sqlite-vec vector search, and **Forget everything** deletes them. The model can call `recall_memory` and `remember_preference`. New contract messages `memory_context`, `memory_forget`, `recall_memory` and `memory_recap`. Memory text is sent to Google for embeddings only while the setting is on. See [docs/memory.md](docs/memory.md).
+- Offline fallback session in the worker (#51): `python -m bitbot_worker --session ollama [--model NAME] [--ollama-host URL]` runs Gemma through a local Ollama server (loopback only) with streamed text, screen frames as images, and the same four tool proposals as Gemini Live. It checks that Ollama runs, the model is installed and supports tools (and vision, for images) before opening, and fails with a message that names the fix. `ready.payload.session` accepts `ollama`. Not in this slice: local speech recognition and speech output, the 16 GB benchmark (#52), and a desktop setting to pick this session.
 - First-run Gemini API key setup. The key is encrypted with Windows secure storage (Electron `safeStorage`, DPAPI), kept only in Electron main, passed to the worker through its environment and redacted from logs (#17).
 - Windows 11 setup guide: prerequisites, virtual environment, API key handling in PowerShell and cmd, running with Gemini Live, permissions and troubleshooting (#27). Not yet verified by hand on Windows.
+- AI guide pointer foundation (#30, PR #104 Slice A): display-local coordinate mapping, capture-protected click-through overlay renderer, and synthetic Windows smoke fixture. Not wired to the worker or production app; no native actions.
+- BitBot agent cursor for the guide pointer: a brand-green arrow with a "BitBot" tag that glides between targets on the same display along a curve at Deliberate, Balanced or Fast speed, pulses once on arrival and respects reduced motion. Drawing only; it never clicks or moves the mouse.
 
 ## [0.3.0] - 2026-12-20
 
