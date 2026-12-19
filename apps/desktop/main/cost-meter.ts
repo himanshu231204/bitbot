@@ -3,8 +3,9 @@
  *
  * The worker reports new provider tokens; this meter keeps integer token
  * totals and prices them on demand, so rounding for display can never lose
- * spend. Electron main owns the limit: when the estimate reaches it, onLimit
- * fires once and main ends the session through the normal shutdown path.
+ * spend. Electron main owns the estimate limit: when recorded usage reaches
+ * it, onLimit fires once and main ends the session through normal shutdown.
+ * Delayed or missing reports and approximate rates mean it is not a billing cap.
  */
 
 import type { Pricing } from "../shared/pricing";
@@ -12,7 +13,7 @@ import type { CostStatus } from "../shared/ipc";
 
 export interface CostMeterOptions {
   pricing: Pricing;
-  /** Spend limit in US dollars, or null for none. */
+  /** Estimate limit in US dollars, or null for none. */
   limitUsd: number | null;
   onChange?: (status: CostStatus) => void;
   /** Called once per session when the estimate first reaches the limit. */
@@ -25,6 +26,7 @@ export class CostMeter {
   private input = 0;
   private output = 0;
   private reported = false;
+  private reportedSinceCompletion = false;
   private completedWithoutUsage = false;
   private limitFired = false;
 
@@ -33,10 +35,10 @@ export class CostMeter {
   get status(): CostStatus {
     const { pricing, limitUsd } = this.options;
     const usd = this.costUsd();
-    const tracking = this.reported
-      ? "tracking"
-      : this.completedWithoutUsage
-        ? "unavailable"
+    const tracking = this.completedWithoutUsage
+      ? "unavailable"
+      : this.reported
+        ? "tracking"
         : "waiting";
     return {
       inputTokens: this.input,
@@ -55,12 +57,19 @@ export class CostMeter {
     this.input += inputTokens;
     this.output += outputTokens;
     this.reported = true;
+    this.reportedSinceCompletion = true;
     this.notify();
   }
 
-  /** A task finished. If the provider never sent token counts, say the cost is unavailable. */
+  /**
+   * Usage messages are session-level, so look for a new report between
+   * completions. If a report is missing, later usage cannot prove the session
+   * total is complete; keep the warning until reset while still counting tokens.
+   */
   taskCompleted(): void {
-    if (this.reported || this.completedWithoutUsage) return;
+    const missing = !this.reportedSinceCompletion;
+    this.reportedSinceCompletion = false;
+    if (!missing || this.completedWithoutUsage) return;
     this.completedWithoutUsage = true;
     this.notify();
   }
@@ -70,6 +79,7 @@ export class CostMeter {
     this.input = 0;
     this.output = 0;
     this.reported = false;
+    this.reportedSinceCompletion = false;
     this.completedWithoutUsage = false;
     this.limitFired = false;
     this.options.onChange?.(this.status);
@@ -90,11 +100,19 @@ export class CostMeter {
   }
 }
 
-/** A limit from settings or the environment: a positive, finite dollar amount, else none. */
-export function parseSpendLimit(value: string | undefined): number | null {
-  if (value === undefined) return null;
-  const n = Number(value.trim());
-  return Number.isFinite(n) && n > 0 ? n : null;
+/** No provider limit in fake mode. In Live mode, only an unset value disables it. */
+export function parseSpendLimit(value: string | undefined, geminiLive = true): number | null {
+  if (!geminiLive || value === undefined) return null;
+  const trimmed = value.trim();
+  const n = Number(trimmed);
+  if (
+    /^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed) &&
+    Number.isFinite(n) &&
+    n > 0
+  ) {
+    return n;
+  }
+  throw new RangeError("BITBOT_SESSION_LIMIT_USD must be a positive, finite dollar amount or unset.");
 }
 
 export { formatUsd } from "../shared/pricing";

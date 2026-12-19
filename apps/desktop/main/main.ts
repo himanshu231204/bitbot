@@ -48,7 +48,7 @@ import { MediaClient } from "./media-client";
 import { MicSession } from "./mic";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
-import { PRICING } from "../shared/pricing";
+import { formatUsd, PRICING } from "../shared/pricing";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
 import {
@@ -386,6 +386,7 @@ function createBridge(
   mic: MicSession,
   consent: () => Consent,
   timingLog: TimingLog,
+  limitUsd: number | null,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -538,17 +539,18 @@ function createBridge(
   };
   bar.once("closed", closeMedia);
 
-  // Main prices the worker's token counts and enforces the spend limit. The
-  // limit ends the session through the same shutdown path as the End button.
+  // Main prices the worker's reported token counts and ends the session when
+  // their estimated cost crosses the threshold. This is not a billing cap.
   const cost: CostMeter = new CostMeter({
     pricing: PRICING,
-    limitUsd: parseSpendLimit(process.env.BITBOT_SESSION_LIMIT_USD),
+    limitUsd,
     onChange: (status) => send(EVENTS.cost, status),
     onLimit: (status) => {
-      log(`spend limit reached at ${status.estimatedUsd?.toFixed(4)} USD`);
+      const limit = formatUsd(status.limitUsd!);
+      log(`estimated spend reached the session threshold of ${limit}`);
       send(EVENTS.error, {
         code: "spend_limit",
-        message: `BitBot reached this session's spend limit of $${status.limitUsd?.toFixed(2)} and ended the session. Start a new session to continue.`,
+        message: `BitBot is ending this session because reported usage reached its estimate limit of ${limit}. This is not a billing cap; check your provider billing page. Start a new session to continue.`,
         recoverable: true,
       });
       void bridge.shutdown();
@@ -581,9 +583,11 @@ function createBridge(
       },
       mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
-      usage: ({ inputTokens, outputTokens }) => cost.addUsage(inputTokens, outputTokens),
+      usage: ({ inputTokens, outputTokens }) => {
+        if (GEMINI) cost.addUsage(inputTokens, outputTokens);
+      },
       completed: () => {
-        cost.taskCompleted();
+        if (GEMINI) cost.taskCompleted();
         capture?.refresh();
       },
       ending: closeMedia,
@@ -634,6 +638,23 @@ function registerIpc(
   }));
   const startSession = async () => {
     if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
+    // Reject invalid paid-session settings before consent, starting the worker
+    // or opening media. The local fake session never has a provider spend limit.
+    let limitUsd: number | null;
+    try {
+      limitUsd = parseSpendLimit(process.env.BITBOT_SESSION_LIMIT_USD, GEMINI);
+    } catch (err) {
+      const message = (err as Error).message;
+      console.error(`[bitbot] ${message}`);
+      if (!bar.isDestroyed()) {
+        bar.webContents.send(EVENTS.error, {
+          code: "session_failed",
+          message: `${message} Restart BitBot after fixing the setting. No Gemini Live session was started.`,
+          recoverable: false,
+        });
+      }
+      return;
+    }
     let answer: Consent = { screen: false, mic: SMOKE_MIC };
     const prompt = consentPrompt(shareTarget, GEMINI);
     if (prompt) {
@@ -665,6 +686,7 @@ function registerIpc(
         mic,
         () => consent,
         timingLog,
+        limitUsd,
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);

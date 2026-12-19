@@ -45,7 +45,7 @@ python -m pip install -r workers/agent/requirements-live.txt -r workers/agent/re
 npm test
 ```
 
-[QUICKSTART.md](QUICKSTART.md) has the full steps for Windows, macOS and Linux, including the demo where the worker turns a Hinglish request into a diagram.
+[QUICKSTART.md](QUICKSTART.md) has the full steps for Windows, macOS and Linux, including the demo where the worker turns a Hinglish request into a diagram. Gemini Live's optional [estimate-based session limit](QUICKSTART.md#5-try-gemini-live-optional-experimental) is not a provider billing cap.
 
 ## Contribute in 10 minutes
 
@@ -75,6 +75,7 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 | Read | For |
 | --- | --- |
 | [QUICKSTART.md](QUICKSTART.md) | Running the code and tests in a few minutes |
+| [docs/windows-setup.md](docs/windows-setup.md) | Step-by-step Windows 11 setup |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture details, Windows notes, API keys and debugging |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branches, commits, reviews and how pull requests work |
 | [docs/design.md](docs/design.md) | Product and architecture decisions, and the first milestone's handoff |

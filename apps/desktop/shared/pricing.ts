@@ -1,17 +1,17 @@
 /**
  * Provider prices for the running cost estimate (#45). This is the only place
  * prices live. Change the numbers and `checkedOn` together, and say where the
- * numbers came from in `note`. The bar shows the date next to the estimate.
+ * numbers came from in `note`. The bar shows the reference date next to the estimate.
  */
 
 export interface Pricing {
-  /** The day someone last compared these rates with the provider's price page (YYYY-MM-DD). */
+  /** Reference rate date (YYYY-MM-DD), not verification for the configured model. */
   checkedOn: string;
   /** Where the rates came from and what they do not cover. */
   note: string;
   /** US dollars per one million input tokens. */
   inputUsdPerMillion: number;
-  /** US dollars per one million output tokens (thinking tokens count as output). */
+  /** US dollars per one million estimated output tokens (including reported thinking tokens). */
   outputUsdPerMillion: number;
 }
 

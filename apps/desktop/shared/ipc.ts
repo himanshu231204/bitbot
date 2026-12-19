@@ -78,13 +78,13 @@ export interface MediaNotice {
 export interface CostStatus {
   inputTokens: number;
   outputTokens: number;
-  /** US dollars, unrounded. Null when the provider reports no usage. */
+  /** US dollars, unrounded. Null when missing usage makes the session estimate incomplete. */
   estimatedUsd: number | null;
-  /** waiting: no usage yet. tracking: usage is arriving. unavailable: a task finished with none. */
+  /** waiting: no usage yet. tracking: usage arriving. unavailable: a completion had no new usage. */
   tracking: "waiting" | "tracking" | "unavailable";
   limitUsd: number | null;
   limitReached: boolean;
-  /** When the rates behind the estimate were last checked (YYYY-MM-DD). */
+  /** When the reference rates were last checked (YYYY-MM-DD), not a quote for the current model. */
   ratesCheckedOn: string;
 }
 
