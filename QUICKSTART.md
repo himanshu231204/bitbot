@@ -99,6 +99,16 @@ On first start the bar asks for your Gemini API key. BitBot encrypts it with Win
 
 This path has not yet been verified end to end on Windows hardware (#18), so expect rough edges.
 
+The bar shows a running cost estimate from the token counts Gemini Live reports. Its reference rates are for Gemini 2.5 Flash Live native audio, not verified for BitBot's default model, and apply one rate per input/output count regardless of modality. See [`apps/desktop/shared/pricing.ts`](apps/desktop/shared/pricing.ts) for the rates and reference date. Confirm the actual charges on your Google billing page.
+
+To ask BitBot to end a live session when its **reported-usage estimate** reaches an amount, set a positive, finite dollar limit before starting the app (unset means no limit):
+
+```powershell
+$env:BITBOT_SESSION_LIMIT_USD = "2.50"
+```
+
+Invalid values prevent a paid session from starting; fake sessions ignore this setting. If a task completes without a new usage report since the previous completion, the session estimate is marked unavailable even if reports later resume. Received counts still contribute to the estimate-based stop. This is not a hard billing cap: metadata can be delayed or missing, and the provider's actual rates or token accounting may differ. Verify the pinned ADK/model's usage metadata, including across reconnects, and actual prices in a real live session before relying on this estimate.
+
 ## 6. Next steps
 
 - Read [DEVELOPMENT.md](DEVELOPMENT.md) for the architecture, the Gemini Live setup and troubleshooting.

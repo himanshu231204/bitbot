@@ -32,6 +32,7 @@ import {
   type ApiKeyStatus,
   type AppInfo,
   type BridgeState,
+  type CostStatus,
   type MediaNotice,
   type MicDestination,
   type MicFailure,
@@ -43,6 +44,7 @@ import {
   type SetApiKeyResult,
   type SpeechAudioEvent,
 } from "../shared/ipc";
+import { CostMeter, parseSpendLimit } from "./cost-meter";
 import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
 import { consentPrompt, type Consent } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
@@ -50,6 +52,7 @@ import { MediaClient } from "./media-client";
 import { MicSession } from "./mic";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
+import { formatUsd, PRICING } from "../shared/pricing";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
 import {
@@ -386,6 +389,7 @@ interface BridgeHandle {
   setScreenPaused(paused: boolean): void;
   clearAudioQueue(): void;
   sendMediaState(): void;
+  cost: CostMeter;
 }
 
 function createBridge(
@@ -399,6 +403,7 @@ function createBridge(
   mic: MicSession,
   consent: () => Consent,
   timingLog: TimingLog,
+  limitUsd: number | null,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -552,6 +557,23 @@ function createBridge(
   };
   bar.once("closed", closeMedia);
 
+  // Main prices the worker's reported token counts and ends the session when
+  // their estimated cost crosses the threshold. This is not a billing cap.
+  const cost: CostMeter = new CostMeter({
+    pricing: PRICING,
+    limitUsd,
+    onChange: (status) => send(EVENTS.cost, status),
+    onLimit: (status) => {
+      const limit = formatUsd(status.limitUsd!);
+      log(`estimated spend reached the session threshold of ${limit}`);
+      send(EVENTS.error, {
+        code: "spend_limit",
+        message: `BitBot is ending this session because reported usage reached its estimate limit of ${limit}. This is not a billing cap; check your provider billing page. Start a new session to continue.`,
+        recoverable: true,
+      });
+      void bridge.shutdown();
+    },
+  });
   const { command, args, cwd } = workerCommand(REPO_ROOT);
   const bridge: WorkerBridge = new WorkerBridge({
     command,
@@ -580,7 +602,13 @@ function createBridge(
       },
       mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
-      completed: () => capture?.refresh(),
+      usage: ({ inputTokens, outputTokens }) => {
+        if (GEMINI) cost.addUsage(inputTokens, outputTokens);
+      },
+      completed: () => {
+        if (GEMINI) cost.taskCompleted();
+        capture?.refresh();
+      },
       ending: closeMedia,
       // Never sent to the renderer: the token is a session secret.
       media: ({ port, token }) => openMedia(port, token),
@@ -595,6 +623,7 @@ function createBridge(
       media?.clearAudioQueue();
     },
     sendMediaState,
+    cost,
   };
 }
 
@@ -638,6 +667,23 @@ function registerIpc(
       }
       return;
     }
+    // Reject invalid paid-session settings before consent, starting the worker
+    // or opening media. The local fake session never has a provider spend limit.
+    let limitUsd: number | null;
+    try {
+      limitUsd = parseSpendLimit(process.env.BITBOT_SESSION_LIMIT_USD, GEMINI);
+    } catch (err) {
+      const message = (err as Error).message;
+      console.error(`[bitbot] ${message}`);
+      if (!bar.isDestroyed()) {
+        bar.webContents.send(EVENTS.error, {
+          code: "session_failed",
+          message: `${message} Restart BitBot after fixing the setting. No Gemini Live session was started.`,
+          recoverable: false,
+        });
+      }
+      return;
+    }
     let answer: Consent = { screen: false, mic: SMOKE_MIC };
     const prompt = consentPrompt(shareTarget, GEMINI);
     if (prompt) {
@@ -669,6 +715,7 @@ function registerIpc(
         mic,
         () => consent,
         timingLog,
+        limitUsd,
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
@@ -684,6 +731,7 @@ function registerIpc(
     if (bar.isDestroyed()) return;
     consent = answer;
     screenPaused = false;
+    handle.cost.reset();
     mic.begin(answer.mic);
     handle.bridge.start();
   };
@@ -709,6 +757,9 @@ function registerIpc(
   });
   ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
     fromBar(event) && handle ? handle.bridge.state : "idle",
+  );
+  ipcMain.handle(CHANNELS.costStatus, (event): CostStatus | null =>
+    fromBar(event) && handle ? handle.cost.status : null,
   );
   ipcMain.handle(CHANNELS.screenStatus, (event): ScreenStatus =>
     fromBar(event) ? screenStatus : { state: "off", to: screenTo },
