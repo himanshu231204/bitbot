@@ -1,12 +1,15 @@
 /**
  * Main-side screen tools (#31): answers the model's read_screen request from
- * the read-only UI Automation reader, gated on this session's screen consent.
+ * the read-only UI Automation reader and points at resolved controls with
+ * the overlay (#30), both gated on this session's screen consent.
  *
  * Main is the authority: the gate is checked here, before the reader is
  * touched, and every failure is a fixed speakable refusal — never a snapshot
  * the user did not consent to share.
  */
 
+import type { OverlayLike } from "./overlay";
+import type { TimingLog } from "./timing-log";
 import { MAX_CONTROLS, type UiaReader } from "./ui-automation";
 
 export interface ScreenToolResult {
@@ -18,9 +21,21 @@ export interface ScreenToolResult {
 const NOT_AVAILABLE =
   "Reading the screen's controls is not available yet in this version of BitBot.";
 const COULD_NOT_READ = "BitBot could not read the controls on screen right now.";
+const NOT_ALLOWED = "BitBot is not allowed to point at the screen right now.";
+const COULD_NOT_POINT = "BitBot could not point at that control.";
+const STALE = "That control is no longer there, so nothing is being pointed at.";
+const MAX_LABEL = 80;
 
 export class ScreenTools {
-  constructor(private readonly deps: { reader: UiaReader; canRead: () => boolean }) {}
+  constructor(
+    private readonly deps: {
+      reader: UiaReader;
+      canRead: () => boolean;
+      overlay?: OverlayLike;
+      timing?: Pick<TimingLog, "record">;
+      now?: () => number;
+    },
+  ) {}
 
   /**
    * Capture the foreground window's controls under the consent/pause gate.
@@ -55,8 +70,76 @@ export class ScreenTools {
     };
   }
 
-  /** Drop the live snapshot; refs from it must never be honoured again. */
+  /**
+   * Point at one control from a live snapshot. The ref is re-resolved
+   * against the current window first — a stale snapshot, a changed window
+   * or a same-named replacement control all refuse, show nothing, and drop
+   * the snapshot. Ref shape and label length are re-checked here even
+   * though the worker enforces its own limits.
+   */
+  async showAnnotation(
+    snapshotId: string,
+    ref: string,
+    label: string,
+    signal?: AbortSignal,
+  ): Promise<ScreenToolResult> {
+    const overlay = this.deps.overlay;
+    const trimmed = typeof label === "string" ? label.trim() : "";
+    if (
+      !overlay ||
+      typeof snapshotId !== "string" ||
+      snapshotId === "" ||
+      typeof ref !== "string" ||
+      !/^e\d+$/.test(ref) ||
+      trimmed.length < 1 ||
+      trimmed.length > MAX_LABEL
+    ) {
+      return { ok: false, detail: COULD_NOT_POINT };
+    }
+    if (!this.deps.canRead()) return { ok: false, detail: NOT_ALLOWED };
+    let element;
+    try {
+      element = await this.deps.reader.resolve(snapshotId, ref, signal);
+    } catch {
+      element = null;
+    }
+    if (!element || signal?.aborted) {
+      this.deps.reader.invalidate();
+      overlay.clear();
+      return { ok: false, detail: STALE };
+    }
+    // Consent or pause may have flipped while the host was re-reading.
+    if (!this.deps.canRead()) {
+      this.deps.reader.invalidate();
+      overlay.clear();
+      return { ok: false, detail: NOT_ALLOWED };
+    }
+    try {
+      overlay.show({ ...element.bounds }, trimmed);
+    } catch {
+      return { ok: false, detail: COULD_NOT_POINT };
+    }
+    this.deps.timing?.record({
+      domain: "desktop",
+      tsMs: this.deps.now ? this.deps.now() : performance.now(),
+      stage: "overlay_display",
+    });
+    return { ok: true, detail: "A ring is being shown on that control." };
+  }
+
+  /** Remove every ring and label. Always ok, even when nothing is shown. */
+  clearAnnotations(): ScreenToolResult {
+    this.deps.overlay?.clear();
+    return { ok: true, detail: "Annotations removed." };
+  }
+
+  /**
+   * Drop the live snapshot and any ring; refs from it must never be
+   * honoured again. Main calls this on Stop, new task, completion, pause
+   * and session end.
+   */
   invalidate(): void {
     this.deps.reader.invalidate();
+    this.deps.overlay?.clear();
   }
 }

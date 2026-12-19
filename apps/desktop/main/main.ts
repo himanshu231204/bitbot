@@ -46,6 +46,7 @@ import { MediaClient } from "./media-client";
 import { MicSession } from "./mic";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
+import { Overlay } from "./overlay";
 import { ScreenTools } from "./screen-tools";
 import { UiaReader } from "./ui-automation";
 import {
@@ -390,6 +391,7 @@ function createBridge(
   consent: () => Consent,
   timingLog: TimingLog,
   screenTools: ScreenToolsHandler,
+  onTaskCompleted: () => void,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -570,7 +572,11 @@ function createBridge(
       },
       mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
-      completed: () => capture?.refresh(),
+      completed: () => {
+        // A finished task leaves no ring behind; invalidate also drops the snapshot.
+        onTaskCompleted();
+        capture?.refresh();
+      },
       ending: closeMedia,
       // Never sent to the renderer: the token is a session secret.
       media: ({ port, token }) => openMedia(port, token),
@@ -600,22 +606,34 @@ function registerIpc(
   const shareTarget = screenShareTarget();
   const screenTo: ScreenDestination = shareTarget ?? MIC_TO;
   let screenStatus: ScreenStatus = { state: "off", to: screenTo };
-  // Screen tools (#31): read_screen is answered only while this session has
-  // screen consent, sharing is not paused, and a session is live.
+  // Screen tools (#31, #30): read_screen and overlay pointing are answered
+  // only while this session has screen consent, sharing is not paused, and
+  // a session is live. invalidate() below clears the ring as well as the
+  // snapshot, on Stop, new task, pause, completion and session end.
+  const overlay = new Overlay();
+  bar.once("closed", () => overlay.destroy());
   const screenTools = new ScreenTools({
     reader: new UiaReader(),
+    overlay,
+    timing: timingLog,
+    now: () => performance.now(),
     canRead: () =>
       consent.screen &&
       !screenPaused &&
       (handle?.bridge.state === "listening" || handle?.bridge.state === "working"),
   });
-  const screenToolsHandler: ScreenToolsHandler = (req) =>
-    req.type === "read_screen"
-      ? screenTools.readScreen(req.signal)
-      : Promise.resolve({
-          ok: false,
-          detail: "Pointing on screen is not available yet in this version of BitBot.",
-        });
+  const screenToolsHandler: ScreenToolsHandler = (req) => {
+    if (req.type === "read_screen") return screenTools.readScreen(req.signal);
+    if (req.type === "clear_annotations") return Promise.resolve(screenTools.clearAnnotations());
+    // Non-strings become "" here and are refused by showAnnotation's own checks.
+    const p = req.payload;
+    return screenTools.showAnnotation(
+      typeof p.snapshot_id === "string" ? p.snapshot_id : "",
+      typeof p.ref === "string" ? p.ref : "",
+      typeof p.label === "string" ? p.label : "",
+      req.signal,
+    );
+  };
   const setScreenState = (state: ScreenState) => {
     if (screenStatus.state === state && screenStatus.to === screenTo) return;
     screenStatus = { state, to: screenTo };
@@ -666,6 +684,7 @@ function registerIpc(
         () => consent,
         timingLog,
         screenToolsHandler,
+        () => screenTools.invalidate(),
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);

@@ -15,8 +15,8 @@ const snapshot = (elements = [element(0), element(1)]) => ({
   elements,
 });
 
-function fakeReader(result) {
-  const calls = { capture: 0, invalidate: 0, signal: undefined };
+function fakeReader(result, resolved = null) {
+  const calls = { capture: 0, invalidate: 0, signal: undefined, resolve: [] };
   return {
     calls,
     async capture(signal) {
@@ -25,10 +25,35 @@ function fakeReader(result) {
       if (result instanceof Error) throw result;
       return result;
     },
+    async resolve(snapshotId, ref, signal) {
+      calls.resolve.push({ snapshotId, ref, signal });
+      return resolved;
+    },
     invalidate() {
       calls.invalidate++;
     },
   };
+}
+
+function fakeOverlay() {
+  const calls = { show: [], clear: 0, destroy: 0 };
+  return {
+    calls,
+    show(bounds, label) {
+      calls.show.push({ bounds, label });
+    },
+    clear() {
+      calls.clear++;
+    },
+    destroy() {
+      calls.destroy++;
+    },
+  };
+}
+
+function fakeTiming() {
+  const records = [];
+  return { records, record: (input) => records.push(input) };
 }
 
 test("canRead false refuses without touching the reader", async () => {
@@ -90,6 +115,136 @@ test("consent flipping mid-capture refuses and invalidates the just-taken snapsh
   assert.equal(result.ok, false);
   assert.equal(result.snapshotId, undefined);
   assert.equal(reader.calls.invalidate, 1);
+});
+
+test("showAnnotation resolves fresh and shows the ring once with bounds and trimmed label", async () => {
+  const target = element(1);
+  const reader = fakeReader(snapshot(), target);
+  const overlay = fakeOverlay();
+  const timing = fakeTiming();
+  const tools = new ScreenTools({
+    reader,
+    overlay,
+    timing,
+    now: () => 4242,
+    canRead: () => true,
+  });
+  const controller = new AbortController();
+  const result = await tools.showAnnotation("snap-1", "e2", "  Play  ", controller.signal);
+  assert.equal(result.ok, true);
+  assert.equal(result.snapshotId, undefined);
+  assert.ok(result.detail.length > 0);
+  assert.deepEqual(reader.calls.resolve, [
+    { snapshotId: "snap-1", ref: "e2", signal: controller.signal },
+  ]);
+  assert.deepEqual(overlay.calls.show, [{ bounds: target.bounds, label: "Play" }]);
+  assert.deepEqual(timing.records, [{ domain: "desktop", tsMs: 4242, stage: "overlay_display" }]);
+});
+
+test("showAnnotation on a stale snapshot (resolve null) refuses, shows nothing, invalidates", async () => {
+  const reader = fakeReader(snapshot(), null);
+  const overlay = fakeOverlay();
+  const timing = fakeTiming();
+  const tools = new ScreenTools({ reader, overlay, timing, canRead: () => true });
+  const result = await tools.showAnnotation("snap-1", "e2", "Play");
+  assert.equal(result.ok, false);
+  assert.equal(result.snapshotId, undefined);
+  assert.equal(overlay.calls.show.length, 0);
+  assert.equal(reader.calls.resolve.length, 1);
+  assert.ok(reader.calls.invalidate >= 1);
+  assert.equal(timing.records.length, 0);
+});
+
+test("showAnnotation re-checks the gate after resolving: consent flipping mid-resolve refuses", async () => {
+  let allowed = true;
+  const reader = fakeReader(snapshot(), element(0));
+  const resolve = reader.resolve.bind(reader);
+  reader.resolve = async (...args) => {
+    allowed = false;
+    return resolve(...args);
+  };
+  const overlay = fakeOverlay();
+  const tools = new ScreenTools({ reader, overlay, canRead: () => allowed });
+  const result = await tools.showAnnotation("snap-1", "e1", "Play");
+  assert.equal(result.ok, false);
+  assert.equal(overlay.calls.show.length, 0);
+  assert.ok(reader.calls.invalidate >= 1);
+});
+
+test("showAnnotation refuses without touching reader or overlay when it may not read", async () => {
+  const reader = fakeReader(snapshot(), element(0));
+  const overlay = fakeOverlay();
+  const tools = new ScreenTools({ reader, overlay, canRead: () => false });
+  const result = await tools.showAnnotation("snap-1", "e1", "Play");
+  assert.equal(result.ok, false);
+  assert.equal(reader.calls.resolve.length, 0);
+  assert.equal(overlay.calls.show.length, 0);
+});
+
+test("showAnnotation validates ref shape and label length before resolving", async () => {
+  const bad = [
+    ["", "e1", "Play"],
+    ["snap-1", "x1", "Play"],
+    ["snap-1", "e", "Play"],
+    ["snap-1", "e1 ", "Play"],
+    ["snap-1", "e1", ""],
+    ["snap-1", "e1", "   "],
+    ["snap-1", "e1", "x".repeat(81)],
+  ];
+  for (const [snapshotId, ref, label] of bad) {
+    const reader = fakeReader(snapshot(), element(0));
+    const overlay = fakeOverlay();
+    const tools = new ScreenTools({ reader, overlay, canRead: () => true });
+    const result = await tools.showAnnotation(snapshotId, ref, label);
+    assert.equal(result.ok, false, JSON.stringify([snapshotId, ref, label]));
+    assert.equal(reader.calls.resolve.length, 0);
+    assert.equal(overlay.calls.show.length, 0);
+  }
+});
+
+test("clearAnnotations clears the overlay and is ok even when nothing was shown", async () => {
+  const reader = fakeReader(snapshot(), element(0));
+  const overlay = fakeOverlay();
+  const tools = new ScreenTools({ reader, overlay, canRead: () => true });
+  const shown = await tools.showAnnotation("snap-1", "e1", "Play");
+  assert.equal(shown.ok, true);
+  assert.equal(overlay.calls.show.length, 1);
+  const cleared = tools.clearAnnotations();
+  assert.equal(cleared.ok, true);
+  assert.equal(overlay.calls.clear, 1);
+
+  // Nothing shown on this instance: still ok, still clears.
+  const freshOverlay = fakeOverlay();
+  const fresh = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    overlay: freshOverlay,
+    canRead: () => false,
+  });
+  assert.equal(fresh.clearAnnotations().ok, true);
+  assert.equal(freshOverlay.calls.clear, 1);
+});
+
+test("a throwing overlay refuses with a fixed detail and records no timing", async () => {
+  const reader = fakeReader(snapshot(), element(0));
+  const overlay = fakeOverlay();
+  overlay.show = () => {
+    throw new Error("window gone");
+  };
+  const timing = fakeTiming();
+  const tools = new ScreenTools({ reader, overlay, timing, canRead: () => true });
+  const result = await tools.showAnnotation("snap-1", "e1", "Play");
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /could not point/);
+  assert.equal(timing.records.length, 0);
+});
+
+test("invalidate also clears the overlay", () => {
+  const reader = fakeReader(snapshot());
+  const overlay = fakeOverlay();
+  const tools = new ScreenTools({ reader, overlay, canRead: () => true });
+  tools.invalidate();
+  assert.equal(reader.calls.invalidate, 1);
+  assert.equal(overlay.calls.clear, 1);
 });
 
 test("invalidate delegates to the reader", () => {
