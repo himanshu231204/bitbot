@@ -2,7 +2,9 @@
 // real UI Automation reader, gate and driver. Prints progress as it goes and
 // one "BITBOT_CLICK_SMOKE ok {...}" line on success. The reader skips web page
 // content on purpose (UI Automation Document), so the window is WinForms.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,17 +20,40 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const live = () => new AbortController().signal;
 const children = [];
 
-function openWindow(plain = false) {
-  const powershell = path.join(
-    process.env.SystemRoot,
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe",
+const powershell = () =>
+  path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+
+/**
+ * Test-only: the reader answers "null" on any failure, on purpose. Run a copy
+ * that prints the failure instead, and say which window is in front.
+ */
+function diagnose() {
+  const source = readFileSync(path.join(dist, "uia-snapshot.ps1"), "utf8");
+  const patched = source.replace(
+    /'null'\s*\}\s*$/,
+    '"DIAG " + $_.Exception.Message + " at line " + $_.InvocationInfo.ScriptLineNumber }',
   );
+  const dir = mkdtempSync(path.join(tmpdir(), "bitbot-click-diag-"));
+  const script = path.join(dir, "uia-diag.ps1");
+  writeFileSync(script, patched);
+  const run = (args) => {
+    try {
+      return execFileSync(powershell(), args, { encoding: "utf8", timeout: 20_000 }).slice(0, 1500);
+    } catch (error) {
+      return `failed: ${error.message}`.slice(0, 600);
+    }
+  };
+  log(
+    `reader copy says: ${run(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-MTA", "-File", script])}`,
+  );
+  const front = `Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;using System.Text;public static class F{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);}'; $h=[F]::GetForegroundWindow(); $b=New-Object System.Text.StringBuilder 256; [void][F]::GetWindowText($h,$b,256); [uint32]$p=0; [void][F]::GetWindowThreadProcessId($h,[ref]$p); "front=$h title=$($b.ToString()) pid=$p"; Get-Process powershell -ErrorAction SilentlyContinue | ForEach-Object { "ps $($_.Id) $($_.MainWindowTitle)" }`;
+  log(`foreground: ${run(["-NoLogo", "-NoProfile", "-Command", front])}`);
+}
+
+function openWindow(plain = false) {
   const script = fileURLToPath(new URL("./fixture.ps1", import.meta.url));
   const args = ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", script];
-  const child = spawn(powershell, plain ? [...args, "-Plain"] : args, { stdio: "ignore" });
+  const child = spawn(powershell(), plain ? [...args, "-Plain"] : args, { stdio: "ignore" });
   children.push(child);
 }
 
@@ -45,7 +70,7 @@ function actionsWith(reader, options = {}) {
 }
 
 /** Read until the fixture button with this name is in front. */
-async function readButton(actions, taskId, name, tries = 20) {
+async function readButton(actions, taskId, name, tries = 12) {
   for (let i = 1; i <= tries; i++) {
     const read = await actions.read(taskId, live());
     const line = read.ok && read.detail.split("\n").find((l) => l.endsWith(JSON.stringify(name)));
@@ -54,6 +79,7 @@ async function readButton(actions, taskId, name, tries = 20) {
     log(`${taskId} read ${i}: ${seen}`);
     await sleep(300);
   }
+  diagnose();
   throw new Error(`the fixture button "${name}" never appeared in front`);
 }
 
