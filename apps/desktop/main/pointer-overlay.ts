@@ -217,7 +217,9 @@ export class PointerOverlay {
     entry.failed = true;
     if (this.active?.entry === entry) this.endActive("unavailable");
     const notify = this.options.onUnavailable;
-    if (notify) {
+    // Only a window that loaded and then failed is reported. A failure while creating
+    // (e.g. no content protection) would fail again on rebuild, so reporting it could loop.
+    if (notify && entry.loaded) {
       const id = entry.display.id;
       // Deferred so the owner's rebuild never re-enters this manager mid-operation.
       queueMicrotask(() => {

@@ -478,3 +478,10 @@ test("failed_entry reports the display so the owner can rebuild", async () => {
   await flush();
   assert.deepEqual(h.unavailable, ["left"]);
 });
+test("creation failures are not reported, so an owner rebuilding on report cannot loop", async () => {
+  const h = harness({ protection: false });
+  assert.deepEqual(await show(h), { ok: false, reason: "unavailable" });
+  await flush();
+  assert.deepEqual(h.unavailable, []);
+  h.overlay.dispose();
+});
