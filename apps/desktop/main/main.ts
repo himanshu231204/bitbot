@@ -11,6 +11,7 @@ import {
   BrowserWindow,
   desktopCapturer,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -49,10 +50,14 @@ import { CostMeter, parseSpendLimit } from "./cost-meter";
 import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
 import { consentPrompt, memoryEnablePrompt, memoryForgetPrompt, type Consent } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
+import { DesktopDrawing } from "./desktop-drawing";
+import { DesktopOverlay } from "./desktop-overlay";
+import type { FrameDisplay, OverlayDisplay } from "./drawing";
 import { MediaClient } from "./media-client";
 import { GeminiEmbedder } from "./memory-embedder";
 import { MemoryService } from "./memory-service";
 import { MicSession } from "./mic";
+import { createOverlayWindow } from "./overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
 import { formatUsd, PRICING } from "../shared/pricing";
@@ -354,6 +359,76 @@ async function captureWindowsDesktop() {
   }
 }
 
+/** The monitors as capture reports them: physical pixels, origins may be negative. */
+function frameDisplays(): FrameDisplay[] {
+  return screen.getAllDisplays().map((display) => ({
+    display_id: String(display.id),
+    bounds: screen.dipToScreenRect(null, display.bounds),
+    scale_factor: display.scaleFactor,
+  }));
+}
+
+function overlayDisplays(): OverlayDisplay[] {
+  return screen.getAllDisplays().map((display) => ({
+    id: String(display.id),
+    dip: display.bounds,
+    physical: screen.dipToScreenRect(null, display.bounds),
+    scale: display.scaleFactor,
+  }));
+}
+
+/** Pressing this while something is drawn on the desktop removes it (registered only then). */
+const CLEAR_DRAWING_KEY = "CommandOrControl+Alt+Shift+C";
+
+/**
+ * Drawing on the real desktop is on by default on Windows; BITBOT_DESKTOP_DRAW=0
+ * turns it off (diagrams then stay in the bar's canvas) and =1 forces it on
+ * elsewhere for development.
+ */
+const DESKTOP_DRAW =
+  process.env.BITBOT_DESKTOP_DRAW === "0"
+    ? false
+    : process.env.BITBOT_DESKTOP_DRAW === "1" || process.platform === "win32";
+
+let desktopDrawing: DesktopDrawing | null = null;
+
+function getDesktopDrawing(): DesktopDrawing {
+  if (desktopDrawing) return desktopDrawing;
+  const overlay: DesktopOverlay = new DesktopOverlay({
+    displays: overlayDisplays,
+    createWindow: (display) =>
+      createOverlayWindow(display, {
+        preload: path.join(DIST, "preload", "overlay.js"),
+        page: path.join(DIST, "overlay", "overlay.html"),
+      }),
+    visible: (on) => {
+      if (on) {
+        // Best effort: another app may already own the shortcut. Stop still clears.
+        globalShortcut.register(CLEAR_DRAWING_KEY, () => overlay.clear());
+      } else {
+        globalShortcut.unregister(CLEAR_DRAWING_KEY);
+      }
+    },
+    log: (line) => console.error(`[bitbot] ${line}`),
+  });
+  desktopDrawing = new DesktopDrawing({
+    overlay,
+    frameDisplays,
+    overlayDisplays,
+    now: () => Date.now(),
+    enabled: DESKTOP_DRAW,
+  });
+  const changed = () => desktopDrawing?.displaysChanged();
+  screen.on("display-added", changed);
+  screen.on("display-removed", changed);
+  screen.on("display-metrics-changed", changed);
+  app.on("will-quit", () => {
+    desktopDrawing?.clear();
+    globalShortcut.unregister(CLEAR_DRAWING_KEY);
+  });
+  return desktopDrawing;
+}
+
 /** The bar's size once it shows a diagram: room for the canvas under the controls. */
 const CANVAS_WINDOW = { width: 720, height: 640 } as const;
 
@@ -434,14 +509,16 @@ function createBridge(
     if (capture || !shareTarget || !consent().screen || isScreenPaused()) return;
     capture = new DesktopCapture({
       capture: captureWindowsDesktop,
-      captureRecorded: (metadata) =>
+      captureRecorded: (metadata) => {
+        getDesktopDrawing().recordFrame(metadata.frame_id, metadata.displays);
         timingLog.record({
           domain: "desktop",
           tsMs: metadata.captured_at_ms,
           stage: "frame_capture",
           frameId: metadata.frame_id,
           media: "frame",
-        }),
+        });
+      },
       send: (metadata, jpeg) =>
         bridge.sendFrame(metadata, () => client.sendFrame(metadata.frame_id, jpeg)),
       failed: () => bridge.captureFailed(),
@@ -606,9 +683,17 @@ function createBridge(
       transcript: (event) => send(EVENTS.transcript, event),
       speech: (event) => send(EVENTS.speech, event),
       diagram: (event) => {
-        showCanvas(bar);
+        // Draw on the desktop first, on the monitor the bar is on; if that is
+        // off or fails, fall back to the bar's own canvas.
+        const barDisplay = bar.isDestroyed()
+          ? undefined
+          : String(screen.getDisplayMatching(bar.getBounds()).id);
+        const onDesktop = getDesktopDrawing().showDiagram(event.diagram, barDisplay);
+        if (!onDesktop) showCanvas(bar);
         send(EVENTS.diagram, event);
       },
+      draw: (request) => getDesktopDrawing().draw(request),
+      clearDrawing: () => desktopDrawing?.clear(),
       mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
       usage: ({ inputTokens, outputTokens }) => {
@@ -618,7 +703,10 @@ function createBridge(
         if (GEMINI) cost.taskCompleted();
         capture?.refresh();
       },
-      ending: closeMedia,
+      ending: () => {
+        desktopDrawing?.clear();
+        closeMedia();
+      },
       // Never sent to the renderer: the token is a session secret.
       media: ({ port, token }) => openMedia(port, token),
       flush: flushSpeech,

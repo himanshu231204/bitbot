@@ -385,6 +385,42 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             result = await self.session.read_screen(tool_context("slow-read"))
         self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
 
+    async def test_draw_on_screen_becomes_a_tool_call_in_contract_shape(self):
+        await self.session.start_turn(2, "circle the run button")
+        shapes = [
+            gemini_live.DrawShape(
+                kind="ellipse", x=100, y=120, width=80, height=60, label="Run", color="red"
+            ),
+            gemini_live.DrawShape(kind="arrow", x=300, y=300, x2=180, y2=160),
+            gemini_live.DrawShape(kind="stroke", points=[[1, 1], [5, 9]]),
+            gemini_live.DrawShape(kind="text", x=500, y=500, text="Step 1"),
+        ]
+        task = asyncio.create_task(
+            self.session.draw_on_screen(shapes, "replace", tool_context("fc-d"))
+        )
+        (event,) = await self.next_events(1)
+        self.assertEqual(event.name, "draw_on_screen")
+        self.assertEqual(
+            event.args,
+            {
+                "mode": "replace",
+                "shapes": [
+                    {
+                        "kind": "ellipse",
+                        "at": [100, 120],
+                        "size": [80, 60],
+                        "color": "red",
+                        "label": "Run",
+                    },
+                    {"kind": "arrow", "from": [300, 300], "to": [180, 160], "color": "mint"},
+                    {"kind": "stroke", "points": [[1, 1], [5, 9]], "color": "mint"},
+                    {"kind": "text", "at": [500, 500], "text": "Step 1", "color": "mint"},
+                ],
+            },
+        )
+        await self.session.send_tool_result("fc-d", True, "")
+        self.assertEqual((await task)["ok"], True)
+
     async def test_show_annotation_and_clear_become_tool_calls(self):
         await self.session.start_turn(2, "point")
         point = asyncio.create_task(
@@ -444,6 +480,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
                 "read_screen",
                 "show_annotation",
                 "clear_annotations",
+                "draw_on_screen",
                 "recall_memory",
                 "remember_preference",
             },
@@ -456,6 +493,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
             "draw_diagram",
             "show_annotation",
             "clear_annotations",
+            "draw_on_screen",
             "remember_preference",
         ):
             self.assertIs(tools[name].behavior, types.Behavior.NON_BLOCKING, name)

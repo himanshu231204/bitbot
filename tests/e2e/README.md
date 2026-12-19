@@ -13,5 +13,7 @@ xvfb-run -a npm run e2e -w @bitbot/desktop     # headless Linux
 ```
 
 CI runs it on Linux and Windows. Scripts: `tests/fixtures/live/diagram-flow.json` (diagram and
-invalid edge) and `tests/fixtures/live/e2e-stale.json` (Stop and late results). Record separate
+invalid edge) and `tests/fixtures/live/e2e-stale.json` (Stop and late results). The app starts with
+`BITBOT_DESKTOP_DRAW=0`, so diagrams open in the bar's editable canvas on every system; on Windows the
+default draws them on the desktop instead, where they can't be edited. Record separate
 Windows smoke results for real microphone, speaker, cursor and Gemini Live.

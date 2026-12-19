@@ -72,6 +72,89 @@ def _show_annotation(args: dict[str, Any], frame_id: str | None) -> dict[str, An
     }
 
 
+DRAW_COLORS = {"mint", "red", "yellow", "blue", "white"}
+MAX_DRAW_SHAPES = 24
+MAX_STROKE_POINTS = 64
+
+
+def _number_in(value: Any, low: float, high: float) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+
+
+def _point_ok(value: Any) -> bool:
+    return (
+        isinstance(value, list) and len(value) == 2 and all(_number_in(v, 0, 1000) for v in value)
+    )
+
+
+def draw_shape_problems(shape: Any) -> list[str]:
+    """Mirror of the draw_shape rules in message.v0.schema.json (coordinates 0 to 1000)."""
+    if not isinstance(shape, dict):
+        return ["a shape must be an object"]
+    kind = shape.get("kind")
+    allowed = {"kind", "color", "label"}
+    problems: list[str] = []
+    if kind == "arrow":
+        allowed |= {"from", "to"}
+        for end in ("from", "to"):
+            if not _point_ok(shape.get(end)):
+                problems.append(f"arrow {end} must be [x, y] between 0 and 1000")
+    elif kind in ("box", "ellipse", "highlight"):
+        allowed |= {"at", "size"}
+        if not _point_ok(shape.get("at")):
+            problems.append(f"{kind} at must be [x, y] between 0 and 1000")
+        size = shape.get("size")
+        if not (
+            isinstance(size, list) and len(size) == 2 and all(_number_in(v, 1, 1000) for v in size)
+        ):
+            problems.append(f"{kind} size must be [width, height] between 1 and 1000")
+    elif kind == "stroke":
+        allowed = {"kind", "color", "points"}
+        points = shape.get("points")
+        if not (
+            isinstance(points, list)
+            and 2 <= len(points) <= MAX_STROKE_POINTS
+            and all(_point_ok(pt) for pt in points)
+        ):
+            problems.append(f"stroke needs 2 to {MAX_STROKE_POINTS} points between 0 and 1000")
+    elif kind == "text":
+        allowed = {"kind", "color", "at", "text"}
+        if not _point_ok(shape.get("at")):
+            problems.append("text at must be [x, y] between 0 and 1000")
+        text = shape.get("text")
+        if not isinstance(text, str) or not text or len(text) > MAX_LABEL:
+            problems.append(f"text must be 1 to {MAX_LABEL} characters")
+    else:
+        return [f"shape kind {kind!r} is not arrow, box, ellipse, highlight, stroke or text"]
+    if "color" in shape and shape["color"] not in DRAW_COLORS:
+        problems.append("color must be mint, red, yellow, blue or white")
+    if "label" in shape and (
+        not isinstance(shape["label"], str) or not shape["label"] or len(shape["label"]) > MAX_LABEL
+    ):
+        problems.append(f"label must be 1 to {MAX_LABEL} characters")
+    extra = set(shape) - allowed
+    if extra:
+        problems.append(f"unexpected fields {sorted(extra)}")
+    return problems
+
+
+def _draw_on_screen(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    mode, shapes = args.get("mode", "replace"), args.get("shapes")
+    problems = []
+    if not frame_id:
+        problems.append("no screen frame has been seen yet, so there is nothing to draw on")
+    if mode not in ("replace", "add"):
+        problems.append("mode must be replace or add")
+    if not isinstance(shapes, list) or not 1 <= len(shapes) <= MAX_DRAW_SHAPES:
+        problems.append(f"shapes must hold 1 to {MAX_DRAW_SHAPES} shapes")
+    else:
+        for i, shape in enumerate(shapes):
+            problems += [f"shape {i}: {p}" for p in draw_shape_problems(shape)]
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {"based_on_frame_id": frame_id, "mode": mode, "shapes": shapes}
+
+
 def _clear_annotations(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
     return {}
 
@@ -138,6 +221,7 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "read_screen": ("read_screen", _read_screen),
     "show_annotation": ("show_annotation", _show_annotation),
     "clear_annotations": ("clear_annotations", _clear_annotations),
+    "draw_on_screen": ("draw_on_screen", _draw_on_screen),
     "recall_memory": ("recall_memory", _recall_memory),
 }
 
