@@ -1296,3 +1296,14 @@ test("without screen hooks, reading and clicking are refused as not available", 
   assert.match(results[1].detail, /not available/);
   await bridge.shutdown();
 });
+
+test("a task that completes stops its click in flight", async () => {
+  const { hooks, calls, release } = screenHooks({ hold: true });
+  const { bridge, seen, until } = await started("click-complete", { screen: hooks });
+  bridge.sendText("turn it on");
+  await waitFor(() => calls.click.length === 1);
+  await until(() => seen.states.at(-1) === "listening");
+  assert.equal(calls.signals.at(-1).aborted, true);
+  release();
+  await bridge.shutdown();
+});

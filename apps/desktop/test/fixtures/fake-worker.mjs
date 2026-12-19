@@ -96,11 +96,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     return;
   }
-  if (msg.type === "tool_result" && scenario === "click") {
+  if (msg.type === "tool_result" && (scenario === "click" || scenario === "click-complete")) {
     // Click what the read named, then finish once main answers the click.
-    if (msg.payload.call_id === "call-read")
+    // "click-complete" finishes without waiting for the click's answer.
+    if (msg.payload.call_id === "call-read") {
       out("click_element", t, clickFor(msg.payload.snapshot_id ?? "s-missing"));
-    else out("complete", t);
+      if (scenario === "click-complete") out("complete", t);
+    } else out("complete", t);
     return;
   }
   if (msg.type === "tool_result" && scenario === "memory") {
@@ -204,6 +206,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("complete", t);
       break;
     case "click":
+    case "click-complete":
       out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });
       break;
     case "draw":

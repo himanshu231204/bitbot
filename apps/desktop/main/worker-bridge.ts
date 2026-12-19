@@ -555,6 +555,8 @@ export class WorkerBridge {
         this.options.events.flush?.();
         return;
       case "complete":
+        // A finished task may not leave a click running behind it.
+        this.abortScreen();
         this.finished = taskId;
         this.active = null;
         this.setState("listening");
