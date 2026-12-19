@@ -6,6 +6,7 @@ import asyncio
 import unittest
 
 from bitbot_worker import protocol
+from bitbot_worker import worker as worker_module
 from bitbot_worker.fake_live import FakeLiveSession
 from bitbot_worker.live import LiveEvent
 from bitbot_worker.worker import Worker
@@ -27,6 +28,59 @@ FRAME = protocol.make(
         ],
     },
 )
+
+
+class DrawOnScreenArgumentTests(unittest.TestCase):
+    GOOD = {
+        "mode": "add",
+        "shapes": [
+            {"kind": "box", "at": [10, 20], "size": [30, 40], "label": "Here"},
+            {"kind": "arrow", "from": [0, 0], "to": [1000, 1000], "color": "red"},
+            {"kind": "stroke", "points": [[1, 2], [3, 4]]},
+            {"kind": "text", "at": [5, 5], "text": "Step 1"},
+        ],
+    }
+
+    def check(self, args):
+        return worker_module._draw_on_screen(args, "f-1")
+
+    def test_good_shapes_pass_through_with_the_frame(self):
+        self.assertEqual(
+            self.check(self.GOOD),
+            {"based_on_frame_id": "f-1", "mode": "add", "shapes": self.GOOD["shapes"]},
+        )
+
+    def test_every_bad_shape_is_refused(self):
+        bad = [
+            {"kind": "spiral"},
+            {"kind": "box", "at": [1, 1], "size": [0, 5]},
+            {"kind": "box", "at": [1, 1001], "size": [5, 5]},
+            {"kind": "box", "at": [True, 1], "size": [5, 5]},
+            {"kind": "box", "at": [1, 1], "size": [5, 5], "color": "#f00"},
+            {"kind": "box", "at": [1, 1], "size": [5, 5], "label": "x" * 61},
+            {"kind": "box", "at": [1, 1], "size": [5, 5], "extra": 1},
+            {"kind": "stroke", "points": [[1, 1]]},
+            {"kind": "stroke", "points": [[1, 1]] * 65},
+            {"kind": "text", "at": [1, 1], "text": ""},
+            {"kind": "arrow", "from": [1, 1]},
+            "box",
+        ]
+        for shape in bad:
+            with self.assertRaises(worker_module._BadArguments, msg=str(shape)):
+                self.check({"mode": "replace", "shapes": [shape]})
+
+    def test_empty_too_many_or_unframed_requests_are_refused(self):
+        one = self.GOOD["shapes"][0]
+        for args in (
+            {"mode": "replace", "shapes": []},
+            {"mode": "replace", "shapes": [one] * 25},
+            {"mode": "append", "shapes": [one]},
+            {"mode": "replace"},
+        ):
+            with self.assertRaises(worker_module._BadArguments):
+                self.check(args)
+        with self.assertRaises(worker_module._BadArguments):
+            worker_module._draw_on_screen({"mode": "replace", "shapes": [one]}, None)
 
 
 class WorkerTests(unittest.IsolatedAsyncioTestCase):

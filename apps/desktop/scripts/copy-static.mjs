@@ -15,3 +15,9 @@ for (const file of ["bitbot.ico", "bitbot-64.png", "bitbot-256.png"]) {
 
 // Fixed local-only Windows UI Automation host (never run from the renderer).
 cpSync(join(app, "main", "uia-snapshot.ps1"), join(dist, "main", "uia-snapshot.ps1"));
+
+// The desktop overlay's own page and scripts (render only; see overlay/README.md).
+mkdirSync(join(dist, "overlay"), { recursive: true });
+for (const file of ["overlay.html", "overlay.css", "overlay.js", "geometry.js"]) {
+  cpSync(join(app, "overlay", file), join(dist, "overlay", file));
+}

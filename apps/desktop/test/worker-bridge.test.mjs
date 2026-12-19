@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 /** A bridge on the fake worker that records everything it emits. */
-function harness(scenario, options = {}) {
+function harness(scenario, { events: extraEvents = {}, ...options } = {}) {
   const seen = {
     states: [],
     transcripts: [],
@@ -64,6 +64,7 @@ function harness(scenario, options = {}) {
       mediaStatus: record("mediaStatuses"),
       flush: () => record("flushes")(true),
       log: record("logs"),
+      ...extraEvents,
     },
     ...options,
   });
@@ -376,6 +377,61 @@ test("screen requests are answered by main: refused until the UI Automation read
       recoverable: true,
     },
   ]);
+  await bridge.shutdown();
+});
+
+test("draw_on_screen is answered by main with what the desktop did, and clear_annotations clears it", async () => {
+  const draws = [];
+  let cleared = 0;
+  const { bridge, seen, until } = await started("draw", {
+    events: {
+      draw: (request) => {
+        draws.push(request);
+        return { ok: true, detail: "drew 1 shapes" };
+      },
+      clearDrawing: () => cleared++,
+    },
+  });
+  bridge.sendText("circle the button");
+  await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 2);
+  assert.deepEqual(draws, [
+    {
+      taskId: "t-1",
+      callId: "call-draw",
+      basedOnFrameId: "f-1",
+      mode: "replace",
+      shapes: [{ kind: "ellipse", at: [100, 100], size: [50, 50], label: "Here" }],
+    },
+  ]);
+  const results = seen.sent.filter((m) => m.type === "tool_result");
+  assert.deepEqual(
+    results.map((m) => [m.payload.call_id, m.payload.ok]),
+    [
+      ["call-draw", true],
+      ["call-clear", true],
+    ],
+  );
+  assert.equal(cleared, 1);
+  await bridge.shutdown();
+});
+
+test("without a desktop drawing handler the model is told drawing is unavailable", async () => {
+  const { bridge, seen, until } = await started("draw");
+  bridge.sendText("circle the button");
+  await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 2);
+  const [draw] = seen.sent.filter((m) => m.type === "tool_result");
+  assert.equal(draw.payload.ok, false);
+  assert.match(draw.payload.detail, /not available/);
+  await bridge.shutdown();
+});
+
+test("Stop clears whatever is drawn on the desktop", async () => {
+  let cleared = 0;
+  const { bridge } = await started("hang", {
+    events: { clearDrawing: () => cleared++ },
+  });
+  bridge.stopTask();
+  assert.equal(cleared, 1);
   await bridge.shutdown();
 });
 

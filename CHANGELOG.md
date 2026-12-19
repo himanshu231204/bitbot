@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- BitBot now draws on the real desktop, not only inside its own window. Diagrams from `draw_diagram` appear on the monitor the bar is on, and a new `draw_on_screen` tool lets the model mark what it sees: arrows, circles, boxes, highlights, freehand strokes and text, with coordinates 0 to 1000 across the captured frame. Everything is painted in transparent, click-through, capture-protected overlay windows owned by Electron main, one per monitor that has shapes. Drawing is on by default on Windows (`BITBOT_DESKTOP_DRAW=0` turns it off), a drawing clears on Stop, session end, a monitor change, `clear_annotations`, a 90-second time limit or `Ctrl+Alt+Shift+C`, and the model's shapes are refused when the frame is unknown, older than 15 seconds or the monitors have changed since. New message type `draw_on_screen` in `message.v0.schema.json` (Windows hardware checks still pending).
+
 ## [0.3.0] - 2026-12-20
 
 A developer preview. It runs from source (Node.js and Python); there is no installer, no signed build and no bundled worker yet (#53, #54, #55). The default fake session needs no API key. Gemini Live is opt-in with `BITBOT_SESSION=gemini_live` and your own `GEMINI_API_KEY`, and it has not yet been run against the real service on Windows hardware (#18), so treat it as experimental. Two-monitor capture is checked only with simulated displays (#70). The screen reading and pointing tools are in the worker, but the app refuses those requests until the Windows UI Automation reader (#31) and overlay (#30) land.

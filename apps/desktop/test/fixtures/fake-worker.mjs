@@ -169,6 +169,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("error", t, { code: "invalid_arguments", message: "ref 'x' is bad", recoverable: true });
       out("complete", t);
       break;
+    case "draw":
+      out("draw_on_screen", t, {
+        call_id: "call-draw",
+        based_on_frame_id: "f-1",
+        mode: "replace",
+        shapes: [{ kind: "ellipse", at: [100, 100], size: [50, 50], label: "Here" }],
+      });
+      out("clear_annotations", t, { call_id: "call-clear" });
+      out("complete", t);
+      break;
     case "crash":
       process.exit(3);
   }

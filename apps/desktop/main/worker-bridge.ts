@@ -45,6 +45,15 @@ export interface Diagram {
   edges: { from: string; to: string; label?: string }[];
 }
 
+export interface DrawRequest {
+  taskId: string;
+  callId: string;
+  basedOnFrameId: string;
+  mode: "replace" | "add";
+  /** Already validated against the message schema. */
+  shapes: unknown[];
+}
+
 export interface MediaInfo {
   port: number;
   token: string;
@@ -55,6 +64,13 @@ export interface BridgeEvents {
   transcript(event: TranscriptEvent): void;
   speech(event: TextEvent): void;
   diagram(event: DiagramEvent): void;
+  /**
+   * The model proposes shapes to draw on the desktop. Main checks them against
+   * the frame and the monitors and answers; the result goes back to the model.
+   */
+  draw(request: DrawRequest): { ok: boolean; detail: string };
+  /** Remove everything drawn on the desktop (Stop, session end, failure, clear_annotations). */
+  clearDrawing(): void;
   error(error: BridgeError): void;
   /** Loopback media channel for the media client (#10). Never sent to the renderer. */
   media(info: MediaInfo): void;
@@ -104,6 +120,7 @@ const FROM_WORKER = new Set([
   "read_screen",
   "show_annotation",
   "clear_annotations",
+  "draw_on_screen",
   "complete",
   "interrupted",
   "error",
@@ -286,6 +303,7 @@ export class WorkerBridge {
       this.recordTiming({ domain: "desktop", tsMs: this.now(), stage: "stop_detected", taskId });
     }
     this.options.events.flush?.();
+    this.options.events.clearDrawing?.();
     if (!taskId) return;
     if (wasActive) {
       this.active = null;
@@ -438,9 +456,17 @@ export class WorkerBridge {
         return;
       case "diagram_proposal":
         return this.onDiagram(taskId, p);
+      case "draw_on_screen":
+        return this.onDraw(taskId, p);
+      case "clear_annotations":
+        if (this.options.events.clearDrawing) {
+          this.options.events.clearDrawing();
+          this.write("tool_result", taskId, { call_id: p.call_id as string, ok: true });
+          return;
+        }
+        return this.onScreenRequest(taskId, msg.type, p);
       case "read_screen":
       case "show_annotation":
-      case "clear_annotations":
         return this.onScreenRequest(taskId, msg.type, p);
       case "interrupted":
         this.options.events.flush?.();
@@ -478,6 +504,21 @@ export class WorkerBridge {
       frameId: basedOnFrameId,
     });
     this.options.events.diagram?.({ taskId, basedOnFrameId, diagram });
+  }
+
+  private onDraw(taskId: string, p: Record<string, unknown>): void {
+    const callId = p.call_id as string;
+    const draw = this.options.events.draw;
+    const result = draw
+      ? draw({
+          taskId,
+          callId,
+          basedOnFrameId: p.based_on_frame_id as string,
+          mode: p.mode as "replace" | "add",
+          shapes: p.shapes as unknown[],
+        })
+      : { ok: false, detail: "Drawing on the screen is not available in this version of BitBot." };
+    this.write("tool_result", taskId, { call_id: callId, ok: result.ok, detail: result.detail });
   }
 
   /**
@@ -576,6 +617,7 @@ export class WorkerBridge {
     this.finished = null;
     this.lastStoppedTask = null;
     this.options.events.flush?.();
+    this.options.events.clearDrawing?.();
     this.setState("error");
     this.options.events.error?.({ code, message, recoverable: true });
     const child = this.child;
