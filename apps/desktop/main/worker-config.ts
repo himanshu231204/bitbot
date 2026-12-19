@@ -37,7 +37,37 @@ export function workerCommand(
   return { command, args, cwd };
 }
 
-/** Environment for the worker: the parent's, with Python output unbuffered. */
-export function workerEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" };
+function isApiKeyVariable(name: string): boolean {
+  // Windows environment variable names are case-insensitive.
+  const upper = name.toUpperCase();
+  return upper === "GEMINI_API_KEY" || upper === "GOOGLE_API_KEY";
+}
+
+/** The actual API-key values in this environment, for secret redaction. */
+export function workerApiKeys(env: NodeJS.ProcessEnv): (string | undefined)[] {
+  return Object.entries(env)
+    .filter(([name]) => isApiKeyVariable(name))
+    .map(([, value]) => value);
+}
+
+/**
+ * Environment for the worker: the parent's, with Python output unbuffered.
+ * Only Gemini Live receives API keys; a saved key wins over shell keys.
+ */
+export function workerEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  apiKey: string | null = null,
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" };
+  const live = env.BITBOT_SESSION === "gemini_live";
+  if (!live || apiKey) {
+    for (const name of Object.keys(out)) {
+      if (isApiKeyVariable(name)) delete out[name];
+    }
+  }
+  if (live && apiKey) {
+    out.GEMINI_API_KEY = apiKey;
+    out.GOOGLE_API_KEY = apiKey;
+  }
+  return out;
 }
