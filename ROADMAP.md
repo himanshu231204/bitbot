@@ -14,30 +14,23 @@ New here? Read [CONTRIBUTING.md](CONTRIBUTING.md), then pick a [good first issue
 
 ## [M1: Voice and canvas](https://github.com/himanshu231204/bitbot/milestone/1)
 
-Say an idea and get a short spoken explanation plus an editable diagram, with mic and screen live the whole time. This is the [first milestone](docs/design.md#implementation-handoff). The worker side is mostly done; the Electron app is the main gap. Start with the [M1 contributor docs](docs/m1/README.md): architecture, UI spec, media channel guide and test plan.
+Say an idea and get a short spoken explanation plus an editable diagram, with mic and screen live the whole time. This is the [first milestone](docs/design.md#implementation-handoff). The worker and the Electron app's capture, mic, playback, bar and canvas are built; what is left is the real Gemini Live run on Windows, setup, timing and hardware checks. Start with the [M1 contributor docs](docs/m1/README.md): architecture, UI spec, media channel guide and test plan.
 
 | Issue | Area | Size |
 | --- | --- | --- |
-| [#8](https://github.com/himanshu231204/bitbot/issues/8) Desktop: scaffold the Electron + TypeScript app with Electron Forge | desktop, ci | M |
-| [#9](https://github.com/himanshu231204/bitbot/issues/9) Desktop: run the worker and bridge its NDJSON messages through Electron main | desktop, contracts | M |
-| [#10](https://github.com/himanshu231204/bitbot/issues/10) Desktop: media channel client for frames, mic audio and speech playback | desktop | M |
-| [#11](https://github.com/himanshu231204/bitbot/issues/11) Desktop: whole-desktop capture at up to 1 frame per second (needs: windows) | desktop | M |
-| [#12](https://github.com/himanshu231204/bitbot/issues/12) Desktop: open-mic capture at 16 kHz with mute (needs: windows) | desktop | M |
-| [#13](https://github.com/himanshu231204/bitbot/issues/13) Desktop: stream speech playback and silence it within 100 ms on Stop (needs: windows) | desktop | S |
-| [#14](https://github.com/himanshu231204/bitbot/issues/14) Desktop: the BitBot bar (start session, sharing indicator, mute, Stop, typed input, transcript) | desktop | M |
-| [#15](https://github.com/himanshu231204/bitbot/issues/15) Desktop: editable diagram canvas for diagram_proposal | desktop | M |
 | [#16](https://github.com/himanshu231204/bitbot/issues/16) Tests: end-to-end milestone tests with the fake worker | tests, desktop | M |
 | [#17](https://github.com/himanshu231204/bitbot/issues/17) Desktop: first-run Gemini API key setup in the Windows credential store (needs: design) | desktop | M |
 | [#18](https://github.com/himanshu231204/bitbot/issues/18) Worker: first real Gemini Live smoke test (English and Hinglish) (needs: api key, needs: windows) | worker, tests | S |
 | [#19](https://github.com/himanshu231204/bitbot/issues/19) Worker: map Gemini's own voice turns to BitBot tasks (needs: design) | worker, contracts | M |
 | [#20](https://github.com/himanshu231204/bitbot/issues/20) Worker: test reconnects (GoAway and session resumption) without losing the task | worker | M |
-| [#21](https://github.com/himanshu231204/bitbot/issues/21) Worker: a reply already in progress can be labelled with the next task after Stop (needs: design) | worker | M |
 | [#22](https://github.com/himanshu231204/bitbot/issues/22) Measure latency: monotonic timestamps for speech end, first audio, first tool call and Stop | worker, desktop | S |
 | [#24](https://github.com/himanshu231204/bitbot/issues/24) Fixtures: add more English and Hinglish diagram requests to the fake session (good first issue) | tests | S |
 | [#25](https://github.com/himanshu231204/bitbot/issues/25) Contracts: add a valid and an invalid fixture for each message type that lacks one (good first issue) | contracts | S |
 | [#26](https://github.com/himanshu231204/bitbot/issues/26) Worker: test the media channel with an unknown record kind and a truncated record (good first issue) | worker, tests | S |
 | [#27](https://github.com/himanshu231204/bitbot/issues/27) Docs: step-by-step Windows 11 setup for new contributors (good first issue, needs: windows) | docs | S |
-| [#28](https://github.com/himanshu231204/bitbot/issues/28) Assets: make a Windows .ico from the BitBot mascot (good first issue) | desktop | S |
+| [#70](https://github.com/himanshu231204/bitbot/issues/70) Acceptance: verify capture on two physical Windows monitors with mixed DPI (needs: windows) | tests | S |
+| [#80](https://github.com/himanshu231204/bitbot/issues/80) Live mode: stream microphone audio and desktop video through one session (needs: windows, needs: api key) | desktop, worker | L |
+| [#95](https://github.com/himanshu231204/bitbot/issues/95) Acceptance: Windows hardware checks left by merged M1 PRs (needs: windows) | tests | S |
 
 ## [M2: Show me where](https://github.com/himanshu231204/bitbot/milestone/2)
 
@@ -51,6 +44,7 @@ BitBot points at a control on screen without clicking, across monitors and displ
 | [#32](https://github.com/himanshu231204/bitbot/issues/32) Worker: show_annotation and clear_annotations tools | worker | M |
 | [#33](https://github.com/himanshu231204/bitbot/issues/33) Desktop: reject proposals based on a stale frame | desktop | M |
 | [#34](https://github.com/himanshu231204/bitbot/issues/34) Acceptance: "Show me where" on VS Code across monitors and scaling (needs: windows, needs: api key) | tests | S |
+| [#81](https://github.com/himanshu231204/bitbot/issues/81) Desktop UI: compact voice bar and in-app guidance for Windows (needs: windows) | desktop, overlay | M |
 
 ## [M3: Do it for me](https://github.com/himanshu231204/bitbot/milestone/3)
 
@@ -67,10 +61,12 @@ BitBot clicks and types for the user, with a visible cursor, a dispatch gate, ta
 | [#41](https://github.com/himanshu231204/bitbot/issues/41) Integrations: narrow PowerShell actions with typed inputs | integrations | M |
 | [#42](https://github.com/himanshu231204/bitbot/issues/42) Acceptance: YouTube-to-X interruption test (needs: windows, needs: api key) | tests | M |
 | [#78](https://github.com/himanshu231204/bitbot/issues/78) Acceptance: verify a native Windows click end to end | tests | S |
+| [#98](https://github.com/himanshu231204/bitbot/issues/98) Takeover: Stop with double Escape and a global shortcut (needs: windows) | desktop | S |
+| [#99](https://github.com/himanshu231204/bitbot/issues/99) Desktop: on-device action log without screenshots | desktop | M |
 
 ## [M4: Live mode hardening](https://github.com/himanshu231204/bitbot/milestone/4)
 
-Consent, privacy pauses, cost limits and long sessions, so live mode is safe to leave running.
+Consent, privacy pauses, cost limits and long sessions, so live mode is safe to leave running. It also holds the on-device voice fast path, barge-in and memory.
 
 | Issue | Area | Size |
 | --- | --- | --- |
@@ -78,6 +74,9 @@ Consent, privacy pauses, cost limits and long sessions, so live mode is safe to 
 | [#44](https://github.com/himanshu231204/bitbot/issues/44) Privacy: pause the video stream for password fields and blocked apps (needs: design) | desktop, integrations | M |
 | [#45](https://github.com/himanshu231204/bitbot/issues/45) Live mode: running cost estimate and per-session spend limit | desktop, worker | M |
 | [#46](https://github.com/himanshu231204/bitbot/issues/46) Acceptance: 30-minute live session survives reconnects (needs: api key) | tests | S |
+| [#92](https://github.com/himanshu231204/bitbot/issues/92) Memory: remember tasks and past conversations in a local store (needs: design) | desktop, worker, contracts | L |
+| [#96](https://github.com/himanshu231204/bitbot/issues/96) Voice: local fast path for complete simple commands (needs: design) | desktop, worker | L |
+| [#97](https://github.com/himanshu231204/bitbot/issues/97) Voice: on-device barge-in and stop words (needs: windows, needs: design) | desktop | M |
 
 ## [M5: Connectors](https://github.com/himanshu231204/bitbot/milestone/5)
 
@@ -101,7 +100,7 @@ A local fallback when the network or consent is missing, and numbers to choose t
 
 ## [M7: Windows installer and release](https://github.com/himanshu231204/bitbot/milestone/7)
 
-A signed installer anyone can run without setting up Python or Node.
+A signed installer anyone can run without setting up Python or Node. Releases before it, such as the v0.3.0 developer preview ([#100](https://github.com/himanshu231204/bitbot/issues/100)), run from source.
 
 | Issue | Area | Size |
 | --- | --- | --- |
@@ -115,6 +114,10 @@ A signed installer anyone can run without setting up Python or Node.
 - Python worker on a scripted fake session, dropping late events after Stop ([#5](https://github.com/himanshu231204/bitbot/pull/5))
 - Gemini Live adapter through Google ADK and the loopback media channel ([#7](https://github.com/himanshu231204/bitbot/pull/7))
 - Contributor setup: license, Code of Conduct, security policy, templates and CI on Ubuntu and Windows ([#6](https://github.com/himanshu231204/bitbot/pull/6))
+- Electron app scaffold, worker bridge and media channel client ([#8](https://github.com/himanshu231204/bitbot/issues/8), [#9](https://github.com/himanshu231204/bitbot/issues/9), [#10](https://github.com/himanshu231204/bitbot/issues/10))
+- Whole-desktop capture, open-mic capture with mute, and speech playback that stops on Stop ([#11](https://github.com/himanshu231204/bitbot/issues/11), [#12](https://github.com/himanshu231204/bitbot/issues/12), [#13](https://github.com/himanshu231204/bitbot/issues/13)); real-hardware checks remain in [#70](https://github.com/himanshu231204/bitbot/issues/70) and [#95](https://github.com/himanshu231204/bitbot/issues/95)
+- The BitBot bar with transcript and the editable diagram canvas ([#14](https://github.com/himanshu231204/bitbot/issues/14), [#15](https://github.com/himanshu231204/bitbot/issues/15))
+- Late replies after Stop are kept out of the next task ([#21](https://github.com/himanshu231204/bitbot/issues/21)), and a Windows .ico from the mascot ([#28](https://github.com/himanshu231204/bitbot/issues/28))
 
 ## Changing the roadmap
 
