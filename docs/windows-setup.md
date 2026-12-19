@@ -81,13 +81,17 @@ The BitBot bar opens. Start a session and type a request such as "Mic se model t
 
 ## 6. Set your Gemini API key
 
-Gemini Live needs your own key from [Google AI Studio](https://aistudio.google.com/). BitBot reads `GEMINI_API_KEY` or `GOOGLE_API_KEY` from the environment of the process that starts the app. Set **one** of them, not both. Never put the key in a file inside the repository that is not git-ignored, in a commit, a screenshot or a log.
+Gemini Live needs your own key from [Google AI Studio](https://aistudio.google.com/).
+
+**Recommended: let the app store it.** Start Gemini Live as described in section 7. If no key is saved, the bar shows a form: paste the key and save. BitBot encrypts it with Windows secure storage (DPAPI, tied to your Windows account), keeps it only in the Electron main process, and passes it only to the Gemini Live worker. The encrypted file is `gemini-key.bin` in `%APPDATA%\BitBot`; it is not readable text, and it does not appear in Windows Credential Manager. If Windows secure storage is not available, BitBot refuses to save the key rather than store it as plain text. To change or delete the key, use **Replace API key** in the bar (it has a **Remove saved key** button). If Google rejects the key, the session ends with a hint to do the same.
+
+**For developers: environment variables.** To run the worker alone, or from scripts and CI, set `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the environment instead. Set **one** of them, not both. In the desktop app a saved key takes precedence over the environment, and the fake session never receives either variable. Never put the key in a file inside the repository that is not git-ignored, in a commit, a screenshot or a log.
 
 On the free tier, Google may use what you send, including screen frames and audio, to improve its products. Do not test with private screens.
 
-The key has to be set in the same terminal you start the app from.
+The sections below are only for the environment-variable method. Set the key in the same terminal you run the worker or app from.
 
-### PowerShell (current window only, recommended)
+### PowerShell (optional environment method, current window only)
 
 This prompts for the key, so it stays out of your command history and the screen:
 
@@ -112,7 +116,7 @@ Do not wrap the value in quotes and do not leave a space before or after the `=`
 
 ### Keeping the key between sessions
 
-`setx GEMINI_API_KEY "your-key-here"` stores the key in your user account's environment, and only terminals opened **afterwards** see it. It also lands in your command history and is readable by every program you run. Prefer the per-window methods above. Once the app can keep the key in the Windows credential store ([#17](https://github.com/himanshu231204/bitbot/issues/17)), this step will change and this guide needs a follow-up.
+For the desktop app, save the key in the bar (see above) rather than persisting it in the environment. `setx GEMINI_API_KEY "your-key-here"` also works, and only terminals opened **afterwards** see it, but it lands in your command history and is readable by every program you run. Prefer the bar or the per-window methods above.
 
 ### Using a `.env` file
 
@@ -135,7 +139,7 @@ A UTF-16 file shows up as garbage or "invalid" to Python, Node and most other to
 
 ## 7. Run BitBot with Gemini Live
 
-In the same window where you set the key:
+With your virtual environment active, run the following (use the same terminal if you chose the environment-variable method):
 
 ```powershell
 $env:BITBOT_SESSION = "gemini_live"
@@ -183,12 +187,12 @@ This changes only your account. In cmd.exe you can use `.venv\Scripts\activate.b
 
 ### `python` or `py` is not found
 
-Reinstall Python with **Add python.exe to PATH** ticked, or use `py -3.12` everywhere. Open a new terminal afterwards.
+Reinstall Python with **Add python.exe to PATH** ticked, or use `py -3.12 -m venv .venv` to create the environment. Open a new terminal afterwards. Activate the environment and run `python` from it (or use `.venv\Scripts\python.exe` directly); an explicit `py -3.12` may bypass the environment.
 
 ### `npm ci` fails
 
 - Run it from the repository root, where `package-lock.json` is.
-- Check `node --version`. Anything below 22.13 is refused by the `engines` setting.
+- Check `node --version`. Versions below 22.13 are unsupported and can produce an engine warning or an error.
 - On "EPERM" or "EBUSY" errors, close editors or antivirus scans that hold files in `node_modules`, delete the `node_modules` folder and run `npm ci` again.
 
 ### `No module named bitbot_worker`
@@ -198,7 +202,7 @@ Run worker commands from `workers/agent`, not the repository root.
 ### The app opens but there is no Gemini
 
 1. Is `BITBOT_SESSION` set to `gemini_live` in **this** window?
-2. Is the key set in this window (`$env:GEMINI_API_KEY`)? A key set in another window, or with `setx` after this one opened, is not visible here.
+2. Did the bar ask for a key, and did you save one? Use **Replace API key** to enter it again if Google rejected it. If you use an environment variable instead, use the safe conditional check in section 6 without printing the key. A key set in another window is not visible here.
 3. Is the virtual environment active, with `requirements-live.txt` installed? Without it the worker reports "needs requirements-live.txt installed".
 4. Did the key come from a UTF-16 `.env` file? See [Using a `.env` file](#using-a-env-file).
 
@@ -212,4 +216,4 @@ That means `requirements-live.txt` is not installed in the active environment. I
 
 ## What to report
 
-Please say what you ran, on which Windows build (Settings > System > About), and which hardware checks you did: microphone, speaker, screen sharing, a second monitor, DPI scaling. That is the evidence [#18](https://github.com/himanshu231204/bitbot/issues/18) still needs.
+Please say what you ran, on which Windows build (Settings > System > About), and which hardware checks you did: microphone, speaker, screen sharing, a second monitor, DPI scaling. For the key store, also check that `gemini-key.bin` in `%APPDATA%\BitBot` is not readable text and survives a restart. That is the evidence [#18](https://github.com/himanshu231204/bitbot/issues/18) still needs.
