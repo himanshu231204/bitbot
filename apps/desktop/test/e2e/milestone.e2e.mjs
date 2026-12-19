@@ -140,7 +140,7 @@ test("Stop during speech, then a new request: the late old result is dropped", a
     const events = await speech();
     return { ok: events.includes("chunk"), seen: events };
   });
-  assert.match(await text(page, "#status"), /working/i, "the old turn is still active");
+  assert.equal(await page.locator("#stop").isEnabled(), true, "Stop is available while speaking");
   // The request itself already flushed playback; only a new flush counts for Stop.
   const beforeStop = await speech();
   assert.equal(beforeStop.filter((e) => e === "chunk").length, 1, "only the first chunk arrived");
