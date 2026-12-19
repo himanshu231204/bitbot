@@ -757,3 +757,62 @@ test("proposal_shown is recorded in TimingLog when a valid diagram arrives", asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("recordPlaybackFlushed does not misattribute a later flush to a previously stopped task", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bitbot-bridge-stale-flush-"));
+  const textLogPath = join(dir, "text.ndjson");
+  const voiceLogPath = join(dir, "voice.ndjson");
+  const meta = {
+    machine: { platform: "win32", release: "10.0.22631", arch: "x64", cpus: 8, node: "22.0.0" },
+    network: "test",
+    provider: { session: "fake" },
+  };
+  const textTiming = new TimingLog(textLogPath, meta);
+  const voiceTiming = new TimingLog(voiceLogPath, meta);
+  try {
+    // Supersede stopped t-1 with typed sendText (t-2).
+    const h1 = await started("flow", { timing: textTiming });
+    assert.equal(h1.bridge.sendText("first"), "t-1");
+    h1.bridge.stopTask();
+    assert.equal(h1.bridge.sendText("second"), "t-2");
+    h1.bridge.recordPlaybackFlushed();
+    await h1.bridge.shutdown();
+    textTiming.close();
+
+    const textSilenced = readFileSync(textLogPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l))
+      .filter((l) => l.kind === "event" && l.stage === "playback_silenced");
+    assert.ok(
+      !textSilenced.some((e) => e.task_id === "t-1"),
+      `t-1 must not receive playback_silenced after sendText t-2: ${JSON.stringify(textSilenced)}`,
+    );
+
+    // Supersede stopped t-1 with voice_turn (t-2).
+    const h2 = await started("voice-turn-on-cancel", {
+      canAcceptVoiceTurn: () => true,
+      timing: voiceTiming,
+    });
+    assert.equal(h2.bridge.sendText("first"), "t-1");
+    h2.bridge.stopTask();
+    await h2.until(() => h2.bridge.activeTask === "t-2");
+    h2.bridge.recordPlaybackFlushed();
+    await h2.bridge.shutdown();
+    voiceTiming.close();
+
+    const voiceSilenced = readFileSync(voiceLogPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l))
+      .filter((l) => l.kind === "event" && l.stage === "playback_silenced");
+    assert.ok(
+      !voiceSilenced.some((e) => e.task_id === "t-1"),
+      `t-1 must not receive playback_silenced after voice_turn t-2: ${JSON.stringify(voiceSilenced)}`,
+    );
+  } finally {
+    textTiming.close();
+    voiceTiming.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

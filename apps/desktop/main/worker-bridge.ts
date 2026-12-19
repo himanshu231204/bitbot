@@ -233,6 +233,7 @@ export class WorkerBridge {
     if (this.active) this.write("cancel", this.active, { reason: "superseded" });
     // A new request also silences the last completed task's speech that is still arriving.
     this.finished = null;
+    this.lastStoppedTask = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
     this.setState("working");
@@ -484,6 +485,7 @@ export class WorkerBridge {
     this.options.events.flush?.();
     if (this.active) this.write("cancel", this.active, { reason: "superseded" });
     this.finished = null;
+    this.lastStoppedTask = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
     this.setState("working");
