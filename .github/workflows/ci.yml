@@ -46,6 +46,12 @@ jobs:
       - name: Desktop launch smoke test (Windows)
         if: runner.os == 'Windows'
         run: npm run smoke -w @bitbot/desktop
+      - name: Desktop end-to-end tests (Linux, virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run e2e -w @bitbot/desktop
+      - name: Desktop end-to-end tests (Windows)
+        if: runner.os == 'Windows'
+        run: npm run e2e -w @bitbot/desktop
 
   pre-commit:
     name: Pre-commit hooks
