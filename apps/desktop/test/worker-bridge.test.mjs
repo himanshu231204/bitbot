@@ -34,6 +34,7 @@ function harness(scenario, options = {}) {
     errors: [],
     media: [],
     mediaStatuses: [],
+    usage: [],
     flushes: [],
     logs: [],
     sent: [],
@@ -62,6 +63,7 @@ function harness(scenario, options = {}) {
       error: record("errors"),
       media: record("media"),
       mediaStatus: record("mediaStatuses"),
+      usage: record("usage"),
       flush: () => record("flushes")(true),
       log: record("logs"),
     },
@@ -840,4 +842,15 @@ test("recordPlaybackFlushed does not misattribute a later flush to a previously 
     voiceTiming.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("usage messages reach the cost meter; a bad one is dropped", async () => {
+  const { bridge, seen, until } = await started("usage");
+  bridge.sendMediaState({ mic: "live", screen: "active" });
+  await until(() => seen.usage.length === 2);
+  assert.deepEqual(seen.usage, [
+    { inputTokens: 120, outputTokens: 40 },
+    { inputTokens: 0, outputTokens: 5 },
+  ]);
+  assert.ok(seen.logs.some((l) => l.includes("dropped an invalid message")));
 });

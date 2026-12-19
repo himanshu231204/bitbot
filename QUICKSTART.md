@@ -96,6 +96,12 @@ npm start -w @bitbot/desktop
 
 This path has not yet been verified end to end on Windows hardware (#18), so expect rough edges.
 
+The bar shows a running cost estimate from the token counts Gemini Live reports. It is an estimate: the rates live in [`apps/desktop/shared/pricing.ts`](apps/desktop/shared/pricing.ts) with the date they were last checked, so compare it with your Google billing page. To end a session when the estimate reaches an amount, set a limit in US dollars before you start the app (no limit is set by default):
+
+```powershell
+$env:BITBOT_SESSION_LIMIT_USD = "2.50"
+```
+
 ## 6. Next steps
 
 - Read [DEVELOPMENT.md](DEVELOPMENT.md) for the architecture, the Gemini Live setup and troubleshooting.

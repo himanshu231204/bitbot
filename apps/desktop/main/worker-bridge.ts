@@ -60,6 +60,8 @@ export interface BridgeEvents {
   media(info: MediaInfo): void;
   /** Fixed-enum worker diagnostic notices about media drops, discontinuities or reconnects. */
   mediaStatus(notice: MediaNotice): void;
+  /** New provider tokens since the last usage message (already schema-checked). */
+  usage(usage: { inputTokens: number; outputTokens: number }): void;
   /** Speech playback must drop queued audio now (Stop, new request, interrupted, failure). */
   flush(): void;
   completed(): void;
@@ -110,6 +112,7 @@ const FROM_WORKER = new Set([
   "voice_turn",
   "media_status",
   "timing",
+  "usage",
 ]);
 
 export class WorkerBridge {
@@ -418,6 +421,12 @@ export class WorkerBridge {
         return this.onMediaStatus(p);
       case "timing":
         return this.onTiming(msg.task_id, p);
+      case "usage":
+        this.options.events.usage?.({
+          inputTokens: p.input_tokens as number,
+          outputTokens: p.output_tokens as number,
+        });
+        return;
       case "error":
         return this.onError(msg);
     }

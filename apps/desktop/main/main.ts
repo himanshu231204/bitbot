@@ -30,6 +30,7 @@ import {
   EVENTS,
   type AppInfo,
   type BridgeState,
+  type CostStatus,
   type MediaNotice,
   type MicDestination,
   type MicFailure,
@@ -40,12 +41,14 @@ import {
   type ScreenStatus,
   type SpeechAudioEvent,
 } from "../shared/ipc";
+import { CostMeter, parseSpendLimit } from "./cost-meter";
 import { consentPrompt, type Consent } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { MediaClient } from "./media-client";
 import { MicSession } from "./mic";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
+import { PRICING } from "../shared/pricing";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
 import {
@@ -369,6 +372,7 @@ interface BridgeHandle {
   setScreenPaused(paused: boolean): void;
   clearAudioQueue(): void;
   sendMediaState(): void;
+  cost: CostMeter;
 }
 
 function createBridge(
@@ -534,6 +538,22 @@ function createBridge(
   };
   bar.once("closed", closeMedia);
 
+  // Main prices the worker's token counts and enforces the spend limit. The
+  // limit ends the session through the same shutdown path as the End button.
+  const cost: CostMeter = new CostMeter({
+    pricing: PRICING,
+    limitUsd: parseSpendLimit(process.env.BITBOT_SESSION_LIMIT_USD),
+    onChange: (status) => send(EVENTS.cost, status),
+    onLimit: (status) => {
+      log(`spend limit reached at ${status.estimatedUsd?.toFixed(4)} USD`);
+      send(EVENTS.error, {
+        code: "spend_limit",
+        message: `BitBot reached this session's spend limit of $${status.limitUsd?.toFixed(2)} and ended the session. Start a new session to continue.`,
+        recoverable: true,
+      });
+      void bridge.shutdown();
+    },
+  });
   const { command, args, cwd } = workerCommand(REPO_ROOT);
   const bridge: WorkerBridge = new WorkerBridge({
     command,
@@ -561,7 +581,11 @@ function createBridge(
       },
       mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
-      completed: () => capture?.refresh(),
+      usage: ({ inputTokens, outputTokens }) => cost.addUsage(inputTokens, outputTokens),
+      completed: () => {
+        cost.taskCompleted();
+        capture?.refresh();
+      },
       ending: closeMedia,
       // Never sent to the renderer: the token is a session secret.
       media: ({ port, token }) => openMedia(port, token),
@@ -576,6 +600,7 @@ function createBridge(
       media?.clearAudioQueue();
     },
     sendMediaState,
+    cost,
   };
 }
 
@@ -655,6 +680,7 @@ function registerIpc(
     if (bar.isDestroyed()) return;
     consent = answer;
     screenPaused = false;
+    handle.cost.reset();
     mic.begin(answer.mic);
     handle.bridge.start();
   };
@@ -667,6 +693,9 @@ function registerIpc(
   });
   ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
     fromBar(event) && handle ? handle.bridge.state : "idle",
+  );
+  ipcMain.handle(CHANNELS.costStatus, (event): CostStatus | null =>
+    fromBar(event) && handle ? handle.cost.status : null,
   );
   ipcMain.handle(CHANNELS.screenStatus, (event): ScreenStatus =>
     fromBar(event) ? screenStatus : { state: "off", to: screenTo },

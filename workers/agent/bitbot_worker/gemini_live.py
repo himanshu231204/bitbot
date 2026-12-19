@@ -201,6 +201,8 @@ class GeminiLiveSession:
         self._session_id: str | None = None
         self._types = None  # google.genai.types
         self._stream_gen = 0
+        # Last cumulative usage_metadata totals seen on the current connection.
+        self._usage_seen = (0, 0)
         self._stream_open_lock = asyncio.Lock()
         self._closed = False
         self._reconnecting = False
@@ -282,6 +284,7 @@ class GeminiLiveSession:
                 raise
             self._stream_gen += 1
             gen = self._stream_gen
+            self.reset_usage_baseline()
             self._session_id = session_id
             self._queue = queue
             self._audio_sent_on_stream = False
@@ -1185,6 +1188,32 @@ class GeminiLiveSession:
                 self._reconnecting = False
                 self._reconnect_owner = None
 
+    def reset_usage_baseline(self) -> None:
+        """A new connection reports totals from zero; keep what was already counted."""
+        self._usage_seen = (0, 0)
+
+    def _usage_events(self, event: Any) -> list[LiveEvent]:
+        """Turn the provider's cumulative token totals into new-token deltas."""
+        meta = getattr(event, "usage_metadata", None)
+        if meta is None:
+            return []
+        total_in = getattr(meta, "prompt_token_count", None)
+        total_out = getattr(meta, "candidates_token_count", None)
+        if not isinstance(total_in, int) or not isinstance(total_out, int):
+            return []
+        thoughts = getattr(meta, "thoughts_token_count", None)
+        if isinstance(thoughts, int):
+            total_out += thoughts  # thinking tokens are billed as output
+        seen_in, seen_out = self._usage_seen
+        # A total that went down means a fresh connection; count it from zero.
+        if total_in < seen_in or total_out < seen_out:
+            seen_in = seen_out = 0
+        self._usage_seen = (total_in, total_out)
+        delta_in, delta_out = total_in - seen_in, total_out - seen_out
+        if delta_in == 0 and delta_out == 0:
+            return []
+        return [LiveEvent(0, "usage", input_tokens=delta_in, output_tokens=delta_out)]
+
     def translate(self, event: Any) -> list[LiveEvent]:
         """Turn one ADK event into worker events for the current turn."""
         out: list[LiveEvent] = []
@@ -1195,6 +1224,7 @@ class GeminiLiveSession:
         in_tr = getattr(event, "input_transcription", None)
         out_tr = getattr(event, "output_transcription", None)
         content = getattr(event, "content", None)
+        out.extend(self._usage_events(event))
         audio_blobs: list[bytes] = []
         for part in (content.parts or []) if content else []:
             blob = getattr(part, "inline_data", None)

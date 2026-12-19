@@ -429,6 +429,9 @@ class Worker:
         if event.kind == "voice_turn":
             self._on_voice_turn(event)
             return
+        if event.kind == "usage":
+            self._on_usage(event)
+            return
         if (
             event.kind == "timing"
             and event.turn == 0
@@ -467,6 +470,17 @@ class Worker:
                 self.dropped_events += 1
             return
         self._dispatch_task_event(task_id, event)
+
+    def _on_usage(self, event: LiveEvent) -> None:
+        """Report provider token usage. Main prices it; the worker only counts."""
+        if event.input_tokens < 0 or event.output_tokens < 0:
+            self.dropped_events += 1
+            return
+        self.emit(
+            "usage",
+            None,
+            {"input_tokens": event.input_tokens, "output_tokens": event.output_tokens},
+        )
 
     def _on_media_status(self, event: LiveEvent) -> None:
         if event.status_event not in _MEDIA_STATUS_EVENTS or event.count < 0:
