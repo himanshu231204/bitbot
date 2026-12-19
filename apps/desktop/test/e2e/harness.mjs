@@ -2,11 +2,14 @@
 // window a person uses. The Python worker runs its fake session, so no
 // credentials, microphone or network are needed.
 import { createRequire } from "node:module";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 
 const require = createRequire(import.meta.url);
-const appDir = fileURLToPath(new URL("../../", import.meta.url));
+// No trailing separator: on Windows Playwright quotes each argument by hand, and a final backslash
+// would escape the closing quote.
+const appDir = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 export const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 export const fixture = (name) => `${repoRoot}tests/fixtures/live/${name}`;
 
