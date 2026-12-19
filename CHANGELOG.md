@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- End-to-end milestone tests for the desktop app with the fake worker, using Playwright (`npm run e2e -w @bitbot/desktop`): diagram and node move, invalid edge, Stop with a late old result, and a worker that cannot start. They run in CI on Linux and Windows (#16).
+- End-to-end milestone tests for the desktop app with the fake worker, using Playwright (`npm run e2e -w @bitbot/desktop`): diagram and node move, invalid edge, Stop with a late old result, and a worker that cannot start. They run in CI on Linux and Windows (#16, #113).
+- Connector plugin host in `packages/integrations` (#47): manifest validation (`validateManifest` in `@bitbot/contracts`), MCP over stdio and Streamable HTTP, enabled-tool filtering, call-time credentials, write approval through Electron main, cancellation and shutdown.
+- Retry rules and a scripted offline mock MCP server for rate limits, revoked tokens, timeouts and ambiguous writes (#48).
 - Offline fallback session in the worker (#51): `python -m bitbot_worker --session ollama [--model NAME] [--ollama-host URL]` runs Gemma through a local Ollama server (loopback only) with streamed text, screen frames as images, and the same four tool proposals as Gemini Live. It checks that Ollama runs, the model is installed and supports tools (and vision, for images) before opening, and fails with a message that names the fix. `ready.payload.session` accepts `ollama`. Not in this slice: local speech recognition and speech output, the 16 GB benchmark (#52), and a desktop setting to pick this session.
 - First-run Gemini API key setup. The key is encrypted with Windows secure storage (Electron `safeStorage`, DPAPI), kept only in Electron main, passed to the worker through its environment and redacted from logs (#17).
 - Windows 11 setup guide: prerequisites, virtual environment, API key handling in PowerShell and cmd, running with Gemini Live, permissions and troubleshooting (#27). Not yet verified by hand on Windows.

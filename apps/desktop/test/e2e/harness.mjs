@@ -33,14 +33,20 @@ export async function launch(env = {}) {
       ...env,
     },
   });
-  const page = await app.firstWindow();
-  const logs = [];
-  page.on("console", (m) => logs.push(`console.${m.type()}: ${m.text()}`));
-  page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
-  const proc = app.process();
-  proc.stderr?.on("data", (d) => logs.push(`stderr: ${d}`.trimEnd()));
-  await page.locator("#about").waitFor();
-  return { app, page, logs };
+  // Close the app if it never gets as far as showing the bar, so no Electron process is left behind.
+  try {
+    const page = await app.firstWindow();
+    const logs = [];
+    page.on("console", (m) => logs.push(`console.${m.type()}: ${m.text()}`));
+    page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
+    const proc = app.process();
+    proc.stderr?.on("data", (d) => logs.push(`stderr: ${d}`.trimEnd()));
+    await page.locator("#about").waitFor();
+    return { app, page, logs };
+  } catch (error) {
+    await app.close().catch(() => {});
+    throw error;
+  }
 }
 
 /** Wait with a message that says what the bar showed when it ran out of time. */
