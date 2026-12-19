@@ -22,7 +22,7 @@ Emit = Callable[[dict[str, Any]], None]
 AudioOut = Callable[[str, bytes], bool]
 
 # Element refs come from a read_screen snapshot, for example "e12".
-ELEMENT_REF = re.compile(r"^e[0-9]{1,5}$")
+ELEMENT_REF = re.compile(r"e[0-9]{1,5}")  # use fullmatch: "$" accepts a final newline
 MAX_LABEL = 60
 
 
@@ -49,7 +49,7 @@ def _show_annotation(args: dict[str, Any], frame_id: str | None) -> dict[str, An
     problems = []
     if not isinstance(snapshot_id, str) or not snapshot_id:
         problems.append("snapshot_id must name the read_screen snapshot")
-    if not isinstance(ref, str) or not ELEMENT_REF.match(ref):
+    if not isinstance(ref, str) or not ELEMENT_REF.fullmatch(ref):
         problems.append(f"ref {ref!r} is not an element ref such as e12 from read_screen")
     if not isinstance(label, str) or not label or len(label) > MAX_LABEL:
         problems.append(f"label must be 1 to {MAX_LABEL} characters")

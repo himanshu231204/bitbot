@@ -125,6 +125,18 @@
       ]
     },
     {
+      "match": ["point with a newline"],
+      "events": [
+        {
+          "kind": "tool_call",
+          "name": "show_annotation",
+          "call_id": "call-newline-ref",
+          "args": { "snapshot_id": "s-1", "ref": "e12\n", "label": "Play" }
+        },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
       "match": ["clear the pointer"],
       "events": [
         { "kind": "tool_call", "name": "clear_annotations", "call_id": "call-clear", "args": {} },

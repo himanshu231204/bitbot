@@ -180,9 +180,13 @@ class GeminiLiveSession:
             tool = FunctionTool(method)
             # read_screen is a quick lookup the model must wait for. The rest
             # are proposals that main may take a while to show, so the model
-            # keeps talking meanwhile (ADK live tools guide).
-            if method != self.read_screen:
-                tool.behavior = types.Behavior.NON_BLOCKING
+            # keeps talking meanwhile (ADK live tools guide). Set both
+            # explicitly: an unset behavior is left to the model's default.
+            tool.behavior = (
+                types.Behavior.BLOCKING
+                if method == self.read_screen
+                else types.Behavior.NON_BLOCKING
+            )
             tools.append(tool)
         agent = LlmAgent(name="bitbot", model=self.model, instruction=INSTRUCTION, tools=tools)
         sessions = InMemorySessionService()

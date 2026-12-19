@@ -167,6 +167,13 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(h.session.tool_results[0][:2], ("call-bad-ref", False))
         self.assert_all_valid(h)
 
+    async def test_ref_with_a_trailing_newline_is_refused(self):
+        async with Harness() as h:
+            await h.send(request("t-n", "point with a newline"))
+            await h.wait_for(lambda m: m["type"] == "complete")
+        self.assertEqual(h.of("t-n", "show_annotation"), [])
+        self.assertEqual(h.of("t-n", "error")[0]["payload"]["code"], "invalid_arguments")
+
     async def test_clear_annotations_goes_to_main(self):
         async with Harness() as h:
             await h.send(request("t-c", "clear the pointer"))

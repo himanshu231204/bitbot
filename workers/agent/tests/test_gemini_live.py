@@ -435,7 +435,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         )
         # ADK's live guide: a quick lookup blocks so the model waits for the
         # tree; proposals run in the background so speech keeps flowing.
-        self.assertIsNone(tools["read_screen"].behavior)
+        self.assertIs(tools["read_screen"].behavior, types.Behavior.BLOCKING)
         for name in ("draw_diagram", "show_annotation", "clear_annotations"):
             self.assertIs(tools[name].behavior, types.Behavior.NON_BLOCKING, name)
         for tool in tools.values():
