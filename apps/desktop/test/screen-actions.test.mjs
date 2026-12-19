@@ -81,10 +81,7 @@ test("a valid click is dispatched once and verified by a fresh read", async () =
   const { actions, clicks, timings } = setup();
   const read = await actions.read("t-1", signal());
   const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
-  assert.deepEqual(
-    { ok: result.ok, outcome: result.outcome },
-    { ok: true, outcome: "verified" },
-  );
+  assert.deepEqual({ ok: result.ok, outcome: result.outcome }, { ok: true, outcome: "verified" });
   assert.equal(clicks.length, 1);
   assert.equal(clicks[0].runtimeId, "7.1");
   assert.equal(clicks[0].windowId, "22");
