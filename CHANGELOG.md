@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+A developer preview. It runs from source (Node.js and Python); there is no installer, no signed build and no bundled worker yet (#53, #54, #55). The default fake session needs no API key. Gemini Live is opt-in with `BITBOT_SESSION=gemini_live` and your own `GEMINI_API_KEY`, and it has not yet been run against the real service on Windows hardware (#18), so treat it as experimental. Two-monitor capture is checked only with simulated displays (#70). The screen reading and pointing tools are in the worker, but the app refuses those requests until the Windows UI Automation reader (#31) and overlay (#30) land.
+
 ### Added
 
 - Contributor onboarding: a "Contribute in 10 minutes" section near the top of the README; and `/claim`, `/release` and `/assign @login` issue comments that assign issues through a GitHub Actions workflow (`.github/workflows/issue-claim.yml`, logic in `.github/scripts/issue-claim.mjs` with tests) (#73).
