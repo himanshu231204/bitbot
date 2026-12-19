@@ -1,0 +1,77 @@
+# Fixed read-only foreground UIA host. No user/model-controlled arguments or writes.
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$ProgressPreference = 'SilentlyContinue'
+try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class BitBotForeground {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+}
+'@
+    function Get-Rect($rect) {
+        if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0 -or
+            [double]::IsInfinity($rect.Width) -or [double]::IsInfinity($rect.Height) -or
+            [double]::IsNaN($rect.X) -or [double]::IsNaN($rect.Y)) { return $null }
+        return @{ x = $rect.X; y = $rect.Y; width = $rect.Width; height = $rect.Height }
+    }
+    $hwnd = [BitBotForeground]::GetForegroundWindow()
+    if ($hwnd -eq [IntPtr]::Zero) { throw 'Unavailable' }
+    [uint32]$processId = 0
+    [void][BitBotForeground]::GetWindowThreadProcessId($hwnd, [ref]$processId)
+    $dpi = [BitBotForeground]::GetDpiForWindow($hwnd)
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    $windowBounds = Get-Rect $root.Current.BoundingRectangle
+    if (-not $windowBounds -or $processId -eq 0 -or $dpi -eq 0) { throw 'Unavailable' }
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $types = @('Button', 'CheckBox', 'ComboBox', 'Hyperlink', 'MenuItem', 'RadioButton', 'TabItem', 'ListItem', 'TreeItem', 'Slider', 'SplitButton', 'ToolBar')
+    $stack = New-Object 'System.Collections.Generic.Stack[object]'
+    $child = $walker.GetFirstChild($root)
+    if ($null -ne $child) { $stack.Push(@{ element = $child; depth = 1 }) }
+    $controls = New-Object 'System.Collections.Generic.List[object]'
+    $visited = 0
+    while ($stack.Count -gt 0 -and $visited -lt 400 -and $controls.Count -lt 80) {
+        $entry = $stack.Pop()
+        $element = $entry.element
+        $depth = $entry.depth
+        $visited++
+        # A stale element can disappear during enumeration. Never reuse its identity.
+        try {
+            $sibling = $walker.GetNextSibling($element)
+            if ($null -ne $sibling) { $stack.Push(@{ element = $sibling; depth = $depth }) }
+            $current = $element.Current
+            $type = $current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+            # Skip the entire password/edit subtree; never read ValuePattern or editable names.
+            if ($current.IsPassword -or $type -eq 'Edit' -or $type -eq 'Document') { continue }
+            if ($depth -lt 12) {
+                $descendant = $walker.GetFirstChild($element)
+                if ($null -ne $descendant) { $stack.Push(@{ element = $descendant; depth = $depth + 1 }) }
+            }
+            if ($current.IsOffscreen -or $types -notcontains $type) { continue }
+            $rect = Get-Rect $current.BoundingRectangle
+            if (-not $rect) { continue }
+            $name = $current.Name
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            $name = $name.Substring(0, [Math]::Min(120, $name.Length))
+            $identity = $element.GetRuntimeId() -join '.'
+            if ([string]::IsNullOrWhiteSpace($identity)) { continue }
+            $controls.Add(@{ runtimeId = $identity; name = $name; type = $type; sensitive = $false; bounds = $rect })
+        } catch { continue }
+    }
+    # Reject focus/window geometry changes while traversing instead of publishing mixed state.
+    [uint32]$finalPid = 0
+    [void][BitBotForeground]::GetWindowThreadProcessId($hwnd, [ref]$finalPid)
+    $finalBounds = Get-Rect $root.Current.BoundingRectangle
+    if ([BitBotForeground]::GetForegroundWindow() -ne $hwnd -or $finalPid -ne $processId -or
+        [BitBotForeground]::GetDpiForWindow($hwnd) -ne $dpi -or -not $finalBounds -or
+        $windowBounds.x -ne $finalBounds.x -or $windowBounds.y -ne $finalBounds.y -or
+        $windowBounds.width -ne $finalBounds.width -or $windowBounds.height -ne $finalBounds.height) { throw 'Unavailable' }
+    @{ windowId = $hwnd.ToInt64().ToString(); processId = $processId; dpi = $dpi; bounds = $windowBounds; controls = @($controls.ToArray()) } | ConvertTo-Json -Depth 5 -Compress
+} catch {
+    # Fixed failure only, never emit native exception text or private observation data.
+    'null'
+}

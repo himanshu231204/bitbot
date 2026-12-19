@@ -1,0 +1,277 @@
+/** Read-only foreground UI Automation adapter. Main owns the snapshot and task/consent gate. */
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+const MAX_CONTROLS = 80;
+const MAX_LABEL = 120;
+const MAX_HOST_CONTROLS = 400;
+const TYPES = new Set([
+  "Button",
+  "CheckBox",
+  "ComboBox",
+  "Hyperlink",
+  "MenuItem",
+  "RadioButton",
+  "TabItem",
+  "ListItem",
+  "TreeItem",
+  "Slider",
+  "SplitButton",
+  "ToolBar",
+]);
+
+/** Physical screen pixels, including negative coordinates on secondary monitors. */
+export interface UiaBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface UiaElement {
+  ref: string;
+  name: string;
+  type: string;
+  bounds: UiaBounds;
+}
+export interface UiaSnapshot {
+  id: string;
+  /** Target-window DPI awareness value, not a monitor-coordinate scale. */
+  dpi: number;
+  bounds: UiaBounds;
+  elements: UiaElement[];
+}
+interface Control {
+  runtimeId: string;
+  capped: boolean;
+  name: string;
+  type: string;
+  bounds: UiaBounds;
+}
+interface Observation {
+  windowId: string;
+  processId: number;
+  dpi: number;
+  bounds: UiaBounds;
+  controls: Control[];
+}
+type Source = (signal?: AbortSignal) => Promise<unknown>;
+
+function record(input: unknown): Record<string, unknown> | null {
+  return input !== null && typeof input === "object" && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : null;
+}
+function bounds(input: unknown): UiaBounds | null {
+  const r = record(input);
+  if (!r) return null;
+  const { x, y, width, height } = r;
+  if (
+    ![x, y, width, height].every(
+      (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 10_000_000,
+    )
+  )
+    return null;
+  if (typeof width !== "number" || typeof height !== "number" || width <= 0 || height <= 0)
+    return null;
+  return { x: x as number, y: y as number, width, height };
+}
+function overlap(a: UiaBounds, b: UiaBounds): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+function parse(input: unknown): Observation | null {
+  const r = record(input);
+  if (!r) return null;
+  const { windowId, processId, dpi, controls } = r;
+  const windowBounds = bounds(r.bounds);
+  if (
+    typeof windowId !== "string" ||
+    !/^[1-9]\d{0,19}$/.test(windowId) ||
+    typeof processId !== "number" ||
+    !Number.isSafeInteger(processId) ||
+    processId <= 0 ||
+    typeof dpi !== "number" ||
+    !Number.isInteger(dpi) ||
+    dpi < 48 ||
+    dpi > 1000 ||
+    !windowBounds ||
+    !Array.isArray(controls) ||
+    controls.length > MAX_HOST_CONTROLS
+  )
+    return null;
+  const valid: Control[] = [];
+  const identities = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const inputControl of controls) {
+    const c = record(inputControl);
+    if (!c) continue;
+    const { runtimeId, name, type } = c;
+    if (
+      typeof runtimeId !== "string" ||
+      runtimeId.length > 200 ||
+      !/^-?\d+(\.-?\d+)*$/.test(runtimeId)
+    )
+      continue;
+    if (identities.has(runtimeId)) duplicates.add(runtimeId);
+    identities.add(runtimeId);
+    if (c.sensitive !== false) continue;
+    const rectangle = bounds(c.bounds);
+    if (
+      typeof name !== "string" ||
+      typeof type !== "string" ||
+      !TYPES.has(type) ||
+      !rectangle ||
+      !overlap(rectangle, windowBounds)
+    )
+      continue;
+    // Do not forward control values, descriptions, passwords, or raw runtime identity.
+    const label = name.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+    if (!label) continue;
+    valid.push({
+      runtimeId,
+      capped: name.length >= MAX_LABEL,
+      name: label.slice(0, MAX_LABEL),
+      type,
+      bounds: rectangle,
+    });
+  }
+  return {
+    windowId,
+    processId,
+    dpi,
+    bounds: windowBounds,
+    controls: valid.filter((c) => !duplicates.has(c.runtimeId)).slice(0, MAX_CONTROLS),
+  };
+}
+
+/** External PowerShell must receive the real unpacked filesystem path. */
+export function uiaScriptPath(directory: string = __dirname): string {
+  const script = path.join(directory, "uia-snapshot.ps1");
+  return script.replace(
+    `${path.sep}app.asar${path.sep}`,
+    `${path.sep}app.asar.unpacked${path.sep}`,
+  );
+}
+
+/** Fixed local host; no data from the model or renderer enters the command line. */
+export async function readWindowsUia(signal?: AbortSignal): Promise<unknown> {
+  if (process.platform !== "win32" || signal?.aborted) return null;
+  const systemRoot = process.env.SystemRoot;
+  if (!systemRoot || !path.isAbsolute(systemRoot)) return null;
+  const executable = path.join(
+    systemRoot,
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  const script = uiaScriptPath();
+  // Do not inherit provider credentials into the observation host.
+  const env = {
+    SystemRoot: systemRoot,
+    WINDIR: systemRoot,
+    TEMP: process.env.TEMP,
+    TMP: process.env.TMP,
+  };
+  return new Promise((resolve) => {
+    execFile(
+      executable,
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", script],
+      {
+        env,
+        windowsHide: true,
+        timeout: 5000,
+        maxBuffer: 256 * 1024,
+        signal,
+        encoding: "utf8",
+      },
+      (error, stdout) => {
+        if (error || signal?.aborted) return resolve(null);
+        try {
+          resolve(JSON.parse(stdout));
+        } catch {
+          resolve(null);
+        }
+      },
+    );
+  });
+}
+
+function publicElement(c: Control, ref: string): UiaElement {
+  return { ref, name: c.name, type: c.type, bounds: { ...c.bounds } };
+}
+
+export class UiaReader {
+  private epoch = 0;
+  private resolveSequence = 0;
+  private latest: { id: string; observation: Observation; refs: Map<string, Control> } | null =
+    null;
+
+  constructor(private readonly source: Source = readWindowsUia) {}
+
+  /** Caller must invoke on Stop, consent revocation or a new task. */
+  invalidate(): void {
+    this.epoch++;
+    this.latest = null;
+  }
+
+  private async read(signal?: AbortSignal): Promise<Observation | null> {
+    if (signal?.aborted) return null;
+    try {
+      const value = await this.source(signal);
+      return signal?.aborted ? null : parse(value);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Call only under current task and screen-sharing authorization in Electron main. */
+  async capture(signal?: AbortSignal): Promise<UiaSnapshot | null> {
+    this.invalidate();
+    const epoch = this.epoch;
+    const observation = await this.read(signal);
+    if (!observation || epoch !== this.epoch || signal?.aborted) return null;
+    const id = randomUUID();
+    const refs = new Map(observation.controls.map((c, i) => [`e${i + 1}`, c]));
+    this.latest = { id, observation, refs };
+    return {
+      id,
+      dpi: observation.dpi,
+      bounds: { ...observation.bounds },
+      elements: [...refs].map(([ref, c]) => publicElement(c, ref)),
+    };
+  }
+
+  /** Re-read instead of trusting old pixels. No action is dispatched by this class. */
+  async resolve(snapshotId: string, ref: string, signal?: AbortSignal): Promise<UiaElement | null> {
+    const snapshot = this.latest;
+    const wanted = snapshot?.refs.get(ref);
+    if (!snapshot || snapshot.id !== snapshotId || !wanted || signal?.aborted) return null;
+    // The host caps names; a capped name is useful for observation but not identity.
+    if (wanted.capped) return null;
+    const epoch = this.epoch;
+    const sequence = ++this.resolveSequence;
+    const observation = await this.read(signal);
+    if (epoch !== this.epoch || sequence !== this.resolveSequence || signal?.aborted) return null;
+    if (
+      !observation ||
+      observation.windowId !== snapshot.observation.windowId ||
+      observation.processId !== snapshot.observation.processId
+    ) {
+      this.invalidate();
+      return null;
+    }
+    const target = observation.controls.find(
+      (c) =>
+        !c.capped &&
+        c.runtimeId === wanted.runtimeId &&
+        c.type === wanted.type &&
+        c.name === wanted.name,
+    );
+    if (!target) {
+      this.invalidate();
+      return null;
+    }
+    return publicElement(target, ref);
+  }
+}
