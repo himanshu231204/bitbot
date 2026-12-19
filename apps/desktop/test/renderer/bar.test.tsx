@@ -26,6 +26,9 @@ type BitBot = {
   screenStatus: ReturnType<typeof vi.fn>;
   setScreenPaused: ReturnType<typeof vi.fn>;
   playbackFlushed: ReturnType<typeof vi.fn>;
+  apiKeyStatus: ReturnType<typeof vi.fn>;
+  setApiKey: ReturnType<typeof vi.fn>;
+  removeApiKey: ReturnType<typeof vi.fn>;
   startSession: ReturnType<typeof vi.fn>;
   endSession: ReturnType<typeof vi.fn>;
   stopTask: ReturnType<typeof vi.fn>;
@@ -65,6 +68,9 @@ function makeBitbot(): BitBot {
     screenStatus: vi.fn().mockResolvedValue({ state: "off", to: "local" }),
     setScreenPaused: vi.fn().mockResolvedValue(undefined),
     playbackFlushed: vi.fn(),
+    apiKeyStatus: vi.fn().mockResolvedValue({ required: false, configured: false }),
+    setApiKey: vi.fn().mockResolvedValue({ ok: true }),
+    removeApiKey: vi.fn().mockResolvedValue(undefined),
     startSession: vi.fn().mockResolvedValue(undefined),
     endSession: vi.fn().mockResolvedValue(undefined),
     stopTask: vi.fn().mockResolvedValue(undefined),
@@ -555,4 +561,53 @@ test("a spend-limit error is shown to the person", async () => {
     recoverable: true,
   });
   expect(screen.getByRole("alert").textContent).toContain("spend limit");
+});
+
+// First-run API key setup (issue #17). The key goes to main once and is never shown again.
+test("a Gemini session without a key asks for it and saves it without echoing it", async () => {
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });
+  render(<Bar />);
+  const field = (await screen.findByLabelText(/gemini api key/i)) as HTMLInputElement;
+  expect(field.type).toBe("password");
+  expect(field.autocomplete).toBe("off");
+  fireEvent.change(field, { target: { value: "  fake-test-key  " } });
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: true });
+  await act(async () => {
+    fireEvent.submit(field.closest("form")!);
+  });
+  expect(bitbot.setApiKey).toHaveBeenCalledWith("  fake-test-key  ");
+  expect(screen.queryByLabelText(/gemini api key/i)).toBeNull();
+  expect(document.body.innerHTML).not.toContain("fake-test-key");
+});
+
+test("a rejected key stays on the form with the reason", async () => {
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });
+  bitbot.setApiKey.mockResolvedValue({ ok: false, reason: "Copy it again." });
+  render(<Bar />);
+  const field = await screen.findByLabelText(/gemini api key/i);
+  fireEvent.change(field, { target: { value: "bad key" } });
+  await act(async () => {
+    fireEvent.submit(field.closest("form")!);
+  });
+  expect(await screen.findByText(/copy it again/i)).toBeTruthy();
+  expect(screen.getByLabelText(/gemini api key/i)).toBeTruthy();
+});
+
+test("the fake session needs no key and shows no key form", async () => {
+  render(<Bar />);
+  await screen.findByText(/BitBot 0.2.0/);
+  expect(screen.queryByLabelText(/gemini api key/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: /api key/i })).toBeNull();
+});
+
+test("a saved key can be replaced or removed from the bar", async () => {
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: true });
+  render(<Bar />);
+  fireEvent.click(await screen.findByRole("button", { name: /replace api key/i }));
+  expect(await screen.findByLabelText(/gemini api key/i)).toBeTruthy();
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /remove saved key/i }));
+  });
+  expect(bitbot.removeApiKey).toHaveBeenCalled();
 });

@@ -8,6 +8,7 @@
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
+  ApiKeyStatus,
   AppInfo,
   BitBotApi,
   BridgeState,
@@ -16,6 +17,7 @@ import type {
   MicFailure,
   MicStatus,
   ScreenStatus,
+  SetApiKeyResult,
   SpeechAudioEvent,
   Unsubscribe,
 } from "../shared/ipc";
@@ -34,6 +36,9 @@ const MIC_STATUS = "bitbot:mic-status";
 const SET_MUTED = "bitbot:set-muted";
 const MIC_AUDIO = "bitbot:mic-audio";
 const MIC_FAILED = "bitbot:mic-failed";
+const API_KEY_STATUS = "bitbot:api-key-status";
+const SET_API_KEY = "bitbot:set-api-key";
+const REMOVE_API_KEY = "bitbot:remove-api-key";
 
 const STATE = "bitbot:state";
 const SCREEN = "bitbot:screen";
@@ -61,6 +66,9 @@ const api: BitBotApi = {
   screenStatus: () => ipcRenderer.invoke(SCREEN_STATUS) as Promise<ScreenStatus>,
   setScreenPaused: (paused) => ipcRenderer.invoke(SET_SCREEN_PAUSED, paused) as Promise<void>,
   playbackFlushed: () => ipcRenderer.send(PLAYBACK_FLUSHED),
+  apiKeyStatus: () => ipcRenderer.invoke(API_KEY_STATUS) as Promise<ApiKeyStatus>,
+  setApiKey: (key) => ipcRenderer.invoke(SET_API_KEY, key) as Promise<SetApiKeyResult>,
+  removeApiKey: () => ipcRenderer.invoke(REMOVE_API_KEY) as Promise<void>,
   startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,

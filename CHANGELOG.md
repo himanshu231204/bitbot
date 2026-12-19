@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Live mode shows a running cost estimate in the bar, built from the token counts Gemini Live reports. Set a positive `BITBOT_SESSION_LIMIT_USD` to end a session when recorded usage reaches that estimate (invalid values prevent live startup). Missing reports mark the session estimate unavailable. Rates and real-provider token accounting need verification; the limit is not a billing cap (#45).
+- First-run Gemini API key setup. The key is encrypted with Windows secure storage (Electron `safeStorage`, DPAPI), kept only in Electron main, passed to the worker through its environment and redacted from logs (#17).
 - Windows 11 setup guide: prerequisites, virtual environment, API key handling in PowerShell and cmd, running with Gemini Live, permissions and troubleshooting (#27). Not yet verified by hand on Windows.
 
 ## [0.3.0] - 2026-12-20

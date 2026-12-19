@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Mic, MicOff, MonitorOff, Pause, Play, Power, Send, Square } from "lucide-react";
+import { KeyRound, Mic, MicOff, MonitorOff, Pause, Play, Power, Send, Square } from "lucide-react";
 import {
   MAX_TEXT_LENGTH,
+  type ApiKeyStatus,
   type BitBotApi,
   type BridgeState,
   type CostStatus,
@@ -91,6 +92,17 @@ export function Bar() {
   const [speaking, setSpeaking] = useState(false);
   // Read by the audio callback, so Mute takes effect before React re-renders.
   const muted = useRef(false);
+  // The key is typed into this field and sent to main; it is never read back.
+  const [keyStatus, setKeyStatus] = useState<ApiKeyStatus>({ required: false, configured: false });
+  const [editingKey, setEditingKey] = useState(false);
+  const [keyText, setKeyText] = useState("");
+  const [keyProblem, setKeyProblem] = useState("");
+  const showKeyForm = keyStatus.required && (!keyStatus.configured || editingKey);
+  const refreshKeyStatus = () =>
+    window.bitbot
+      .apiKeyStatus()
+      .then(setKeyStatus)
+      .catch(() => {});
   const running = state === "listening" || state === "working";
   const inSession = running || state === "starting";
 
@@ -137,12 +149,16 @@ export function Bar() {
           `Diagram ready: ${e.diagram.nodes.length} boxes, ${e.diagram.edges.length} arrows`,
         );
       }),
-      window.bitbot.onError((e) => setNotice(e.message)),
+      window.bitbot.onError((e) => {
+        setNotice(e.message);
+        if (e.code === "api_key_missing") void refreshKeyStatus();
+      }),
     ];
     window.bitbot
       .costStatus()
       .then((value) => setCost((current) => current ?? value))
       .catch(() => {});
+    void refreshKeyStatus();
     // After a page reload the worker may still be running; ask main where it stands.
     window.bitbot
       .sessionState()
@@ -284,6 +300,33 @@ export function Bar() {
     );
   };
 
+  const saveKey = (event: FormEvent) => {
+    event.preventDefault();
+    const typed = keyText;
+    window.bitbot
+      .setApiKey(typed)
+      .then((result) => {
+        if (!result.ok) return setKeyProblem(result.reason);
+        setKeyText("");
+        setKeyProblem("");
+        setEditingKey(false);
+        setNotice("");
+        void refreshKeyStatus();
+      })
+      .catch(() => setKeyProblem("The key could not be saved."));
+  };
+  const removeKey = () => {
+    window.bitbot
+      .removeApiKey()
+      .then(() => {
+        setKeyText("");
+        setKeyProblem("");
+        setEditingKey(false);
+        return refreshKeyStatus();
+      })
+      .catch(() => setKeyProblem("The key could not be removed."));
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const submitted = text;
@@ -383,6 +426,51 @@ export function Bar() {
         </Button>
       </div>
 
+      {showKeyForm && (
+        <form id="api-key" autoComplete="off" className="flex flex-col gap-2" onSubmit={saveKey}>
+          <p className="text-sm">
+            BitBot needs a Gemini API key. Your spoken and typed requests and the screen you share
+            are sent to Google. On the free tier, Google may use that content to improve its
+            products. The key is kept in Windows secure storage and is never shown again.
+          </p>
+          <label className="sr-only" htmlFor="api-key-text">
+            Gemini API key
+          </label>
+          <div className="flex gap-2">
+            <Input
+              id="api-key-text"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Paste your Gemini API key"
+              value={keyText}
+              onChange={(e) => setKeyText(e.target.value)}
+            />
+            <Button type="submit" size="sm" disabled={!keyText.trim()}>
+              Save key
+            </Button>
+          </div>
+          {keyStatus.configured && (
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setEditingKey(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={removeKey}>
+                Remove saved key
+              </Button>
+            </div>
+          )}
+          <p role="alert" className="min-h-4 text-xs text-destructive">
+            {keyProblem}
+          </p>
+        </form>
+      )}
+
       <form id="ask" autoComplete="off" className="flex gap-2" onSubmit={submit}>
         <label className="sr-only" htmlFor="ask-text">
           Type a request
@@ -422,8 +510,19 @@ export function Bar() {
         {notice}
       </p>
 
-      <footer id="about" className="mt-auto text-xs text-muted-foreground">
-        {about}
+      <footer id="about" className="mt-auto flex items-center gap-2 text-xs text-muted-foreground">
+        <span>{about}</span>
+        {keyStatus.required && keyStatus.configured && !editingKey && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => setEditingKey(true)}
+          >
+            <KeyRound /> Replace API key
+          </Button>
+        )}
       </footer>
     </main>
   );

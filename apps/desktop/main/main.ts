@@ -14,6 +14,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  safeStorage,
   screen,
   session,
   shell,
@@ -28,6 +29,7 @@ import { pathToFileURL } from "node:url";
 import {
   CHANNELS,
   EVENTS,
+  type ApiKeyStatus,
   type AppInfo,
   type BridgeState,
   type CostStatus,
@@ -39,9 +41,11 @@ import {
   type ScreenSharing,
   type ScreenState,
   type ScreenStatus,
+  type SetApiKeyResult,
   type SpeechAudioEvent,
 } from "../shared/ipc";
 import { CostMeter, parseSpendLimit } from "./cost-meter";
+import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
 import { consentPrompt, type Consent } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { MediaClient } from "./media-client";
@@ -267,6 +271,19 @@ function loadContracts(): Promise<Contracts> {
 }
 
 const GEMINI = process.env.BITBOT_SESSION === "gemini_live";
+
+/**
+ * The Gemini API key lives in the OS key store (DPAPI on Windows) and is read
+ * only here, when a worker starts. A key in the developer's shell
+ * (GEMINI_API_KEY / GOOGLE_API_KEY) still works when none is saved.
+ */
+let keyStore: KeyStore | null = null;
+const shellKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
+const hasApiKey = () => Boolean(keyStore?.has() || shellKey());
+const KEY_MISSING_TEXT =
+  "Add your Gemini API key to start a session. It is kept in Windows secure storage.";
+const KEY_REJECTED_HINT =
+  "If Google rejected your Gemini API key, replace it: Settings > API key, then start again.";
 const MIC_TO: MicDestination = GEMINI ? "gemini" : "local";
 /** `npm run smoke` cannot click a dialog. Never applies to a Gemini session. */
 const SMOKE_MIC =
@@ -391,7 +408,8 @@ function createBridge(
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
   };
-  const log = (line: string) => console.error(`[bitbot] ${line}`);
+  const log = (line: string) =>
+    console.error(`[bitbot] ${redactSecrets(line, [keyStore?.get(), shellKey()])}`);
 
   const sendSpeechAudio = (event: SpeechAudioEvent) => send(EVENTS.speechAudio, event);
   const flushSpeech = () => sendSpeechAudio({ kind: "flush" });
@@ -561,7 +579,8 @@ function createBridge(
     command,
     args,
     cwd,
-    env: workerEnv(),
+    env: () => workerEnv(process.env, GEMINI ? (keyStore?.get() ?? null) : null),
+    failureHint: GEMINI ? KEY_REJECTED_HINT : undefined,
     contracts: validators,
     requireMedia: shareTarget !== null || GEMINI,
     canAcceptVoiceTurn: () => mic.state === "live",
@@ -630,14 +649,27 @@ function registerIpc(
   const fromBar = (event: IpcMainInvokeEvent) =>
     !bar.isDestroyed() && event.sender === bar.webContents;
 
-  ipcMain.handle(CHANNELS.appInfo, (): AppInfo => ({
-    name: app.getName(),
-    version: app.getVersion(),
-    electron: process.versions.electron ?? "",
-    platform: process.platform,
-  }));
+  ipcMain.handle(
+    CHANNELS.appInfo,
+    (): AppInfo => ({
+      name: app.getName(),
+      version: app.getVersion(),
+      electron: process.versions.electron ?? "",
+      platform: process.platform,
+    }),
+  );
   const startSession = async () => {
     if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
+    if (GEMINI && !hasApiKey()) {
+      if (!bar.isDestroyed()) {
+        bar.webContents.send(EVENTS.error, {
+          code: "api_key_missing",
+          message: KEY_MISSING_TEXT,
+          recoverable: true,
+        });
+      }
+      return;
+    }
     // Reject invalid paid-session settings before consent, starting the worker
     // or opening media. The local fake session never has a provider spend limit.
     let limitUsd: number | null;
@@ -706,6 +738,22 @@ function registerIpc(
     mic.begin(answer.mic);
     handle.bridge.start();
   };
+  ipcMain.handle(
+    CHANNELS.apiKeyStatus,
+    (event): ApiKeyStatus => ({
+      required: GEMINI,
+      configured: fromBar(event) && hasApiKey(),
+    }),
+  );
+  ipcMain.handle(CHANNELS.setApiKey, (event, key: unknown): SetApiKeyResult => {
+    if (!fromBar(event) || !keyStore)
+      return { ok: false, reason: "BitBot could not save the key." };
+    // A running worker keeps the key it started with; the new one applies to the next session.
+    return keyStore.set(key);
+  });
+  ipcMain.handle(CHANNELS.removeApiKey, (event) => {
+    if (fromBar(event)) keyStore?.remove();
+  });
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
     starting ??= startSession().finally(() => {
@@ -713,14 +761,16 @@ function registerIpc(
     });
     await starting;
   });
-  ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
-    fromBar(event) && handle ? handle.bridge.state : "idle",
+  ipcMain.handle(
+    CHANNELS.sessionState,
+    (event): BridgeState => (fromBar(event) && handle ? handle.bridge.state : "idle"),
   );
   ipcMain.handle(CHANNELS.costStatus, (event): CostStatus | null =>
     fromBar(event) && handle ? handle.cost.status : null,
   );
-  ipcMain.handle(CHANNELS.screenStatus, (event): ScreenStatus =>
-    fromBar(event) ? screenStatus : { state: "off", to: screenTo },
+  ipcMain.handle(
+    CHANNELS.screenStatus,
+    (event): ScreenStatus => (fromBar(event) ? screenStatus : { state: "off", to: screenTo }),
   );
   ipcMain.handle(CHANNELS.setScreenPaused, (event, paused: unknown) => {
     if (fromBar(event) && typeof paused === "boolean") handle?.setScreenPaused(paused);
@@ -741,10 +791,13 @@ function registerIpc(
     if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return false;
     return handle.bridge.sendText(text) !== null;
   });
-  ipcMain.handle(CHANNELS.micStatus, (event): MicStatus => ({
-    state: fromBar(event) ? mic.state : "off",
-    to: MIC_TO,
-  }));
+  ipcMain.handle(
+    CHANNELS.micStatus,
+    (event): MicStatus => ({
+      state: fromBar(event) ? mic.state : "off",
+      to: MIC_TO,
+    }),
+  );
   ipcMain.handle(CHANNELS.setMuted, (event, muted: unknown) => {
     if (!fromBar(event) || typeof muted !== "boolean") return;
     mic.setMuted(muted);
@@ -789,6 +842,10 @@ if (handleSquirrelEvent(() => app.quit())) {
         window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
       }
     });
+    keyStore = new KeyStore(
+      path.join(app.getPath("userData"), "gemini-key.bin"),
+      safeStorageCipher(safeStorage),
+    );
     const timingLog = createTimingLog();
     hardenSession(() => window, mic);
     const bar = (window = createBar());
