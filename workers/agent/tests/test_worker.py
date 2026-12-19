@@ -8,7 +8,7 @@ import unittest
 from bitbot_worker import protocol
 from bitbot_worker.fake_live import FakeLiveSession
 from bitbot_worker.live import LiveEvent
-from bitbot_worker.worker import Worker
+from bitbot_worker.worker import _BadArguments, _TOOLS, Worker
 
 from .helpers import VALIDATOR, Harness, request
 
@@ -812,6 +812,104 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(h.session.latest_frame["frame_id"], "f-34")
 
         self.assert_all_valid(h)
+
+    def test_open_app_valid_args_map_to_open_app_message(self):
+        message_type, build = _TOOLS["open_app"]
+        self.assertEqual(message_type, "open_app")
+        payload = build({"app": "  Notepad  "}, None)
+        self.assertEqual(payload, {"app": "Notepad"})
+        message = protocol.make("open_app", "t-1", {"call_id": "call-open", **payload})
+        self.assertEqual([e.message for e in VALIDATOR.iter_errors(message)], [], message)
+
+    def test_open_app_empty_app_raises_invalid_arguments(self):
+        _, build = _TOOLS["open_app"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"app": "   "}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_open_app_non_string_app_raises_invalid_arguments(self):
+        _, build = _TOOLS["open_app"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"app": 42}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_open_app_over_long_name_raises_invalid_arguments(self):
+        _, build = _TOOLS["open_app"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"app": "x" * 61}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_valid_args_map_to_edit_file_message(self):
+        message_type, build = _TOOLS["edit_file"]
+        self.assertEqual(message_type, "edit_file")
+        payload = build({"path": "notes.txt", "content": "line one\nline two\n"}, None)
+        self.assertEqual(payload, {"path": "notes.txt", "content": "line one\nline two\n"})
+        message = protocol.make("edit_file", "t-1", {"call_id": "call-edit", **payload})
+        self.assertEqual([e.message for e in VALIDATOR.iter_errors(message)], [], message)
+
+    def test_edit_file_absolute_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "C:\\Users\\notes.txt", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_leading_slash_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "/etc/passwd", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_unc_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "\\\\server\\share\\notes.txt", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_empty_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_over_long_content_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "notes.txt", "content": "x" * 65537}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_non_string_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": 42, "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_non_string_content_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "notes.txt", "content": ["not", "a", "string"]}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_whitespace_only_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "   ", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_path_exactly_260_is_accepted(self):
+        _, build = _TOOLS["edit_file"]
+        payload = build({"path": "a" * 260, "content": "hi\n"}, None)
+        self.assertEqual(payload["path"], "a" * 260)
+
+    def test_edit_file_content_exactly_65536_is_accepted(self):
+        _, build = _TOOLS["edit_file"]
+        payload = build({"path": "notes.txt", "content": "x" * 65536}, None)
+        self.assertEqual(payload["content"], "x" * 65536)
+
+    def test_open_app_whitespace_only_app_raises_invalid_arguments(self):
+        _, build = _TOOLS["open_app"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"app": "\t\n "}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
 
 
 if __name__ == "__main__":

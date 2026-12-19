@@ -27,6 +27,10 @@ AudioOut = Callable[[str, bytes], bool]
 # Element refs come from a read_screen snapshot, for example "e12".
 ELEMENT_REF = re.compile(r"e[0-9]{1,5}")  # use fullmatch: "$" accepts a final newline
 MAX_LABEL = 60
+MAX_APP = 60
+MAX_PATH = 260
+MAX_CONTENT = 65536
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
 class _BadArguments(ValueError):
@@ -70,6 +74,45 @@ def _clear_annotations(args: dict[str, Any], frame_id: str | None) -> dict[str, 
     return {}
 
 
+def _open_app(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    app = args.get("app")
+    if not isinstance(app, str):
+        raise _BadArguments("invalid_arguments", "app must be a name such as Notepad")
+    app = app.strip()
+    if not app:
+        raise _BadArguments("invalid_arguments", "app must not be empty")
+    if len(app) > MAX_APP:
+        raise _BadArguments("invalid_arguments", f"app must be 1 to {MAX_APP} characters")
+    return {"app": app}
+
+
+def _edit_file(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    path = args.get("path")
+    content = args.get("content")
+    problems: list[str] = []
+    if not isinstance(path, str):
+        problems.append("path must name a file in the shared folder")
+    else:
+        path = path.strip()
+        if not path:
+            problems.append("path must not be empty")
+        elif len(path) > MAX_PATH:
+            problems.append(f"path must be at most {MAX_PATH} characters")
+        elif (
+            _DRIVE_PREFIX.match(path)
+            or path.startswith("\\\\")
+            or path.startswith("/")
+        ):
+            problems.append("path must be relative, not a drive, UNC or rooted path")
+    if not isinstance(content, str):
+        problems.append("content must be text")
+    elif len(content) > MAX_CONTENT:
+        problems.append(f"content must be at most {MAX_CONTENT} characters")
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {"path": path, "content": content}
+
+
 # Tools the model may call, the message each becomes, and how its arguments are
 # checked. Every one is only a request: Electron main decides and answers with
 # tool_result.
@@ -78,6 +121,8 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "read_screen": ("read_screen", _read_screen),
     "show_annotation": ("show_annotation", _show_annotation),
     "clear_annotations": ("clear_annotations", _clear_annotations),
+    "open_app": ("open_app", _open_app),
+    "edit_file": ("edit_file", _edit_file),
 }
 
 MAX_FRAME_META = 16
