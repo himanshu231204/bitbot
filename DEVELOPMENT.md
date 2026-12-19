@@ -51,7 +51,7 @@ flowchart LR
 
 ## Windows setup notes
 
-Windows 11 is the target platform. CI runs every test on `windows-latest`, but the notes below have not all been tried by hand yet.
+Windows 11 is the target platform. For a step-by-step walkthrough from a clean machine, see the [Windows 11 setup guide](docs/windows-setup.md). CI runs every test on `windows-latest`, but the notes below have not all been tried by hand yet.
 
 - Install Node.js 22 LTS from nodejs.org, and Python 3.12 from python.org with **"Add python.exe to PATH"** ticked. The `py` launcher lets you pick a version: `py -3.12 -m venv .venv`.
 - If PowerShell refuses to run `.venv\Scripts\Activate.ps1`, allow local scripts for your user once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
