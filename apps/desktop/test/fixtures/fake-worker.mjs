@@ -89,6 +89,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("speech", t, { text: "after barge in" });
       out("complete", t);
       break;
+    case "screen":
+      out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });
+      out("show_annotation", t, {
+        call_id: "call-point",
+        based_on_frame_id: null,
+        snapshot_id: "s-1",
+        target: { ref: "e2" },
+        label: "File menu",
+      });
+      out("clear_annotations", t, { call_id: "call-clear" });
+      out("complete", t);
+      break;
     case "crash":
       process.exit(3);
   }

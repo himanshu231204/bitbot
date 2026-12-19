@@ -56,8 +56,13 @@ class LiveSession(Protocol):
     async def send_audio(self, pcm: bytes) -> None:
         """Send microphone audio: 16-bit mono PCM at 16 kHz."""
 
-    async def send_tool_result(self, call_id: str, ok: bool, detail: str) -> None:
-        """Return the desktop's result for a tool call to the model."""
+    async def send_tool_result(
+        self, call_id: str, ok: bool, detail: str, snapshot_id: str | None = None
+    ) -> None:
+        """Return the desktop's result for a tool call to the model.
+
+        snapshot_id is set for read_screen: the snapshot whose refs detail lists.
+        """
 
     async def interrupt(self, turn: int) -> None:
         """Stop work for this turn as quickly as possible."""
