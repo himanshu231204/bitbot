@@ -9,7 +9,8 @@ const host = new ConnectorHost({
   credentials: { get: (connector) => osStore.read(connector) }, // read at call time
   authorize: async ({ connector, tool, permission, args }) => askGateAndReview(...), // main decides
 });
-host.register(manifest);          // throws manifest_invalid
+// A local review, independent of the MCP server's own annotations:
+host.register(manifest, { search: "read", create_draft: "draft", send: "write" });
 await host.connect("gmail");      // starts the server, keeps only manifest-enabled tools
 host.listTools();                 // what the agent may see: "gmail__search"
 await host.callToolSafely("gmail__send", args, { signal, reconcile });
@@ -18,8 +19,8 @@ await host.shutdown();
 
 ## Rules
 
-- Main owns authority. Nothing the model says registers a connector or enables a tool. Only tools in the manifest `tools` list are listed or callable.
-- A tool is `read` when the server marks it `readOnlyHint`, otherwise `write`. The manifest `permissions` must include that class, and every non-read call goes through `authorize` once, including its retries.
+- Main owns authority. Nothing the model says registers a connector or enables a tool. A tool must be in both the approved manifest `tools` list and the local permission map supplied at registration, and discovered by the server, to be listed or callable.
+- Main must supply a separately reviewed mapping from tool name to `read`, `draft`, `write`, or `publish`. Server annotations (including `readOnlyHint`) cannot grant permissions or change the retry class. Missing entries leave tools disabled; missing or invalid policy is refused at registration. The manifest `permissions` must include the reviewed class, and every non-read call goes through `authorize` once, including its retries. The payload is captured before approval; credentials, cancellation and the connector identity are checked again at each dispatch.
 - Credentials stay out of manifests (the validator rejects credential-looking endpoints). stdio gets `BITBOT_CONNECTOR_TOKEN` at spawn; HTTP gets `Authorization: Bearer` read from the store on every request. A missing credential fails with `auth_missing` before any request or process start.
 - Transports: `stdio` (newline-delimited JSON-RPC child process) and `streamable_http` (POST, JSON or SSE reply). `rest_adapter` is not implemented.
 
@@ -27,15 +28,15 @@ await host.shutdown();
 
 | Case | Behavior |
 | --- | --- |
-| `AbortSignal` aborted | Call rejects with `cancelled`. |
-| No answer within `timeoutMs` | Call rejects with `timeout`. |
-| `shutdown()` | Pending calls reject with `cancelled`. stdio children get SIGTERM, then SIGKILL after 1 s. HTTP requests are aborted. Later calls fail. |
+| `AbortSignal` aborted | Before dispatch or on a read, the call rejects with `cancelled`. If an already-dispatched non-read is aborted, the outcome is uncertain (`outcome_unknown`); it is never automatically resent. |
+| No answer within `timeoutMs` | A transport attempt rejects with `timeout`, including HTTP response-body reads. |
+| `shutdown()` | Pending reads and retry backoffs reject with `cancelled`; writes already in flight reject with `outcome_unknown`. stdio children get SIGTERM, then SIGKILL after 1 s. HTTP requests are aborted. Later calls fail. |
 
 ## Errors and retries
 
 `HostError.code` is one of `manifest_invalid`, `tool_disabled`, `permission_denied`, `auth_missing`, `auth_revoked` (401/403), `rate_limited` (429, with `retryAfterMs`), `timeout`, `cancelled`, `transport_error`, `outcome_unknown`.
 
-`callToolSafely` never retries `auth_revoked`. It retries `rate_limited` after the provider's retry-after, and retries reads after a timeout or lost connection. A write whose outcome is uncertain fails with `outcome_unknown` and is not resent, unless a `reconcile` hook reports `not_done`; `done` returns without resending.
+`callToolSafely` never retries `auth_revoked`. It retries `rate_limited` after the provider's numeric retry-after (or exponential backoff starting at 1 s when missing or invalid), and retries reads after a timeout or lost connection. Abort and shutdown interrupt retry backoff. A write whose outcome is uncertain fails with `outcome_unknown` (including on the final attempt or if reconciliation itself fails) and is not resent, unless a `reconcile` hook reports `not_done` and attempts remain; `done` returns without resending.
 
 ## Tests
 

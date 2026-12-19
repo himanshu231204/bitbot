@@ -16,7 +16,7 @@
 
 BitBot is an open-source, voice-first assistant for Windows. You talk while you work, it sees your screen through Gemini Live, answers out loud, and points, draws or clicks for you. Electron main stays in charge: the model only proposes, and the desktop checks every proposal before anything happens.
 
-> **v0.3.0 developer preview.** It runs from source with Node.js and Python; there is no installer or signed build yet. The default fake session needs no API key. Gemini Live is opt-in (`BITBOT_SESSION=gemini_live` with your own `GEMINI_API_KEY`) and has not yet been checked end to end on Windows hardware. See the [changelog](CHANGELOG.md) for known limits.
+> **v0.3.0 developer preview.** It runs from source with Node.js and Python; there is no installer or signed build yet. The default fake session needs no API key and receives neither Gemini API-key environment variable. Gemini Live is opt-in (`BITBOT_SESSION=gemini_live`; the bar asks for your own Gemini API key and keeps it in Windows secure storage) and has not yet been checked end to end on Windows hardware. See the [changelog](CHANGELOG.md) for known limits.
 >
 > **Early development.** The desktop app has a testable fake session, screen and microphone capture, speech playback, and an editable diagram canvas. On-screen pointing and native Windows actions are planned. See [Show me where](ROADMAP.md#m2-show-me-where) and [Do it for me](ROADMAP.md#m3-do-it-for-me).
 
@@ -90,7 +90,7 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 | [apps/desktop/overlay](./apps/desktop/overlay/README.md) | Click-through pointer, annotation and action-ring overlay |
 | [workers/agent](./workers/agent/README.md) | ADK and the Gemini Live session |
 | [packages/contracts](./packages/contracts/README.md) | Shared message, diagram and connector manifest schemas ([draft v0](./packages/contracts/schema/README.md)) |
-| [packages/integrations](./packages/integrations/README.md) | Windows, browser and connector adapters |
+| [packages/integrations](./packages/integrations/README.md) | Windows, browser and connector adapters; MCP host with locally reviewed per-tool permissions |
 | [tests](./tests/README.md) | Fixtures and end-to-end validation |
 | [assets](./assets/README.md) | Mascot and desktop artwork |
 

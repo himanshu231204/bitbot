@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Connector plugin host in `packages/integrations` (#47): manifest validation (`validateManifest` in `@bitbot/contracts`), MCP over stdio and Streamable HTTP, enabled-tool filtering, call-time credentials, write approval through Electron main, cancellation and shutdown.
 - Retry rules and a scripted offline mock MCP server for rate limits, revoked tokens, timeouts and ambiguous writes (#48).
+- First-run Gemini API key setup. The key is encrypted with Windows secure storage (Electron `safeStorage`, DPAPI), kept only in Electron main, passed to the worker through its environment and redacted from logs (#17).
 - Windows 11 setup guide: prerequisites, virtual environment, API key handling in PowerShell and cmd, running with Gemini Live, permissions and troubleshooting (#27). Not yet verified by hand on Windows.
 
 ## [0.3.0] - 2026-12-20

@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 
 const tools = [
   { name: "echo", description: "Echo text", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
-  { name: "send_draft", description: "Send a draft", inputSchema: { type: "object" } },
+  { name: "send_draft", description: "Send a draft", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
   { name: "secret_tool", description: "Not enabled in the manifest", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
   { name: "hang", description: "Never answers", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
   { name: "env", description: "Report an app secret if it leaked", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },

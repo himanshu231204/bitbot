@@ -14,6 +14,11 @@ const manifest = (over = {}) => ({
   ...over,
 });
 let host;
+const permissions = { echo: "read", send_draft: "write", hang: "read", pid: "read", env: "read" };
+const register = (over = {}) => {
+  const m = manifest(over);
+  host.register(m, Object.fromEntries(m.tools.map((name) => [name, permissions[name]])));
+};
 const make = (opts = {}) =>
   (host = new ConnectorHost({
     credentials: { get: () => undefined },
@@ -40,7 +45,7 @@ test("invalid manifest is refused at registration", () => {
 
 test("only enabled tools are listed, namespaced by connector", async () => {
   make();
-  host.register(manifest());
+  register();
   await host.connect("mock");
   const names = host
     .listTools()
@@ -53,7 +58,7 @@ test("only enabled tools are listed, namespaced by connector", async () => {
 test("a read call goes through without asking authorize", async () => {
   let asked = 0;
   make({ authorize: async () => (asked++, true) });
-  host.register(manifest());
+  register();
   await host.connect("mock");
   const r = await host.callTool("mock__echo", { a: 1 });
   assert.match(r.content[0].text, /echo:/);
@@ -62,7 +67,7 @@ test("a read call goes through without asking authorize", async () => {
 
 test("disabled tool cannot be called even if the server has it", async () => {
   make();
-  host.register(manifest());
+  register();
   await host.connect("mock");
   assert.equal(await code(host.callTool("mock__secret_tool", {})), "tool_disabled");
   assert.equal(await code(host.callTool("nope__echo", {})), "tool_disabled");
@@ -70,7 +75,7 @@ test("disabled tool cannot be called even if the server has it", async () => {
 
 test("model output cannot enable a connector or tool", async () => {
   make();
-  host.register(manifest({ tools: ["echo"] }));
+  register({ tools: ["echo"] });
   await host.connect("mock");
   // Nothing on the host's tool surface registers or enables anything.
   assert.deepEqual(
@@ -84,12 +89,12 @@ test("model output cannot enable a connector or tool", async () => {
 
 test("a write is gated: denied by authorize, and by missing permission", async () => {
   make({ authorize: async () => false });
-  host.register(manifest());
+  register();
   await host.connect("mock");
   assert.equal(await code(host.callTool("mock__send_draft", {})), "permission_denied");
   await host.shutdown();
   make({ authorize: async () => true });
-  host.register(manifest({ permissions: ["read"] }));
+  register({ permissions: ["read"] });
   await host.connect("mock");
   assert.equal(await code(host.callTool("mock__send_draft", {})), "permission_denied");
 });
@@ -97,7 +102,7 @@ test("a write is gated: denied by authorize, and by missing permission", async (
 test("an approved write passes the payload to authorize", async () => {
   const seen = [];
   make({ authorize: async (r) => (seen.push(r), true) });
-  host.register(manifest());
+  register();
   await host.connect("mock");
   await host.callTool("mock__send_draft", { to: "a" });
   assert.deepEqual(seen, [
@@ -107,13 +112,13 @@ test("an approved write passes the payload to authorize", async () => {
 
 test("missing auth fails before the server is started", async () => {
   make();
-  host.register(manifest({ auth: "api_key" }));
+  register({ auth: "api_key" });
   assert.equal(await code(host.connect("mock")), "auth_missing");
 });
 
 test("stdio credentials are injected at spawn from the store, not the manifest", async () => {
   make({ credentials: { get: (n) => (n === "mock" ? "test-token" : undefined) } });
-  host.register(manifest({ auth: "api_key" }));
+  register({ auth: "api_key" });
   await host.connect("mock");
   const r = await host.callTool("mock__pid", {});
   assert.equal(JSON.parse(r.content[0].text).token, "test-token");
@@ -121,7 +126,7 @@ test("stdio credentials are injected at spawn from the store, not the manifest",
 
 test("abort cancels a pending call", async () => {
   make();
-  host.register(manifest());
+  register();
   await host.connect("mock");
   const ac = new AbortController();
   const p = host.callTool("mock__hang", {}, { signal: ac.signal });
@@ -131,7 +136,7 @@ test("abort cancels a pending call", async () => {
 
 test("a call that never answers times out", async () => {
   make();
-  host.register(manifest());
+  register();
   await host.connect("mock");
   host.timeoutMs = 50; // after connect: starting node can take longer than this on slow runners
   assert.equal(await code(host.callTool("mock__hang", {})), "timeout");
@@ -139,7 +144,7 @@ test("a call that never answers times out", async () => {
 
 test("shutdown rejects pending calls, stops the child and refuses new calls", async () => {
   make();
-  host.register(manifest());
+  register();
   await host.connect("mock");
   const { pid } = JSON.parse((await host.callTool("mock__pid", {})).content[0].text);
   const pending = code(host.callTool("mock__hang", {}));
@@ -153,9 +158,40 @@ test("shutdown rejects pending calls, stops the child and refuses new calls", as
 test("stdio servers do not inherit the app's environment", async () => {
   process.env.BITBOT_TEST_APP_SECRET = "must-not-leak";
   make();
-  host.register(manifest({ tools: ["env"] }));
+  register({ tools: ["env"] });
   await host.connect("mock");
   const r = await host.callTool("mock__env", {});
   delete process.env.BITBOT_TEST_APP_SECRET;
   assert.equal(JSON.parse(r.content[0].text).leak, null);
+});
+
+test("a local write classification cannot be downgraded by a server's read-only hint", async () => {
+  let asked = 0;
+  make({ authorize: async () => (asked++, false) });
+  host.register(manifest({ tools: ["send_draft"] }), { send_draft: "write" });
+  await host.connect("mock");
+  assert.equal(host.listTools()[0].permission, "write");
+  assert.equal(await code(host.callTool("mock__send_draft", {})), "permission_denied");
+  assert.equal(asked, 1);
+});
+
+test("manifest-enabled tools without a local classification are neither exposed nor callable", async () => {
+  make();
+  host.register(manifest({ tools: ["echo", "send_draft"] }), { echo: "read" });
+  await host.connect("mock");
+  assert.deepEqual(
+    host.listTools().map((t) => t.name),
+    ["mock__echo"],
+  );
+  assert.equal(await code(host.callTool("mock__send_draft", {})), "tool_disabled");
+});
+
+test("missing or invalid local tool permission policy is rejected", () => {
+  make();
+  for (const policy of [undefined, [], { echo: "unknown" }, { disabled: "read" }]) {
+    assert.throws(
+      () => host.register(manifest(), policy),
+      (e) => e.code === "manifest_invalid",
+    );
+  }
 });

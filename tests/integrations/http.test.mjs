@@ -66,7 +66,7 @@ test("http connector sends the credential per request and keeps the session id",
   const { url, seen } = await start(ok);
   let token = "t1";
   host = new ConnectorHost({ credentials: { get: () => token }, authorize: async () => true });
-  host.register(manifest(url));
+  host.register(manifest(url), { echo: "read" });
   await host.connect("web");
   await host.callTool("web__echo", {});
   token = "t2"; // rotated in the store; the next call uses it
@@ -82,7 +82,7 @@ test("http connector sends the credential per request and keeps the session id",
 test("http missing auth fails without any request", async () => {
   const { url, seen } = await start(ok);
   host = new ConnectorHost({ credentials: { get: () => undefined }, authorize: async () => true });
-  host.register(manifest(url));
+  host.register(manifest(url), { echo: "read" });
   assert.equal(await code(host.connect("web")), "auth_missing");
   assert.equal(seen.length, 0);
 });
@@ -101,7 +101,7 @@ test("401 maps to auth_revoked and 429 to rate_limited with retry-after", async 
     return ok(msg);
   });
   host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
-  host.register(manifest(url));
+  host.register(manifest(url), { echo: "read" });
   await host.connect("web");
   mode = "401";
   assert.equal(await code(host.callTool("web__echo", {})), "auth_revoked");
@@ -116,7 +116,7 @@ test("http abort and shutdown reject pending calls", async () => {
     msg.method === "tools/call" ? undefined : ok(msg),
   );
   host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
-  host.register(manifest(url));
+  host.register(manifest(url), { echo: "read" });
   await host.connect("web");
   const ac = new AbortController();
   const p = host.callTool("web__echo", {}, { signal: ac.signal });
@@ -136,7 +136,75 @@ test("an SSE reply is read", async () => {
     );
   });
   host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
-  host.register(manifest(url));
+  host.register(manifest(url), { echo: "read" });
   await host.connect("web");
   assert.equal((await host.callTool("web__echo", {})).content[0].text, "sse");
+});
+
+// Send headers and a partial body immediately, then finish later so the tests
+// fail rather than hang if the client stops enforcing deadlines at the headers.
+async function startSlowBody(onBody = () => {}) {
+  return start((msg, req, res) => {
+    if (msg.method !== "tools/call") return ok(msg);
+    res.writeHead(200, { "content-type": "application/json" });
+    const text = JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: ok(msg) });
+    res.write(text.slice(0, 12));
+    onBody();
+    const timer = setTimeout(() => res.end(text.slice(12)), 350);
+    res.once("close", () => clearTimeout(timer));
+  });
+}
+
+test("HTTP timeout includes a slow response body after headers", async () => {
+  const { url } = await startSlowBody();
+  host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
+  host.register(manifest(url), { echo: "read" });
+  await host.connect("web");
+  host.timeoutMs = 100;
+  assert.equal(await code(host.callTool("web__echo", {})), "timeout");
+});
+
+test("HTTP abort cancels a response body after headers", async () => {
+  const ac = new AbortController();
+  const { url } = await startSlowBody(() => setTimeout(() => ac.abort(), 75));
+  host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
+  host.register(manifest(url), { echo: "read" });
+  await host.connect("web");
+  assert.equal(await code(host.callTool("web__echo", {}, { signal: ac.signal })), "cancelled");
+});
+
+test("HTTP shutdown cancels a response body after headers", async () => {
+  const { url } = await startSlowBody(() => setTimeout(() => host.shutdown(), 75));
+  host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
+  host.register(manifest(url), { echo: "read" });
+  await host.connect("web");
+  assert.equal(await code(host.callTool("web__echo", {})), "cancelled");
+});
+
+test("SSE completes when the matching response arrives on a still-open stream", async () => {
+  let closeStream;
+  let ended = false;
+  const { url } = await start((msg, req, res) => {
+    if (msg.method !== "tools/call") return ok(msg);
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(
+      "event: message\r\ndata: " +
+        JSON.stringify({ jsonrpc: "2.0", id: 999, result: { ignored: true } }) +
+        "\r\n\r\n",
+    );
+    const data = JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: ok(msg) });
+    res.write("data: " + data.slice(0, 12));
+    res.write(data.slice(12) + "\r\n\r\n");
+    closeStream = setTimeout(() => {
+      ended = true;
+      res.end();
+    }, 350);
+    res.once("close", () => clearTimeout(closeStream));
+  });
+  host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
+  host.register(manifest(url), { echo: "read" });
+  await host.connect("web");
+  host.timeoutMs = 150;
+  assert.equal((await host.callTool("web__echo", {})).content[0].text, "hi");
+  assert.equal(ended, false, "client should not wait for the SSE connection to close");
 });

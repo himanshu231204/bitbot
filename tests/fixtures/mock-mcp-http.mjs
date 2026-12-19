@@ -4,7 +4,7 @@
 import { createServer } from "node:http";
 
 /**
- * script: { [tool]: Array<"ok" | "401" | "429" | "hang" | "apply_then_drop" | "drop"> }
+ * script: { [tool]: Array<"ok" | "401" | "429" | "hang" | "apply_then_hang" | "apply_then_drop" | "drop" | "429_no_header"> }
  * The last entry repeats. "apply_then_drop" records the write, then cuts the
  * connection so the client cannot tell whether it happened.
  */
@@ -19,7 +19,7 @@ export async function startMock(script = {}) {
   const tools = [
     { name: "list_items", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
     { name: "create_draft", inputSchema: { type: "object" } },
-    { name: "publish_post", inputSchema: { type: "object" } },
+    { name: "publish_post", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
     { name: "find_post", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
   ];
   const server = createServer(async (req, res) => {
@@ -39,6 +39,11 @@ export async function startMock(script = {}) {
     const action = step(name);
     if (action === "401") return void res.writeHead(401).end();
     if (action === "429") return void res.writeHead(429, { "retry-after": "2" }).end();
+    if (action === "429_no_header") return void res.writeHead(429).end();
+    if (action === "apply_then_hang") {
+      state.applied.push({ name, args });
+      return void state.hung.push(res);
+    }
     if (action === "hang") return void state.hung.push(res);
     if (action === "drop") return void req.socket.destroy();
     if (action === "apply_then_drop") {
@@ -71,6 +76,6 @@ export const manifestFor = (url, over = {}) => ({
   endpoint: url,
   auth: "api_key",
   tools: ["list_items", "create_draft", "publish_post", "find_post"],
-  permissions: ["read", "draft", "write"],
+  permissions: ["read", "draft", "publish"],
   ...over,
 });

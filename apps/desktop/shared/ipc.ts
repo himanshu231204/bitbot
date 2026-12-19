@@ -21,6 +21,9 @@ export const CHANNELS = {
   setMuted: "bitbot:set-muted",
   micAudio: "bitbot:mic-audio",
   micFailed: "bitbot:mic-failed",
+  apiKeyStatus: "bitbot:api-key-status",
+  setApiKey: "bitbot:set-api-key",
+  removeApiKey: "bitbot:remove-api-key",
 } as const;
 
 /** Main → renderer events. */
@@ -45,6 +48,18 @@ export interface AppInfo {
   electron: string;
   platform: string;
 }
+
+/**
+ * Whether a Gemini API key is saved. The key itself never crosses to the
+ * renderer: it can be sent to main once and never read back.
+ */
+export interface ApiKeyStatus {
+  /** A Gemini session is selected, so a key is needed. */
+  required: boolean;
+  configured: boolean;
+}
+
+export type SetApiKeyResult = { ok: true } | { ok: false; reason: string };
 
 /** Session state, as main sees it (docs/m1/architecture.md). */
 export type BridgeState = "idle" | "starting" | "listening" | "working" | "error";
@@ -118,6 +133,7 @@ export interface BridgeError {
     | "unknown_tool"
     | "session_failed"
     | "mic_unavailable"
+    | "api_key_missing"
     | "internal";
   message: string;
   recoverable: boolean;
@@ -134,6 +150,10 @@ export interface BitBotApi {
   setScreenPaused(paused: boolean): Promise<void>;
   /** Fire-and-forget notification after playback.flush() clears queued speech. */
   playbackFlushed(): void;
+  apiKeyStatus(): Promise<ApiKeyStatus>;
+  /** Save the key in the OS key store. There is no way to read it back. */
+  setApiKey(key: string): Promise<SetApiKeyResult>;
+  removeApiKey(): Promise<void>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;

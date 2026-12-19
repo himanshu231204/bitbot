@@ -1,9 +1,17 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { validateManifest } from "@bitbot/contracts";
 import { HostError } from "./errors.mjs";
 import { StdioTransport } from "./transports/stdio.mjs";
 import { HttpTransport } from "./transports/http.mjs";
 
 const SEP = "__";
+const PERMISSIONS = new Set(["read", "draft", "write", "publish"]);
+
+function unknownOutcome(tool, cause) {
+  return new HostError("outcome_unknown", `could not confirm whether ${tool.name} was applied`, {
+    cause,
+  });
+}
 
 /**
  * Connector plugin host. Electron main constructs and drives it; nothing the
@@ -16,9 +24,10 @@ const SEP = "__";
 export class ConnectorHost {
   #connectors = new Map();
   #down = false;
+  #shutdownSignal = new AbortController();
 
   constructor({ credentials, authorize, timeoutMs = 30000, createTransport, sleep } = {}) {
-    this.sleep = sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.sleep = sleep ?? ((ms, signal) => delay(ms, undefined, { signal }));
     this.credentials = credentials;
     this.authorize = authorize;
     this.timeoutMs = timeoutMs;
@@ -36,15 +45,31 @@ export class ConnectorHost {
     );
   }
 
-  /** Adds a connector from a user-approved manifest. Does not start it. */
-  register(manifest) {
+  /**
+   * Adds a connector from a user-approved manifest and main's separately reviewed
+   * tool-name -> permission mapping. Server annotations are not authority.
+   * Unclassified tools remain disabled. Does not start the connector.
+   */
+  register(manifest, toolPermissions) {
     const problems = validateManifest(manifest);
     if (problems.length) throw new HostError("manifest_invalid", problems.join("; "), { problems });
     if (manifest.transport === "rest_adapter")
       throw new HostError("manifest_invalid", "rest_adapter is not supported by the host yet");
     if (this.#connectors.has(manifest.name))
       throw new HostError("manifest_invalid", `connector ${manifest.name} is already registered`);
-    this.#connectors.set(manifest.name, { manifest, transport: undefined, tools: new Map() });
+    if (!toolPermissions || typeof toolPermissions !== "object" || Array.isArray(toolPermissions))
+      throw new HostError("manifest_invalid", "a locally reviewed tool permission map is required");
+    const policy = new Map(Object.entries(toolPermissions));
+    for (const [tool, permission] of policy) {
+      if (!manifest.tools.includes(tool) || !PERMISSIONS.has(permission))
+        throw new HostError("manifest_invalid", `invalid local permission for tool ${tool}`);
+    }
+    this.#connectors.set(manifest.name, {
+      manifest: structuredClone(manifest),
+      policy,
+      transport: undefined,
+      tools: new Map(),
+    });
   }
 
   #requireAuth(manifest) {
@@ -73,8 +98,7 @@ export class ConnectorHost {
       c.transport.notify("notifications/initialized");
       const { tools = [] } = await c.transport.request("tools/list", {}, opts);
       c.tools.clear();
-      const enabled = new Set(c.manifest.tools);
-      for (const t of tools) if (enabled.has(t.name)) c.tools.set(t.name, t);
+      for (const t of tools) if (c.policy.has(t.name)) c.tools.set(t.name, t);
     } catch (e) {
       await c.transport.close();
       c.transport = undefined;
@@ -93,54 +117,89 @@ export class ConnectorHost {
           tool: t.name,
           description: t.description ?? "",
           inputSchema: t.inputSchema,
-          permission: this.#permissionOf(t),
+          permission: c.policy.get(t.name),
         });
     return out;
   }
 
-  #permissionOf(tool) {
-    return tool.annotations?.readOnlyHint === true ? "read" : "write";
-  }
-
   /** Checks enabled tool, permission, credential and approval. Returns what the send step needs. */
-  async #prepare(qualified, args) {
+  async #prepare(qualified, args, signal) {
     if (this.#down) throw new HostError("tool_disabled", "host is shut down");
+    if (signal?.aborted) throw new HostError("cancelled", "call was cancelled");
     const i = qualified.indexOf(SEP);
     const c = i > 0 ? this.#connectors.get(qualified.slice(0, i)) : undefined;
     const tool = c?.tools.get(qualified.slice(i + SEP.length));
     if (!c || !tool || !c.transport)
       throw new HostError("tool_disabled", `tool ${qualified} is not enabled`);
-    const permission = this.#permissionOf(tool);
-    if (!c.manifest.permissions.includes(permission))
+    const transport = c.transport;
+    const permission = c.policy.get(tool.name);
+    if (!permission || !c.manifest.permissions.includes(permission))
       throw new HostError(
         "permission_denied",
         `connector ${c.manifest.name} has no ${permission} permission`,
       );
     this.#requireAuth(c.manifest);
+    const approvedArgs = structuredClone(args);
     if (permission !== "read") {
       const allowed = await this.authorize({
         connector: c.manifest.name,
         tool: tool.name,
         permission,
-        args,
+        args: structuredClone(approvedArgs),
       });
       if (!allowed) throw new HostError("permission_denied", "the action was not approved");
     }
-    return { c, tool, permission };
+    return { c, tool, permission, transport, args: approvedArgs };
   }
 
-  #send({ c, tool }, args, signal) {
-    if (this.#down) return Promise.reject(new HostError("cancelled", "host is shut down"));
-    return c.transport.request(
-      "tools/call",
-      { name: tool.name, arguments: args },
-      { signal, timeoutMs: this.timeoutMs },
-    );
+  async #send({ c, tool, permission, transport, args }, signal) {
+    if (this.#down || signal?.aborted) throw new HostError("cancelled", "call was cancelled");
+    if (c.transport !== transport || c.tools.get(tool.name) !== tool)
+      throw new HostError("tool_disabled", "connector changed after the call was prepared");
+    // Approval and retry backoff can yield to credential removal or shutdown.
+    this.#requireAuth(c.manifest);
+    try {
+      return await transport.request(
+        "tools/call",
+        { name: tool.name, arguments: args },
+        { signal, timeoutMs: this.timeoutMs },
+      );
+    } catch (e) {
+      // Cancellation before this dispatch gate is known not to have sent an
+      // action. After handing a write to the transport we cannot know whether
+      // the provider applied it. Never retry an aborted write.
+      if (permission !== "read" && e instanceof HostError && e.code === "cancelled")
+        throw unknownOutcome(tool, e);
+      throw e;
+    }
+  }
+
+  async #waitBeforeRetry(ms, signal) {
+    const stop = signal
+      ? AbortSignal.any([signal, this.#shutdownSignal.signal])
+      : this.#shutdownSignal.signal;
+    const cancelled = () => new HostError("cancelled", "call was cancelled");
+    if (stop.aborted) throw cancelled();
+    let onAbort;
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(cancelled());
+      stop.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      // The built-in delay clears its timer on abort; the race also protects
+      // callers that inject a sleep implementation that ignores the signal.
+      await Promise.race([aborted, Promise.resolve().then(() => this.sleep(ms, stop))]);
+    } catch (e) {
+      if (stop.aborted) throw cancelled();
+      throw e;
+    } finally {
+      stop.removeEventListener("abort", onAbort);
+    }
   }
 
   /** One attempt, no retry. */
   async callTool(qualified, args = {}, { signal } = {}) {
-    return this.#send(await this.#prepare(qualified, args), args, signal);
+    return this.#send(await this.#prepare(qualified, args, signal), signal);
   }
 
   /**
@@ -154,30 +213,36 @@ export class ConnectorHost {
    *   runs first; only "not_done" allows a resend.
    */
   async callToolSafely(qualified, args = {}, { signal, maxAttempts = 3, reconcile } = {}) {
-    const ctx = await this.#prepare(qualified, args);
+    const ctx = await this.#prepare(qualified, args, signal);
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.#send(ctx, args, signal);
+        return await this.#send(ctx, signal);
       } catch (e) {
-        if (!(e instanceof HostError) || attempt >= maxAttempts) throw e;
+        if (!(e instanceof HostError)) throw e;
         if (e.code === "rate_limited") {
-          await this.sleep(e.retryAfterMs ?? 1000 * 2 ** (attempt - 1));
+          if (attempt >= maxAttempts) throw e;
+          await this.#waitBeforeRetry(e.retryAfterMs ?? 1000 * 2 ** (attempt - 1), signal);
         } else if (e.code === "timeout" || e.code === "transport_error") {
           if (ctx.permission !== "read") {
-            const unknown = new HostError(
-              "outcome_unknown",
-              `could not confirm whether ${ctx.tool.name} was applied`,
-              { cause: e },
-            );
-            if (!reconcile) throw unknown;
-            const r = await reconcile({
-              connector: ctx.c.manifest.name,
-              tool: ctx.tool.name,
-              args,
-            });
-            if (r.status === "done") return { reconciled: true, content: [] };
-            if (r.status !== "not_done") throw unknown;
+            const unknown = unknownOutcome(ctx.tool, e);
+            if (!reconcile || signal?.aborted || this.#down) throw unknown;
+            let r;
+            try {
+              r = await reconcile({
+                connector: ctx.c.manifest.name,
+                tool: ctx.tool.name,
+                args: structuredClone(ctx.args),
+              });
+            } catch (reconcileError) {
+              unknown.reconcileError = reconcileError;
+              throw unknown;
+            }
+            if (r?.status === "done") return { reconciled: true, content: [] };
+            if (r?.status !== "not_done") throw unknown;
           }
+          // Classify uncertain writes before checking the attempt budget, even
+          // when a resend is impossible. A confirmed "not_done" may stop here.
+          if (attempt >= maxAttempts) throw e;
         } else throw e;
         if (signal?.aborted) throw new HostError("cancelled", "call was cancelled");
       }
@@ -187,6 +252,7 @@ export class ConnectorHost {
   /** Rejects pending calls, stops local servers, closes remote sessions. Safe to call twice. */
   async shutdown() {
     this.#down = true;
+    this.#shutdownSignal.abort();
     const closing = [];
     for (const c of this.#connectors.values()) {
       if (c.transport) closing.push(c.transport.close());
