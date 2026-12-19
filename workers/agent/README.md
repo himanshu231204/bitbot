@@ -7,7 +7,6 @@ Python worker for Google ADK and the Gemini Live session. Electron main starts i
 | `bitbot_worker/worker.py` | Task bookkeeping: forwards input to the session, turns tool calls into proposals for the active task, drops events from stopped, superseded or finished tasks |
 | `bitbot_worker/live.py` | The `LiveSession` interface the worker drives |
 | `bitbot_worker/gemini_live.py` | Gemini Live session through ADK `run_live`: mic audio and desktop frames in, speech audio, transcripts and tool calls out (`draw_diagram`, `read_screen`, `show_annotation`, `clear_annotations`, `recall_memory`, `remember_preference`) |
-| `bitbot_worker/gemini_live.py` | Gemini Live session through ADK `run_live`: mic audio and desktop frames in, speech audio, transcripts and tool calls out (`draw_diagram`, `read_screen`, `show_annotation`, `clear_annotations`) |
 | `bitbot_worker/ollama_live.py` | Offline fallback: Gemma through a local Ollama server (`/api/chat` streaming, tools, images), same events and tool proposals as Gemini Live |
 | `bitbot_worker/media.py` | Loopback binary channel for frames, mic audio and model speech |
 | `bitbot_worker/fake_live.py` | Scripted session for offline tests, read from `tests/fixtures/live/*.json` |
