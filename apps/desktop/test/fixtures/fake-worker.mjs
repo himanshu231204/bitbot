@@ -9,6 +9,14 @@ const out = (type, task_id, payload = {}) =>
   process.stdout.write(`${JSON.stringify({ protocol_version: 0, type, task_id, payload })}\n`);
 const raw = (line) => process.stdout.write(`${line}\n`);
 
+const clickFor = (snapshotId) => ({
+  call_id: "call-click",
+  based_on_frame_id: null,
+  snapshot_id: snapshotId,
+  target: { ref: "e1" },
+  expect: { name: "Turn off" },
+});
+
 const goodDiagram = {
   nodes: [
     { id: "mic", label: "Mic" },
@@ -59,6 +67,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return;
     }
     // A late result for the cancelled task: the bridge must drop it.
+    if (scenario === "click") out("click_element", t, clickFor("s-late"));
     out("speech", t, { text: "late speech after cancel" });
     out("diagram_proposal", t, { call_id: "late", based_on_frame_id: null, diagram: goodDiagram });
     return;
@@ -85,6 +94,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         at_ms: 250.5,
       });
     }
+    return;
+  }
+  if (msg.type === "tool_result" && scenario === "click") {
+    // Click what the read named, then finish once main answers the click.
+    if (msg.payload.call_id === "call-read")
+      out("click_element", t, clickFor(msg.payload.snapshot_id ?? "s-missing"));
+    else out("complete", t);
     return;
   }
   if (msg.type === "tool_result" && scenario === "memory") {
@@ -186,6 +202,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("clear_annotations", t, { call_id: "call-clear" });
       out("error", t, { code: "invalid_arguments", message: "ref 'x' is bad", recoverable: true });
       out("complete", t);
+      break;
+    case "click":
+      out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });
       break;
     case "draw":
       out("draw_on_screen", t, {
