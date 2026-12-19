@@ -4,6 +4,8 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as contracts from "@bitbot/contracts";
@@ -11,6 +13,7 @@ import * as contracts from "@bitbot/contracts";
 const app = fileURLToPath(new URL("../", import.meta.url));
 const repo = join(app, "..", "..");
 const require = createRequire(import.meta.url);
+const { TimingLog } = require(join(app, "dist/main/timing-log.js"));
 const { WorkerBridge } = require(join(app, "dist/main/worker-bridge.js"));
 const { workerCommand, workerEnv } = require(join(app, "dist/main/worker-config.js"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-worker.mjs", import.meta.url));
@@ -30,6 +33,7 @@ function harness(scenario, options = {}) {
     diagrams: [],
     errors: [],
     media: [],
+    mediaStatuses: [],
     flushes: [],
     logs: [],
     sent: [],
@@ -57,6 +61,7 @@ function harness(scenario, options = {}) {
       diagram: record("diagrams"),
       error: record("errors"),
       media: record("media"),
+      mediaStatus: record("mediaStatuses"),
       flush: () => record("flushes")(true),
       log: record("logs"),
     },
@@ -82,8 +87,8 @@ function harness(scenario, options = {}) {
   return { bridge, seen, until };
 }
 
-async function started(scenario) {
-  const h = harness(scenario);
+async function started(scenario, options = {}) {
+  const h = harness(scenario, options);
   h.bridge.start();
   await h.until(() => h.bridge.state === "listening");
   return h;
@@ -565,3 +570,190 @@ test(
     await bridge.shutdown();
   },
 );
+
+test("voice_turn is authorized when listening and canAcceptVoiceTurn returns true", async () => {
+  const { bridge, seen, until } = await started("voice-turn", {
+    canAcceptVoiceTurn: () => true,
+  });
+  await until(() => seen.speech.length === 1 && bridge.activeTask === null);
+  assert.equal(seen.diagrams.length, 1);
+  assert.equal(seen.diagrams[0].taskId, "t-1");
+  assert.deepEqual(seen.speech[0], { taskId: "t-1", text: "Voice answer." });
+  const req = seen.sent.find((m) => m.type === "request");
+  assert.deepEqual(req, {
+    protocol_version: 0,
+    type: "request",
+    task_id: "t-1",
+    payload: { input: { kind: "voice", turn_seq: 1 } },
+  });
+  await bridge.shutdown();
+});
+
+test("voice_turn is rejected when canAcceptVoiceTurn is false, omitted, or stopping", async () => {
+  for (const options of [{ canAcceptVoiceTurn: () => false }, {}]) {
+    const { bridge, seen, until } = await started("voice-turn", options);
+    await until(() => bridge.dropped.stale >= 1);
+    assert.equal(seen.sent.filter((m) => m.type === "request").length, 0);
+    assert.equal(seen.speech.length, 0);
+    assert.equal(bridge.activeTask, null);
+    await bridge.shutdown();
+  }
+
+  const { bridge, seen } = await started("voice-turn-stopping", {
+    canAcceptVoiceTurn: () => true,
+  });
+  await bridge.shutdown();
+  assert.equal(seen.sent.filter((m) => m.type === "request").length, 0);
+  assert.equal(seen.speech.length, 0);
+  assert.ok(bridge.dropped.stale >= 1, "voice_turn received during shutdown was dropped");
+});
+
+test("voice_turn with barge_in while working flushes playback, supersedes active task and starts voice task", async () => {
+  const { bridge, seen, until } = await started("barge-in", {
+    canAcceptVoiceTurn: () => true,
+  });
+  const first = bridge.sendText("first typed");
+  assert.equal(first, "t-1");
+  await until(() => seen.speech.length === 2 && bridge.activeTask === null);
+  assert.ok(seen.flushes.length >= 2, "flushed for typed request and again for barge-in");
+  assert.deepEqual(
+    seen.speech.map((s) => [s.taskId, s.text]),
+    [
+      ["t-1", "first answer"],
+      ["t-2", "barge-in answer"],
+    ],
+  );
+  const cancel = seen.sent.find((m) => m.type === "cancel");
+  assert.deepEqual(cancel, {
+    protocol_version: 0,
+    type: "cancel",
+    task_id: "t-1",
+    payload: { reason: "superseded" },
+  });
+  const voiceReq = seen.sent.find((m) => m.type === "request" && m.task_id === "t-2");
+  assert.deepEqual(voiceReq, {
+    protocol_version: 0,
+    type: "request",
+    task_id: "t-2",
+    payload: { input: { kind: "voice", turn_seq: 2 } },
+  });
+  await bridge.shutdown();
+});
+
+test("voice_turn with reason speech while working is dropped", async () => {
+  const { bridge, seen, until } = await started("voice-turn-speech", {
+    canAcceptVoiceTurn: () => true,
+  });
+  bridge.sendText("typed first");
+  await until(() => seen.speech.length === 1 && bridge.dropped.stale >= 1);
+  assert.equal(bridge.activeTask, "t-1");
+  assert.equal(seen.sent.filter((m) => m.type === "cancel").length, 0);
+  await bridge.shutdown();
+});
+
+test("sendMediaState validates against contracts; media_status, timing and recordPlaybackFlushed work without private data", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bitbot-bridge-timing-"));
+  const logPath = join(dir, "timing.ndjson");
+  let clock = 10;
+  const timingLog = new TimingLog(logPath, {
+    machine: { platform: "win32", release: "10.0.22631", arch: "x64", cpus: 8, node: "22.0.0" },
+    network: "test",
+    provider: { session: "fake" },
+  });
+  try {
+    const { bridge, seen, until } = await started("telemetry", {
+      timing: timingLog,
+      now: () => (clock += 5),
+    });
+    assert.equal(bridge.sendMediaState({ mic: "live", screen: "active", timing: true }), true);
+    assert.equal(bridge.sendMediaState({ mic: "invalid", screen: "active" }), false);
+    await until(() => seen.mediaStatuses.length === 2);
+    assert.deepEqual(seen.mediaStatuses, [
+      { event: "audio_dropped", count: 2, reason: "backpressure" },
+      { event: "reconnecting", count: 0, reason: "go_away" },
+    ]);
+    for (const m of seen.sent) {
+      assert.deepEqual(contracts.validateMessage(m), [], JSON.stringify(m));
+    }
+
+    bridge.sendFrame(
+      {
+        frame_id: "f-sent",
+        captured_at_ms: 1,
+        displays: [
+          {
+            display_id: "1",
+            bounds: { x: 0, y: 0, width: 1280, height: 720 },
+            scale_factor: 1,
+          },
+        ],
+      },
+      () => true,
+    );
+    bridge.sendText("CANARY_SECRET_USER_TEXT");
+    await until(() => seen.speech.length === 1 && bridge.activeTask === null);
+    bridge.stopTask();
+    bridge.recordPlaybackFlushed();
+    await bridge.shutdown();
+    assert.equal(bridge.sendMediaState({ mic: "muted", screen: "paused" }), false);
+    timingLog.close();
+
+    const raw = readFileSync(logPath, "utf8");
+    assert.doesNotMatch(raw, /CANARY_SECRET_TRANSCRIPT/);
+    assert.doesNotMatch(raw, /CANARY_SECRET_USER_TEXT/);
+    const lines = raw
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    const events = lines.filter((l) => l.kind === "event");
+    const hasStage = (domain, stage, taskId) =>
+      events.some(
+        (e) =>
+          e.domain === domain &&
+          e.stage === stage &&
+          (taskId === undefined || e.task_id === taskId),
+      );
+    assert.ok(hasStage("worker", "frame_arrived"), "worker frame_arrived");
+    assert.ok(hasStage("worker", "reconnect_done"), "worker reconnect_done");
+    assert.ok(hasStage("worker", "turn_start", "t-1"), "worker turn_start");
+    assert.ok(hasStage("worker", "first_audio", "t-1"), "worker first_audio");
+    assert.ok(hasStage("desktop", "frame_sent"), "desktop frame_sent");
+    assert.ok(hasStage("desktop", "request_sent", "t-1"), "desktop request_sent");
+    assert.ok(hasStage("desktop", "speech_end", "t-1"), "desktop speech_end");
+    assert.ok(hasStage("desktop", "stop_detected", "t-1"), "desktop stop_detected");
+    assert.ok(hasStage("desktop", "playback_silenced", "t-1"), "desktop playback_silenced");
+  } finally {
+    timingLog.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("proposal_shown is recorded in TimingLog when a valid diagram arrives", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bitbot-bridge-diagram-timing-"));
+  const logPath = join(dir, "timing.ndjson");
+  const timingLog = new TimingLog(logPath, {
+    machine: { platform: "win32", release: "10.0.22631", arch: "x64", cpus: 8, node: "22.0.0" },
+    network: "test",
+    provider: { session: "fake" },
+  });
+  try {
+    const { bridge, seen, until } = await started("flow", { timing: timingLog });
+    bridge.sendText("draw diagram");
+    await until(() => seen.diagrams.length === 1 && bridge.activeTask === null);
+    await bridge.shutdown();
+    timingLog.close();
+    const events = readFileSync(logPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l))
+      .filter((l) => l.kind === "event");
+    assert.ok(
+      events.some(
+        (e) => e.domain === "desktop" && e.stage === "proposal_shown" && e.task_id === "t-1",
+      ),
+    );
+  } finally {
+    timingLog.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -34,11 +34,21 @@ out("ready", null, {
       }),
 });
 
+if (scenario === "voice-turn") {
+  // Emit a voice_turn right after ready once the bridge has transitioned to listening.
+  setTimeout(() => out("voice_turn", null, { turn_seq: 1, reason: "speech" }), 30);
+}
+
 createInterface({ input: process.stdin }).on("line", (line) => {
   process.stderr.write(`recv ${line}\n`);
   const msg = JSON.parse(line);
   const t = msg.task_id;
   if (msg.type === "shutdown") {
+    if (scenario === "voice-turn-stopping") {
+      out("voice_turn", null, { turn_seq: 9, reason: "speech" });
+      setTimeout(() => process.exit(0), 50);
+      return;
+    }
     if (scenario !== "hang" && scenario !== "stubborn") process.exit(0);
     return;
   }
@@ -47,6 +57,25 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     // A late result for the cancelled task: the bridge must drop it.
     out("speech", t, { text: "late speech after cancel" });
     out("diagram_proposal", t, { call_id: "late", based_on_frame_id: null, diagram: goodDiagram });
+    return;
+  }
+  if (msg.type === "media_state") {
+    if (scenario === "telemetry") {
+      out("media_status", null, { event: "audio_dropped", count: 2, reason: "backpressure" });
+      out("media_status", null, { event: "reconnecting", count: 0, reason: "go_away" });
+      out("timing", null, {
+        stage: "frame_arrived",
+        at_ms: 123.45,
+        media: "frame",
+        frame_id: "f-9",
+        queue_depth: 1,
+        dropped_frames: 0,
+      });
+      out("timing", null, {
+        stage: "reconnect_done",
+        at_ms: 250.5,
+      });
+    }
     return;
   }
   if (msg.type !== "request") return;
@@ -61,6 +90,40 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         diagram: goodDiagram,
       });
       out("speech", t, { text: "Mic goes to the model." });
+      out("complete", t);
+      break;
+    case "voice-turn":
+      if (msg.payload.input.kind === "voice") {
+        out("transcript", t, { role: "user", text: "spoken request", final: true });
+        out("diagram_proposal", t, {
+          call_id: "call-voice",
+          based_on_frame_id: null,
+          diagram: goodDiagram,
+        });
+        out("speech", t, { text: "Voice answer." });
+        out("complete", t);
+      }
+      break;
+    case "barge-in":
+      if (msg.payload.input.kind === "text") {
+        out("speech", t, { text: "first answer" });
+        // Propose a spoken barge-in while the typed task is still active.
+        out("voice_turn", null, { turn_seq: 2, reason: "barge_in" });
+      } else if (msg.payload.input.kind === "voice") {
+        out("speech", t, { text: "barge-in answer" });
+        out("complete", t);
+      }
+      break;
+    case "voice-turn-speech":
+      if (msg.payload.input.kind === "text") {
+        out("speech", t, { text: "typed answer" });
+        out("voice_turn", null, { turn_seq: 3, reason: "speech" });
+      }
+      break;
+    case "telemetry":
+      out("timing", t, { stage: "turn_start", at_ms: 100 });
+      out("timing", t, { stage: "first_audio", at_ms: 180, media: "audio" });
+      out("speech", t, { text: "CANARY_SECRET_TRANSCRIPT" });
       out("complete", t);
       break;
     case "malformed":

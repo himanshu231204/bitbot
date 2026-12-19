@@ -14,11 +14,15 @@ import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:c
 import { createInterface } from "node:readline";
 
 import type { FrameMetadata } from "./desktop-capture";
+import type { TimingLog, TimingRecordInput, TimingStage } from "./timing-log";
 import {
   MAX_TEXT_LENGTH,
   type BridgeError,
   type BridgeState,
   type DiagramEvent,
+  type MediaNotice,
+  type MicState,
+  type ScreenState,
   type TextEvent,
   type TranscriptEvent,
 } from "../shared/ipc";
@@ -54,6 +58,8 @@ export interface BridgeEvents {
   error(error: BridgeError): void;
   /** Loopback media channel for the media client (#10). Never sent to the renderer. */
   media(info: MediaInfo): void;
+  /** Fixed-enum worker diagnostic notices about media drops, discontinuities or reconnects. */
+  mediaStatus(notice: MediaNotice): void;
   /** Speech playback must drop queued audio now (Stop, new request, interrupted, failure). */
   flush(): void;
   completed(): void;
@@ -70,6 +76,12 @@ export interface BridgeOptions {
   contracts: Contracts;
   events: Partial<BridgeEvents>;
   requireMedia?: boolean;
+  /** Fail-closed gate for worker-proposed voice_turn messages. */
+  canAcceptVoiceTurn?: () => boolean;
+  /** Opt-in NDJSON timing logger for desktop and worker stages. */
+  timing?: TimingLog;
+  /** Monotonic millisecond clock override for tests. */
+  now?: () => number;
   /** Defaults to DEFAULT_SHUTDOWN_TIMEOUT_MS. */
   shutdownTimeoutMs?: number;
   spawn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -92,6 +104,9 @@ const FROM_WORKER = new Set([
   "complete",
   "interrupted",
   "error",
+  "voice_turn",
+  "media_status",
+  "timing",
 ]);
 
 export class WorkerBridge {
@@ -100,6 +115,8 @@ export class WorkerBridge {
   private active: string | null = null;
   /** The task that last completed, whose speech may still be arriving; cleared by Stop or a new task. */
   private finished: string | null = null;
+  /** The task that Stop most recently cancelled, until playbackFlushed() records its silence. */
+  private lastStoppedTask: string | null = null;
   private nextTask = 1;
   private stopping = false;
   private exited: Promise<void> = Promise.resolve();
@@ -159,6 +176,7 @@ export class WorkerBridge {
     this.stopping = false;
     this.active = null;
     this.finished = null;
+    this.lastStoppedTask = null;
     Object.assign(this.dropped, { malformed: 0, invalid: 0, stale: 0 });
     this.setState("starting");
     const spawn = this.options.spawn ?? nodeSpawn;
@@ -218,15 +236,38 @@ export class WorkerBridge {
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
     this.setState("working");
-    this.write("request", taskId, { input: { kind: "text", text: trimmed } });
+    const tsMs = this.now();
+    if (this.write("request", taskId, { input: { kind: "text", text: trimmed } })) {
+      this.recordTiming({ domain: "desktop", tsMs, stage: "request_sent", taskId, media: "text" });
+      this.recordTiming({ domain: "desktop", tsMs, stage: "speech_end", taskId, media: "text" });
+    }
     return taskId;
+  }
+
+  /** Send main's authoritative consent/mute/pause state and opt-in timing flag to the worker. */
+  sendMediaState(state: { mic: MicState; screen: ScreenState; timing?: boolean }): boolean {
+    if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
+      return false;
+    const payload: Record<string, unknown> = { mic: state.mic, screen: state.screen };
+    if (typeof state.timing === "boolean") payload.timing = state.timing;
+    return this.write("media_state", null, payload);
   }
 
   /** Send metadata only when the matching image was accepted by the media client. */
   sendFrame(frame: FrameMetadata, sendImage: () => boolean): boolean {
     if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
       return false;
-    return this.write("frame", null, { ...frame }, sendImage);
+    const sent = this.write("frame", null, { ...frame }, sendImage);
+    if (sent) {
+      this.recordTiming({
+        domain: "desktop",
+        tsMs: this.now(),
+        stage: "frame_sent",
+        frameId: frame.frame_id,
+        media: "frame",
+      });
+    }
+    return sent;
   }
 
   /** Stop the active or just-completed task. It is invalid at once; main does not wait for cancel_ack. */
@@ -236,6 +277,10 @@ export class WorkerBridge {
     const taskId = this.active ?? this.finished;
     const wasActive = this.active !== null;
     this.finished = null;
+    if (taskId) {
+      this.lastStoppedTask = taskId;
+      this.recordTiming({ domain: "desktop", tsMs: this.now(), stage: "stop_detected", taskId });
+    }
     this.options.events.flush?.();
     if (!taskId) return;
     if (wasActive) {
@@ -243,6 +288,19 @@ export class WorkerBridge {
       this.setState("listening");
     }
     this.write("cancel", taskId, { reason: "stop" });
+  }
+
+  /** Record when the renderer finished flushing its audio playback queue. */
+  recordPlaybackFlushed(): void {
+    const taskId = this.lastStoppedTask ?? this.active ?? this.finished;
+    if (!taskId) return;
+    this.lastStoppedTask = null;
+    this.recordTiming({
+      domain: "desktop",
+      tsMs: this.now(),
+      stage: "playback_silenced",
+      taskId,
+    });
   }
 
   /**
@@ -265,6 +323,7 @@ export class WorkerBridge {
     this.stopping = true;
     this.active = null;
     this.finished = null;
+    this.lastStoppedTask = null;
     this.options.events.ending?.();
     this.options.events.flush?.();
     this.write("shutdown", null, {});
@@ -349,6 +408,12 @@ export class WorkerBridge {
       }
       case "cancel_ack":
         return; // Main already invalidated the task when it sent cancel.
+      case "voice_turn":
+        return this.onVoiceTurn(msg);
+      case "media_status":
+        return this.onMediaStatus(p);
+      case "timing":
+        return this.onTiming(msg.task_id, p);
       case "error":
         return this.onError(msg);
     }
@@ -397,7 +462,66 @@ export class WorkerBridge {
       return;
     }
     this.write("tool_result", taskId, { call_id: callId, ok: true });
+    this.recordTiming({
+      domain: "desktop",
+      tsMs: this.now(),
+      stage: "proposal_shown",
+      taskId,
+      frameId: basedOnFrameId,
+    });
     this.options.events.diagram?.({ taskId, basedOnFrameId, diagram });
+  }
+
+  private onVoiceTurn(msg: Message): void {
+    const turnSeq = msg.payload.turn_seq as number;
+    const reason = msg.payload.reason as "speech" | "barge_in";
+    if (this.stopping) return this.drop(msg, "voice_turn while stopping");
+    if (this.stateValue !== "listening" && this.stateValue !== "working")
+      return this.drop(msg, "voice_turn outside active session");
+    if (!this.options.canAcceptVoiceTurn?.()) return this.drop(msg, "voice_turn not allowed");
+    if (reason === "speech" && this.stateValue !== "listening")
+      return this.drop(msg, "speech voice_turn while working");
+    this.options.events.flush?.();
+    if (this.active) this.write("cancel", this.active, { reason: "superseded" });
+    this.finished = null;
+    const taskId = `t-${this.nextTask++}`;
+    this.active = taskId;
+    this.setState("working");
+    const tsMs = this.now();
+    if (this.write("request", taskId, { input: { kind: "voice", turn_seq: turnSeq } })) {
+      this.recordTiming({
+        domain: "desktop",
+        tsMs,
+        stage: "request_sent",
+        taskId,
+        media: "audio",
+      });
+    }
+  }
+
+  private onMediaStatus(p: Record<string, unknown>): void {
+    const notice: MediaNotice = {
+      event: p.event as MediaNotice["event"],
+      count: p.count as number,
+    };
+    if (typeof p.reason === "string") notice.reason = p.reason as MediaNotice["reason"];
+    this.options.events.mediaStatus?.(notice);
+  }
+
+  private onTiming(taskId: string | null, p: Record<string, unknown>): void {
+    if (!this.options.timing?.enabled) return;
+    const input: TimingRecordInput = {
+      domain: "worker",
+      tsMs: p.at_ms as number,
+      stage: p.stage as TimingStage,
+    };
+    if (taskId !== null) input.taskId = taskId;
+    if (p.media !== undefined) input.media = p.media as "audio" | "frame" | "text";
+    if (p.frame_id !== undefined) input.frameId = p.frame_id as string | null;
+    if (p.queue_depth !== undefined) input.queueDepth = p.queue_depth as number;
+    if (p.dropped_audio !== undefined) input.droppedAudio = p.dropped_audio as number;
+    if (p.dropped_frames !== undefined) input.droppedFrames = p.dropped_frames as number;
+    this.options.timing.record(input);
   }
 
   private onError(msg: Message): void {
@@ -427,6 +551,7 @@ export class WorkerBridge {
   private fail(code: BridgeError["code"], message: string): void {
     this.active = null;
     this.finished = null;
+    this.lastStoppedTask = null;
     this.options.events.flush?.();
     this.setState("error");
     this.options.events.error?.({ code, message, recoverable: true });
@@ -473,6 +598,14 @@ export class WorkerBridge {
     if (state === this.stateValue) return;
     this.stateValue = state;
     this.options.events.state?.(state);
+  }
+
+  private now(): number {
+    return this.options.now ? this.options.now() : performance.now();
+  }
+
+  private recordTiming(event: TimingRecordInput): void {
+    this.options.timing?.record(event);
   }
 
   private log(line: string): void {

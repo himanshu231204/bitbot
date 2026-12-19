@@ -21,7 +21,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import { writeFileSync } from "node:fs";
-import { release } from "node:os";
+import { cpus, release } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -30,10 +30,14 @@ import {
   EVENTS,
   type AppInfo,
   type BridgeState,
+  type MediaNotice,
   type MicDestination,
   type MicFailure,
   type MicStatus,
+  type ScreenDestination,
   type ScreenSharing,
+  type ScreenState,
+  type ScreenStatus,
   type SpeechAudioEvent,
 } from "../shared/ipc";
 import { consentPrompt, type Consent } from "./consent";
@@ -41,6 +45,7 @@ import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { MediaClient } from "./media-client";
 import { MicSession } from "./mic";
 import { handleSquirrelEvent } from "./squirrel";
+import { TimingLog } from "./timing-log";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
 import {
@@ -340,14 +345,44 @@ function showCanvas(bar: BrowserWindow): void {
   bar.setSize(Math.max(width, CANVAS_WINDOW.width), Math.max(height, CANVAS_WINDOW.height));
 }
 
+function createTimingLog(): TimingLog {
+  const model = process.env.BITBOT_LIVE_MODEL;
+  return new TimingLog(process.env.BITBOT_TIMING_LOG, {
+    machine: {
+      platform: process.platform,
+      release: release(),
+      arch: process.arch,
+      cpus: cpus().length,
+      node: process.versions.node,
+      electron: process.versions.electron,
+    },
+    network: process.env.BITBOT_TIMING_NETWORK ?? "unknown",
+    provider: {
+      session: GEMINI ? "gemini_live" : "fake",
+      ...(model ? { model } : {}),
+    },
+  });
+}
+
+interface BridgeHandle {
+  bridge: WorkerBridge;
+  setScreenPaused(paused: boolean): void;
+  clearAudioQueue(): void;
+  sendMediaState(): void;
+}
+
 function createBridge(
   bar: BrowserWindow,
   validators: Contracts,
   shareTarget: ScreenSharing,
-  setSharing: (value: ScreenSharing) => void,
+  getScreenState: () => ScreenState,
+  setScreenState: (state: ScreenState) => void,
+  isScreenPaused: () => boolean,
+  setScreenPausedFlag: (paused: boolean) => void,
   mic: MicSession,
   consent: () => Consent,
-): WorkerBridge {
+  timingLog: TimingLog,
+): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
   };
@@ -359,17 +394,69 @@ function createBridge(
   // The media channel for the current session. Its port and token stay in main.
   let media: MediaClient | null = null;
   let capture: DesktopCapture | null = null;
-  const closeMedia = () => {
-    mic.disconnect();
-    flushSpeech();
+  let lastState: BridgeState = "idle";
+
+  const sendMediaState = () => {
+    bridge.sendMediaState({
+      mic: mic.state,
+      screen: getScreenState(),
+      timing: timingLog.enabled,
+    });
+  };
+  const startDesktopCapture = (client: MediaClient) => {
+    if (capture || !shareTarget || !consent().screen || isScreenPaused()) return;
+    capture = new DesktopCapture({
+      capture: captureWindowsDesktop,
+      captureRecorded: (metadata) =>
+        timingLog.record({
+          domain: "desktop",
+          tsMs: metadata.captured_at_ms,
+          stage: "frame_capture",
+          frameId: metadata.frame_id,
+          media: "frame",
+        }),
+      send: (metadata, jpeg) =>
+        bridge.sendFrame(metadata, () => client.sendFrame(metadata.frame_id, jpeg)),
+      failed: () => bridge.captureFailed(),
+    });
+    setScreenState("active");
+    capture.start();
+  };
+  const stopDesktopCapture = (nextState: ScreenState) => {
     if (capture) {
       capture.stop();
       capture = null;
-      setSharing(null);
+    }
+    media?.clearPendingFrame();
+    setScreenState(nextState);
+  };
+  const closeMedia = () => {
+    mic.disconnect();
+    flushSpeech();
+    setScreenPausedFlag(false);
+    if (capture) {
+      capture.stop();
+      capture = null;
     }
     const client = media;
     media = null; // first, so a close we asked for is never reported as lost
     client?.close();
+    setScreenState("off");
+  };
+  const setScreenPaused = (paused: boolean) => {
+    const active = bridge.state === "listening" || bridge.state === "working";
+    if (!active) return;
+    if (paused) {
+      if (getScreenState() === "off") return;
+      setScreenPausedFlag(true);
+      stopDesktopCapture("paused");
+      sendMediaState();
+      return;
+    }
+    if (!consent().screen || !shareTarget || !media?.connected) return;
+    setScreenPausedFlag(false);
+    startDesktopCapture(media);
+    sendMediaState();
   };
   // The channel went away without main closing it: the session cannot go on.
   const mediaGone = (client: MediaClient) => {
@@ -384,6 +471,24 @@ function createBridge(
       canPlay: (taskId) => bridge.canPlay(taskId),
       events: {
         audio: (_taskId, pcm) => sendSpeechAudio({ kind: "chunk", pcm }),
+        drop: (info) => {
+          if (info.kind === "audio") {
+            timingLog.record({
+              domain: "desktop",
+              tsMs: performance.now(),
+              stage: "audio_dropped",
+              media: "audio",
+              queueDepth: info.queueDepth,
+              droppedAudio: info.count,
+            });
+          }
+          const notice: MediaNotice = {
+            event: info.kind === "audio" ? "audio_dropped" : "frame_dropped",
+            count: info.count,
+            reason: info.reason,
+          };
+          send(EVENTS.mediaNotice, notice);
+        },
         lost: () => mediaGone(client),
         log,
       },
@@ -412,15 +517,8 @@ function createBridge(
             recoverable: true,
           });
         }
-        if (!shareTarget || !consent().screen) return;
-        capture = new DesktopCapture({
-          capture: captureWindowsDesktop,
-          send: (metadata, jpeg) =>
-            bridge.sendFrame(metadata, () => client.sendFrame(metadata.frame_id, jpeg)),
-          failed: () => bridge.captureFailed(),
-        });
-        setSharing(shareTarget);
-        capture.start();
+        startDesktopCapture(client);
+        sendMediaState();
       },
       () => mediaGone(client),
     );
@@ -435,11 +533,16 @@ function createBridge(
     env: workerEnv(),
     contracts: validators,
     requireMedia: shareTarget !== null || GEMINI,
+    canAcceptVoiceTurn: () => mic.state === "live",
+    timing: timingLog,
     events: {
       state: (state) => {
+        const wasStarting = lastState === "starting";
+        lastState = state;
         // The media channel lives only as long as the session.
         if (state === "idle" || state === "error") closeMedia();
         send(EVENTS.state, state);
+        if (state === "listening" && wasStarting) sendMediaState();
       },
       transcript: (event) => send(EVENTS.transcript, event),
       speech: (event) => send(EVENTS.speech, event),
@@ -447,6 +550,7 @@ function createBridge(
         showCanvas(bar);
         send(EVENTS.diagram, event);
       },
+      mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
       completed: () => capture?.refresh(),
       ending: closeMedia,
@@ -456,18 +560,34 @@ function createBridge(
       log,
     },
   });
-  return bridge;
+  return {
+    bridge,
+    setScreenPaused,
+    clearAudioQueue: () => {
+      media?.clearAudioQueue();
+    },
+    sendMediaState,
+  };
 }
 
-function registerIpc(bar: BrowserWindow, mic: MicSession): { bridge: () => WorkerBridge | null } {
-  let bridge: WorkerBridge | null = null;
+function registerIpc(
+  bar: BrowserWindow,
+  mic: MicSession,
+  timingLog: TimingLog,
+): { bridge: () => WorkerBridge | null } {
+  let handle: BridgeHandle | null = null;
   let starting: Promise<void> | null = null;
-  let sharing: ScreenSharing = null;
   let consent: Consent = { screen: false, mic: false };
+  let screenPaused = false;
   const shareTarget = screenShareTarget();
-  const setSharing = (value: ScreenSharing) => {
-    sharing = value;
-    if (!bar.isDestroyed()) bar.webContents.send(EVENTS.sharing, value);
+  const screenTo: ScreenDestination = shareTarget ?? MIC_TO;
+  let screenStatus: ScreenStatus = { state: "off", to: screenTo };
+  const setScreenState = (state: ScreenState) => {
+    if (screenStatus.state === state && screenStatus.to === screenTo) return;
+    screenStatus = { state, to: screenTo };
+    if (bar.isDestroyed()) return;
+    bar.webContents.send(EVENTS.screen, screenStatus);
+    bar.webContents.send(EVENTS.sharing, state === "active" ? shareTarget : null);
   };
   // Only the bar's own page may call these.
   const fromBar = (event: IpcMainInvokeEvent) =>
@@ -480,7 +600,7 @@ function registerIpc(bar: BrowserWindow, mic: MicSession): { bridge: () => Worke
     platform: process.platform,
   }));
   const startSession = async () => {
-    if (bridge && bridge.state !== "idle" && bridge.state !== "error") return;
+    if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
     let answer: Consent = { screen: false, mic: SMOKE_MIC };
     const prompt = consentPrompt(shareTarget, GEMINI);
     if (prompt) {
@@ -499,7 +619,20 @@ function registerIpc(bar: BrowserWindow, mic: MicSession): { bridge: () => Worke
     try {
       const validators = await loadContracts();
       if (bar.isDestroyed()) return;
-      bridge ??= createBridge(bar, validators, shareTarget, setSharing, mic, () => consent);
+      handle ??= createBridge(
+        bar,
+        validators,
+        shareTarget,
+        () => screenStatus.state,
+        setScreenState,
+        () => screenPaused,
+        (paused) => {
+          screenPaused = paused;
+        },
+        mic,
+        () => consent,
+        timingLog,
+      );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
       if (bar.isDestroyed()) return;
@@ -510,11 +643,12 @@ function registerIpc(bar: BrowserWindow, mic: MicSession): { bridge: () => Worke
       });
       return;
     }
-    if (bridge.state === "error") await bridge.shutdown();
+    if (handle.bridge.state === "error") await handle.bridge.shutdown();
     if (bar.isDestroyed()) return;
     consent = answer;
+    screenPaused = false;
     mic.begin(answer.mic);
-    bridge.start();
+    handle.bridge.start();
   };
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
@@ -524,28 +658,42 @@ function registerIpc(bar: BrowserWindow, mic: MicSession): { bridge: () => Worke
     await starting;
   });
   ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
-    fromBar(event) && bridge ? bridge.state : "idle",
+    fromBar(event) && handle ? handle.bridge.state : "idle",
   );
   ipcMain.handle(CHANNELS.screenSharing, (event): ScreenSharing =>
-    fromBar(event) ? sharing : null,
+    fromBar(event) && screenStatus.state === "active" ? shareTarget : null,
   );
+  ipcMain.handle(CHANNELS.screenStatus, (event): ScreenStatus =>
+    fromBar(event) ? screenStatus : { state: "off", to: screenTo },
+  );
+  ipcMain.handle(CHANNELS.setScreenPaused, (event, paused: unknown) => {
+    if (fromBar(event) && typeof paused === "boolean") handle?.setScreenPaused(paused);
+  });
+  ipcMain.on(CHANNELS.playbackFlushed, (event) => {
+    if (!bar.isDestroyed() && event.sender === bar.webContents) {
+      handle?.bridge.recordPlaybackFlushed();
+    }
+  });
   ipcMain.handle(CHANNELS.endSession, async (event) => {
-    if (fromBar(event)) await bridge?.shutdown();
+    if (fromBar(event)) await handle?.bridge.shutdown();
   });
   ipcMain.handle(CHANNELS.stopTask, (event) => {
-    if (fromBar(event)) bridge?.stopTask();
+    if (fromBar(event)) handle?.bridge.stopTask();
   });
   ipcMain.handle(CHANNELS.sendText, (event, text: unknown): boolean => {
-    if (!fromBar(event) || !bridge) return false;
+    if (!fromBar(event) || !handle) return false;
     if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return false;
-    return bridge.sendText(text) !== null;
+    return handle.bridge.sendText(text) !== null;
   });
   ipcMain.handle(CHANNELS.micStatus, (event): MicStatus => ({
     state: fromBar(event) ? mic.state : "off",
     to: MIC_TO,
   }));
   ipcMain.handle(CHANNELS.setMuted, (event, muted: unknown) => {
-    if (fromBar(event) && typeof muted === "boolean") mic.setMuted(muted);
+    if (!fromBar(event) || typeof muted !== "boolean") return;
+    mic.setMuted(muted);
+    if (muted) handle?.clearAudioQueue();
+    handle?.sendMediaState();
   });
   ipcMain.on(CHANNELS.micAudio, (event, chunk: unknown) => {
     if (!bar.isDestroyed() && event.sender === bar.webContents) mic.accept(chunk);
@@ -554,13 +702,15 @@ function registerIpc(bar: BrowserWindow, mic: MicSession): { bridge: () => Worke
     if (!fromBar(event) || !mic.allowed) return;
     if (reason !== "blocked" && reason !== "missing" && reason !== "ended") return;
     mic.fail();
+    handle?.clearAudioQueue();
+    handle?.sendMediaState();
     bar.webContents.send(EVENTS.error, {
       code: "mic_unavailable",
       message: MIC_ERROR[reason],
       recoverable: true,
     });
   });
-  return { bridge: () => bridge };
+  return { bridge: () => handle?.bridge ?? null };
 }
 
 if (handleSquirrelEvent(() => app.quit())) {
@@ -583,17 +733,24 @@ if (handleSquirrelEvent(() => app.quit())) {
         window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
       }
     });
+    const timingLog = createTimingLog();
     hardenSession(() => window, mic);
     const bar = (window = createBar());
-    const ipc = registerIpc(bar, mic);
+    const ipc = registerIpc(bar, mic, timingLog);
     // Send shutdown to the worker and wait for it before quitting.
     let quitting = false;
     app.on("before-quit", (event) => {
       const bridge = ipc.bridge();
-      if (quitting || !bridge || bridge.state === "idle") return;
+      if (quitting || !bridge || bridge.state === "idle") {
+        timingLog.close();
+        return;
+      }
       event.preventDefault();
       quitting = true;
-      void bridge.shutdown().finally(() => app.quit());
+      void bridge.shutdown().finally(() => {
+        timingLog.close();
+        app.quit();
+      });
     });
     app.on("second-instance", () => {
       if (bar.isMinimized()) bar.restore();
