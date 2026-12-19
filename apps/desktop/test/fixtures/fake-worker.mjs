@@ -99,6 +99,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         label: "File menu",
       });
       out("clear_annotations", t, { call_id: "call-clear" });
+      out("error", t, { code: "invalid_arguments", message: "ref 'x' is bad", recoverable: true });
       out("complete", t);
       break;
     case "crash":

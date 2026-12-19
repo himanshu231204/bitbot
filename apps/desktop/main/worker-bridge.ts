@@ -505,6 +505,7 @@ const FALLBACK_ERROR_TEXT = "Something went wrong in the worker.";
 const ERROR_TEXT: Partial<Record<BridgeError["code"], string>> = {
   malformed_message: "The worker could not read a message from BitBot.",
   invalid_diagram: "BitBot proposed a diagram with a broken arrow, so it was not drawn.",
+  invalid_arguments: "BitBot tried to point at something it had not read from the screen.",
   unknown_tool: "BitBot asked for a tool it does not have.",
   internal: FALLBACK_ERROR_TEXT,
 };

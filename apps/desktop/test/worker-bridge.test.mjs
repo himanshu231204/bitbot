@@ -349,7 +349,7 @@ test("a diagram with a dangling edge is refused: tool_result ok false, a recover
   await bridge.shutdown();
 });
 
-test("screen requests are answered by main: refused until the UI Automation reader exists", async () => {
+test("screen requests are answered by main: refused until the UI Automation reader exists, and bad arguments show a fixed line", async () => {
   const { bridge, seen, until } = await started("screen");
   bridge.sendText("where is the file menu");
   await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 3);
@@ -363,7 +363,14 @@ test("screen requests are answered by main: refused until the UI Automation read
     ],
   );
   for (const m of results) assert.match(m.payload.detail, /not available yet/);
-  assert.deepEqual(seen.errors, []);
+  await until(() => seen.errors.length === 1);
+  assert.deepEqual(seen.errors, [
+    {
+      code: "invalid_arguments",
+      message: "BitBot tried to point at something it had not read from the screen.",
+      recoverable: true,
+    },
+  ]);
   await bridge.shutdown();
 });
 

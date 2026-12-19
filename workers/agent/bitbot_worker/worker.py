@@ -19,6 +19,7 @@ from .diagram import diagram_problems
 from .live import LiveEvent, LiveSession
 
 Emit = Callable[[dict[str, Any]], None]
+AudioOut = Callable[[str, bytes], bool]
 
 # Element refs come from a read_screen snapshot, for example "e12".
 ELEMENT_REF = re.compile(r"^e[0-9]{1,5}$")
@@ -75,7 +76,6 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "show_annotation": ("show_annotation", _show_annotation),
     "clear_annotations": ("clear_annotations", _clear_annotations),
 }
-AudioOut = Callable[[str, bytes], bool]
 
 
 def log(message: str) -> None:
