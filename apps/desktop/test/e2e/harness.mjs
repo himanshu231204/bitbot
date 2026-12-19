@@ -25,7 +25,8 @@ export async function launch(env = {}) {
       ...process.env,
       BITBOT_SESSION: "fake",
       BITBOT_CAPTURE_FAKE_SCREEN: "0",
-      ELECTRON_ENABLE_LOGGING: "0",
+      // Playwright waits for the "DevTools listening on" line on stderr; Windows prints it only with logging on.
+      ELECTRON_ENABLE_LOGGING: "1",
       ...env,
     },
   });
