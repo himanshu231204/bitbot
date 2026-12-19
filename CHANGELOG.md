@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Live mode shows a running cost estimate in the bar, built from the token counts Gemini Live reports. Set `BITBOT_SESSION_LIMIT_USD` to end a session when the estimate reaches that many US dollars (#45).
+- Windows 11 setup guide: prerequisites, virtual environment, API key handling in PowerShell and cmd, running with Gemini Live, permissions and troubleshooting (#27). Not yet verified by hand on Windows.
 
 ## [0.3.0] - 2026-12-20
 

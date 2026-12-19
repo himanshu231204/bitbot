@@ -2,6 +2,8 @@
 
 Get BitBot's code running and tested in about five minutes. This covers what exists today: the shared message contracts and the Python worker. The Electron desktop app is only a scaffold: `npm start -w @bitbot/desktop` opens the bar, but its buttons do nothing yet.
 
+On Windows 11 and want it from a clean machine to a Gemini Live session? Follow the [Windows 11 setup guide](docs/windows-setup.md).
+
 For the full picture (how the pieces fit, Windows notes, API keys, debugging), see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## 1. Prerequisites
