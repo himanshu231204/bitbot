@@ -10,5 +10,16 @@
   { "why": "complete with payload", "message": { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": { "extra": true } } },
   { "why": "extra envelope field", "message": { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": {}, "seq": 4 } },
   { "why": "media token that is not 32 hex characters", "message": { "protocol_version": 0, "type": "ready", "task_id": null, "payload": { "session": "gemini_live", "media": { "port": 5000, "token": "short" } } } },
-  { "why": "interrupted without a task", "message": { "protocol_version": 0, "type": "interrupted", "task_id": null, "payload": {} } }
+  { "why": "interrupted without a task", "message": { "protocol_version": 0, "type": "interrupted", "task_id": null, "payload": {} } },
+  { "why": "read_screen without a task", "message": { "protocol_version": 0, "type": "read_screen", "task_id": null, "payload": { "call_id": "c", "based_on_frame_id": null } } },
+  { "why": "annotation target that is not an element ref", "message": { "protocol_version": 0, "type": "show_annotation", "task_id": "t-1", "payload": { "call_id": "c", "based_on_frame_id": null, "snapshot_id": "s-1", "target": { "ref": "button 3" }, "label": "Play" } } },
+  { "why": "annotation without a snapshot", "message": { "protocol_version": 0, "type": "show_annotation", "task_id": "t-1", "payload": { "call_id": "c", "based_on_frame_id": null, "target": { "ref": "e2" }, "label": "Play" } } },
+  { "why": "annotation label longer than 60 characters", "message": { "protocol_version": 0, "type": "show_annotation", "task_id": "t-1", "payload": { "call_id": "c", "based_on_frame_id": null, "snapshot_id": "s-1", "target": { "ref": "e2" }, "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } } },
+  { "why": "clear_annotations with an extra field", "message": { "protocol_version": 0, "type": "clear_annotations", "task_id": "t-1", "payload": { "call_id": "c", "all": true } } },
+  { "why": "voice_turn with non-null task_id", "message": { "protocol_version": 0, "type": "voice_turn", "task_id": "t-1", "payload": { "turn_seq": 1, "reason": "speech" } } },
+  { "why": "media_state with invalid mic enum", "message": { "protocol_version": 0, "type": "media_state", "task_id": null, "payload": { "mic": "paused", "screen": "active" } } },
+  { "why": "media_status with negative count", "message": { "protocol_version": 0, "type": "media_status", "task_id": null, "payload": { "event": "audio_dropped", "count": -1 } } },
+  { "why": "media_status with extra field", "message": { "protocol_version": 0, "type": "media_status", "task_id": null, "payload": { "event": "reconnected", "count": 0, "extra": true } } },
+  { "why": "timing with unknown stage", "message": { "protocol_version": 0, "type": "timing", "task_id": null, "payload": { "stage": "unknown_stage", "at_ms": 10 } } },
+  { "why": "voice request with turn_seq 0", "message": { "protocol_version": 0, "type": "request", "task_id": "t-3", "payload": { "input": { "kind": "voice", "turn_seq": 0 } } } }
 ]

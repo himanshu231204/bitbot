@@ -7,3 +7,7 @@ useDefault = true
 [[allowlists]]
 description = "Fake media-channel token in tests/fixtures/messages/valid.json"
 regexes = ['^0123456789abcdef0123456789abcdef$']
+
+[[allowlists]]
+description = "Fake canary key in earlier commits of apps/desktop/test/timing-log.test.mjs (replaced by a non-key string; kept so history scanning stays clean)"
+regexes = ['^AIzaSyCanaryKey123$']

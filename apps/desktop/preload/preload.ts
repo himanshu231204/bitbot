@@ -11,9 +11,10 @@ import type {
   AppInfo,
   BitBotApi,
   BridgeState,
+  MediaNotice,
   MicFailure,
   MicStatus,
-  ScreenSharing,
+  ScreenStatus,
   SpeechAudioEvent,
   Unsubscribe,
 } from "../shared/ipc";
@@ -24,14 +25,17 @@ const END_SESSION = "bitbot:end-session";
 const STOP_TASK = "bitbot:stop-task";
 const SEND_TEXT = "bitbot:send-text";
 const SESSION_STATE = "bitbot:session-state";
-const SCREEN_SHARING = "bitbot:screen-sharing";
+const SCREEN_STATUS = "bitbot:screen-status";
+const SET_SCREEN_PAUSED = "bitbot:set-screen-paused";
+const PLAYBACK_FLUSHED = "bitbot:playback-flushed";
 const MIC_STATUS = "bitbot:mic-status";
 const SET_MUTED = "bitbot:set-muted";
 const MIC_AUDIO = "bitbot:mic-audio";
 const MIC_FAILED = "bitbot:mic-failed";
 
 const STATE = "bitbot:state";
-const SHARING = "bitbot:sharing";
+const SCREEN = "bitbot:screen";
+const MEDIA_NOTICE = "bitbot:media-notice";
 const TRANSCRIPT = "bitbot:transcript";
 const SPEECH = "bitbot:speech";
 const DIAGRAM = "bitbot:diagram";
@@ -51,7 +55,9 @@ function on<T>(channel: string, cb: (value: T) => void): Unsubscribe {
 const api: BitBotApi = {
   appInfo: () => ipcRenderer.invoke(APP_INFO) as Promise<AppInfo>,
   sessionState: () => ipcRenderer.invoke(SESSION_STATE) as Promise<BridgeState>,
-  screenSharing: () => ipcRenderer.invoke(SCREEN_SHARING) as Promise<ScreenSharing>,
+  screenStatus: () => ipcRenderer.invoke(SCREEN_STATUS) as Promise<ScreenStatus>,
+  setScreenPaused: (paused) => ipcRenderer.invoke(SET_SCREEN_PAUSED, paused) as Promise<void>,
+  playbackFlushed: () => ipcRenderer.send(PLAYBACK_FLUSHED),
   startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,
@@ -62,7 +68,8 @@ const api: BitBotApi = {
   micFailed: (reason: MicFailure) => ipcRenderer.invoke(MIC_FAILED, reason) as Promise<void>,
   onMicStatus: (cb) => on(MIC, cb),
   onState: (cb) => on(STATE, cb),
-  onScreenSharing: (cb) => on(SHARING, cb),
+  onScreenStatus: (cb) => on<ScreenStatus>(SCREEN, cb),
+  onMediaNotice: (cb) => on<MediaNotice>(MEDIA_NOTICE, cb),
   onTranscript: (cb) => on(TRANSCRIPT, cb),
   onSpeech: (cb) => on(SPEECH, cb),
   onSpeechAudio: (cb) => on<SpeechAudioEvent>(SPEECH_AUDIO, cb),

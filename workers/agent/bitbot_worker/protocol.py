@@ -11,8 +11,8 @@ from typing import Any
 
 from . import PROTOCOL_VERSION
 
-DESKTOP_TYPES = {"request", "frame", "tool_result", "cancel", "shutdown"}
-SESSION_TYPES = {"frame", "shutdown", "ready"}
+DESKTOP_TYPES = {"request", "frame", "tool_result", "cancel", "shutdown", "media_state"}
+SESSION_TYPES = {"frame", "shutdown", "ready", "media_state", "voice_turn", "media_status"}
 
 
 class MalformedMessage(ValueError):
@@ -49,7 +49,7 @@ def decode(line: str) -> dict[str, Any]:
     if message["protocol_version"] != PROTOCOL_VERSION:
         raise MalformedMessage(f"unsupported protocol_version {message['protocol_version']!r}")
     type_ = message["type"]
-    if type_ not in DESKTOP_TYPES:
+    if not isinstance(type_, str) or type_ not in DESKTOP_TYPES:
         raise MalformedMessage(f"unexpected message type {type_!r} from desktop")
     task_id = message["task_id"]
     if type_ in SESSION_TYPES:
@@ -69,10 +69,28 @@ def decode(line: str) -> dict[str, Any]:
             isinstance(source.get("text"), str) and source["text"]
         ):
             raise MalformedMessage("text request needs non-empty input.text")
+        if "turn_seq" in source:
+            if source["kind"] != "voice":
+                raise MalformedMessage("only voice request may set input.turn_seq")
+            turn_seq = source["turn_seq"]
+            if isinstance(turn_seq, bool) or not isinstance(turn_seq, int) or turn_seq < 1:
+                raise MalformedMessage("request input.turn_seq must be an integer >= 1")
     elif type_ == "frame":
         if not isinstance(payload.get("frame_id"), str) or not payload["frame_id"]:
             raise MalformedMessage("frame needs a frame_id")
+    elif type_ == "media_state":
+        mic = payload.get("mic")
+        screen = payload.get("screen")
+        if not isinstance(mic, str) or mic not in {"off", "live", "muted"}:
+            raise MalformedMessage("media_state needs mic off, live, or muted")
+        if not isinstance(screen, str) or screen not in {"off", "active", "paused"}:
+            raise MalformedMessage("media_state needs screen off, active, or paused")
+        if "timing" in payload and not isinstance(payload["timing"], bool):
+            raise MalformedMessage("media_state timing must be a boolean")
     elif type_ == "tool_result":
         if not isinstance(payload.get("call_id"), str) or not isinstance(payload.get("ok"), bool):
             raise MalformedMessage("tool_result needs call_id and ok")
+        snapshot_id = payload.get("snapshot_id")
+        if snapshot_id is not None and not (isinstance(snapshot_id, str) and snapshot_id):
+            raise MalformedMessage("tool_result snapshot_id must be a non-empty string")
     return message

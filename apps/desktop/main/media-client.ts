@@ -32,8 +32,8 @@ export const MEDIA_HOST = "127.0.0.1";
 /** How long connecting may take before it counts as failed. */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 5000;
 
-/** Mic audio waiting to be written past this many bytes is dropped instead of queued. */
-export const MAX_QUEUED_AUDIO_BYTES = 64 * 1024;
+/** Mic audio waiting to be written past this many bytes drops the oldest queued chunk. */
+export const MAX_QUEUED_AUDIO_BYTES = 32 * 1024;
 
 const HEADER_SIZE = 5;
 const MAX_TAG_BYTES = 0xffff;
@@ -100,6 +100,13 @@ export class RecordReader {
   }
 }
 
+export interface MediaDropInfo {
+  kind: "audio" | "frame";
+  reason: "backpressure" | "mute" | "pause";
+  count: number;
+  queueDepth: number;
+}
+
 export interface MediaClientEvents {
   /** Model speech for a playable task: 16-bit signed little-endian mono PCM at 24 kHz. */
   audio(taskId: string, pcm: Buffer): void;
@@ -108,6 +115,8 @@ export interface MediaClientEvents {
    * The worker accepts no new media once this happens, so main ends the session.
    */
   lost(): void;
+  /** Unsent audio chunks or pending frames discarded before reaching the socket. */
+  drop?(info: MediaDropInfo): void;
   /** Diagnostic lines: no media, token or message text. */
   log(line: string): void;
 }
@@ -123,6 +132,8 @@ export interface MediaClientOptions {
   events: Partial<MediaClientEvents>;
   /** Defaults to DEFAULT_CONNECT_TIMEOUT_MS. */
   connectTimeoutMs?: number;
+  /** Defaults to MAX_QUEUED_AUDIO_BYTES. */
+  maxQueuedAudioBytes?: number;
 }
 
 type Status = "new" | "connecting" | "open" | "closed";
@@ -131,8 +142,11 @@ export class MediaClient {
   private socket: Socket | null = null;
   private status: Status = "new";
   private frameInFlight = false;
-  /** Mic audio bytes handed to the socket and not yet written. Frames are counted apart. */
-  private audioQueued = 0;
+  private pendingFrame: Buffer | null = null;
+  private audioInFlight = false;
+  /** Unsent AUDIO_IN records waiting behind an active socket write. Frames are counted apart. */
+  private readonly audioQueue: Buffer[] = [];
+  private audioQueuedBytes = 0;
   private readonly reader = new RecordReader();
   /** Records refused or dropped since connect, for diagnostics. */
   readonly dropped = { staleAudio: 0, badAudio: 0, frames: 0, micAudio: 0 };
@@ -141,6 +155,10 @@ export class MediaClient {
 
   get connected(): boolean {
     return this.status === "open";
+  }
+
+  get audioQueueLength(): number {
+    return this.audioQueue.length;
   }
 
   /**
@@ -201,8 +219,9 @@ export class MediaClient {
 
   /**
    * Send one chunk of mic audio: 16-bit signed little-endian mono PCM at 16 kHz.
-   * Returns false, and sends nothing, if the channel is not open, the chunk is
-   * empty, has an odd number of bytes, or too much audio is already queued.
+   * Buffers unsent chunks up to maxQueuedAudioBytes, dropping the oldest queued
+   * chunks under backpressure. Returns false, and sends nothing, if the channel
+   * is not open, the chunk is invalid, or a single record exceeds the queue cap.
    */
   sendAudio(pcm: Buffer): boolean {
     if (!this.connected || !this.socket) return false;
@@ -210,23 +229,78 @@ export class MediaClient {
     if (pcm.length > MAX_BODY) return false;
     // Count only audio, so a large frame being written does not make the mic drop out.
     const record = encodeRecord(RECORD.AUDIO_IN, pcm);
-    if (this.audioQueued + record.length > MAX_QUEUED_AUDIO_BYTES) {
+    const maxBytes = this.options.maxQueuedAudioBytes ?? MAX_QUEUED_AUDIO_BYTES;
+    if (record.length > maxBytes) {
       this.dropped.micAudio++;
+      this.emitDrop({
+        kind: "audio",
+        reason: "backpressure",
+        count: 1,
+        queueDepth: this.audioQueue.length,
+      });
       return false;
     }
-    const socket = this.socket;
-    this.audioQueued += record.length;
-    socket.write(record, () => {
-      if (this.socket === socket) this.audioQueued -= record.length;
-    });
+    let droppedNow = 0;
+    while (this.audioQueue.length > 0 && this.audioQueuedBytes + record.length > maxBytes) {
+      const oldest = this.audioQueue.shift();
+      if (!oldest) break;
+      this.audioQueuedBytes -= oldest.length;
+      droppedNow++;
+    }
+    this.audioQueue.push(record);
+    this.audioQueuedBytes += record.length;
+    if (droppedNow > 0) {
+      this.dropped.micAudio += droppedNow;
+      this.emitDrop({
+        kind: "audio",
+        reason: "backpressure",
+        count: droppedNow,
+        queueDepth: this.audioQueue.length,
+      });
+    }
+    this.pumpAudio();
     return true;
+  }
+
+  /** Drop all unsent queued mic audio (e.g. on mute). Returns discarded chunk count. */
+  clearAudioQueue(): number {
+    return this.drainAudioQueue(true);
+  }
+
+  private pumpAudio(): void {
+    while (this.connected && this.socket && !this.audioInFlight && this.audioQueue.length > 0) {
+      const next = this.audioQueue.shift();
+      if (!next) break;
+      this.audioQueuedBytes -= next.length;
+      this.audioInFlight = true;
+      const socket = this.socket;
+      let deferred = false;
+      socket.write(next, () => {
+        if (this.socket !== socket || !this.connected) return;
+        this.audioInFlight = false;
+        if (deferred) this.pumpAudio();
+      });
+      deferred = true;
+    }
+  }
+
+  private drainAudioQueue(emit: boolean): number {
+    const count = this.audioQueue.length;
+    this.audioQueue.length = 0;
+    this.audioQueuedBytes = 0;
+    if (emit && count > 0) {
+      this.dropped.micAudio += count;
+      this.emitDrop({ kind: "audio", reason: "mute", count, queueDepth: 0 });
+    }
+    return count;
   }
 
   /**
    * Send one desktop frame as JPEG, tagged with its frame ID.
-   * Frames are dropped, not queued: if the previous frame has not been
-   * written yet this returns false. It also returns false if the channel is
-   * not open, the frame ID is empty or too long, or the data is not a JPEG.
+   * Keeps at most one pending latest-frame slot while an earlier frame write
+   * is in flight, replacing any older pending frame. Returns false if the
+   * channel is not open, the frame ID is empty or too long, or the data is
+   * not a JPEG.
    */
   sendFrame(frameId: string, jpeg: Buffer): boolean {
     if (!this.connected || !this.socket) return false;
@@ -235,10 +309,6 @@ export class MediaClient {
     // not a full JPEG check; the worker passes the bytes on as they are.
     if (!Buffer.isBuffer(jpeg) || jpeg.length < 2 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8)
       return false;
-    if (this.frameInFlight) {
-      this.dropped.frames++;
-      return false;
-    }
     let body: Buffer;
     try {
       body = encodeTagged(frameId, jpeg);
@@ -246,10 +316,50 @@ export class MediaClient {
     } catch {
       return false; // frame ID too long
     }
+    const record = encodeRecord(RECORD.FRAME, body);
+    if (this.frameInFlight) {
+      const replaced = this.pendingFrame !== null;
+      this.pendingFrame = record;
+      if (replaced) {
+        this.dropped.frames++;
+        this.emitDrop({
+          kind: "frame",
+          reason: "backpressure",
+          count: 1,
+          queueDepth: 1,
+        });
+      }
+      return true;
+    }
+    this.writeFrame(record);
+    return true;
+  }
+
+  /** Discard any pending frame waiting behind an in-flight write (e.g. on pause). */
+  clearPendingFrame(): boolean {
+    return this.discardPendingFrame(true);
+  }
+
+  private writeFrame(record: Buffer): void {
+    const socket = this.socket;
+    if (!this.connected || !socket) return;
     this.frameInFlight = true;
-    this.socket.write(encodeRecord(RECORD.FRAME, body), () => {
+    socket.write(record, () => {
+      if (this.socket !== socket || !this.connected) return;
       this.frameInFlight = false;
+      const next = this.pendingFrame;
+      this.pendingFrame = null;
+      if (next) this.writeFrame(next);
     });
+  }
+
+  private discardPendingFrame(emit: boolean): boolean {
+    if (!this.pendingFrame) return false;
+    this.pendingFrame = null;
+    if (emit) {
+      this.dropped.frames++;
+      this.emitDrop({ kind: "frame", reason: "pause", count: 1, queueDepth: 0 });
+    }
     return true;
   }
 
@@ -257,13 +367,8 @@ export class MediaClient {
   close(): void {
     if (this.status === "closed") return;
     const wasConnecting = this.status === "connecting";
-    this.status = "closed";
-    this.frameInFlight = false;
-    this.audioQueued = 0;
-    const socket = this.socket;
-    this.socket = null;
     // While connecting, an error settles connect() at once instead of at its timeout.
-    socket?.destroy(wasConnecting ? new Error("closed") : undefined);
+    this.resetChannel(wasConnecting ? new Error("closed") : undefined);
   }
 
   private onData(chunk: Buffer): void {
@@ -296,14 +401,24 @@ export class MediaClient {
 
   private lose(why: string): void {
     if (this.status !== "open") return;
-    this.status = "closed";
-    this.frameInFlight = false;
-    this.audioQueued = 0;
-    const socket = this.socket;
-    this.socket = null;
-    socket?.destroy();
+    this.resetChannel();
     this.log(`media channel lost: ${why}`);
     this.options.events.lost?.();
+  }
+
+  private resetChannel(destroyError?: Error): void {
+    this.status = "closed";
+    this.frameInFlight = false;
+    this.audioInFlight = false;
+    this.drainAudioQueue(false);
+    this.discardPendingFrame(false);
+    const socket = this.socket;
+    this.socket = null;
+    socket?.destroy(destroyError);
+  }
+
+  private emitDrop(info: MediaDropInfo): void {
+    this.options.events.drop?.(info);
   }
 
   private log(line: string): void {

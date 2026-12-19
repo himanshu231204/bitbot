@@ -18,6 +18,9 @@ EventKind = Literal[
     "tool_call",
     "interrupted",
     "turn_complete",
+    "voice_turn",
+    "media_status",
+    "timing",
 ]
 
 
@@ -34,8 +37,18 @@ class LiveEvent:
     args: dict[str, Any] = field(default_factory=dict)
     # Model speech for "audio" events: 16-bit mono PCM at 24 kHz.
     data: bytes = b""
-    # For "tool_call": the newest frame the model had been sent, if known.
+    # For "tool_call" and "timing": the newest/relevant frame ID, if known.
     frame_id: str | None = None
+    turn_seq: int = 0
+    reason: str = ""
+    status_event: str = ""
+    count: int = 0
+    stage: str = ""
+    at_ms: float = 0.0
+    media: str | None = None
+    queue_depth: int | None = None
+    dropped_audio: int | None = None
+    dropped_frames: int | None = None
 
 
 class LiveSession(Protocol):
@@ -47,6 +60,9 @@ class LiveSession(Protocol):
     async def start_turn(self, turn: int, text: str | None) -> None:
         """Begin a user turn. text is None when the turn is spoken audio."""
 
+    async def set_media_state(self, mic: str, screen: str, timing: bool = False) -> None:
+        """Apply authoritative mic, screen, and timing state from desktop."""
+
     async def send_frame(self, frame: dict[str, Any]) -> None:
         """Record the newest screen frame's metadata."""
 
@@ -56,8 +72,13 @@ class LiveSession(Protocol):
     async def send_audio(self, pcm: bytes) -> None:
         """Send microphone audio: 16-bit mono PCM at 16 kHz."""
 
-    async def send_tool_result(self, call_id: str, ok: bool, detail: str) -> None:
-        """Return the desktop's result for a tool call to the model."""
+    async def send_tool_result(
+        self, call_id: str, ok: bool, detail: str, snapshot_id: str | None = None
+    ) -> None:
+        """Return the desktop's result for a tool call to the model.
+
+        snapshot_id is set for read_screen: the snapshot whose refs detail lists.
+        """
 
     async def interrupt(self, turn: int) -> None:
         """Stop work for this turn as quickly as possible."""

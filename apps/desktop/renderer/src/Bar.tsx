@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Mic, MicOff, Play, Power, Send, Square } from "lucide-react";
+import { Mic, MicOff, MonitorOff, Pause, Play, Power, Send, Square } from "lucide-react";
 import {
   MAX_TEXT_LENGTH,
   type BitBotApi,
   type BridgeState,
   type DiagramEvent,
+  type MediaNotice,
   type MicStatus,
-  type ScreenSharing,
+  type ScreenStatus,
   type TranscriptEvent,
 } from "../../shared/ipc";
-import { sharingLine } from "../../shared/sharing";
+import { micSharingLine, screenSharingLine } from "../../shared/sharing";
 import { startCapture } from "./mic/capture";
 import { startPlayback } from "./speech/playback";
 import { addTranscriptEvent, Transcript } from "./transcript";
@@ -32,13 +33,37 @@ const STATUS: Record<BridgeState, string> = {
   error: "Session stopped",
 };
 
+function formatMediaNotice(notice: MediaNotice): string {
+  const count = Number.isFinite(notice.count) && notice.count >= 0 ? Math.trunc(notice.count) : 0;
+  switch (notice.event) {
+    case "reconnecting":
+      return "Reconnecting live session…";
+    case "reconnected":
+      return "Live session reconnected.";
+    case "audio_dropped":
+      return `Dropped ${count} audio chunk${count === 1 ? "" : "s"}`;
+    case "frame_dropped":
+      return `Dropped ${count} screen frame${count === 1 ? "" : "s"}`;
+    case "discontinuity":
+      return notice.reason === "mute"
+        ? "Audio cleared on mute."
+        : notice.reason === "pause"
+          ? "Frames cleared on pause."
+          : notice.reason === "reconnect"
+            ? "Media stream reset after reconnect."
+            : "Media stream reset.";
+    default:
+      return "";
+  }
+}
+
 /**
  * The BitBot bar (docs/m1/ui-spec.md). Start, Stop and typed requests go
  * through the worker bridge (#9). The full transcript view arrives with #14.
  */
 export function Bar() {
   const [state, setState] = useState<BridgeState>("idle");
-  const [sharing, setSharing] = useState<ScreenSharing>(null);
+  const [screenStatus, setScreenStatus] = useState<ScreenStatus>({ state: "off", to: "local" });
   const [notice, setNotice] = useState("");
   const [lastLine, setLastLine] = useState("");
   const [text, setText] = useState("");
@@ -78,10 +103,11 @@ export function Bar() {
         muted.current = value.state === "muted";
         setMic(value);
       }),
-      window.bitbot.onScreenSharing((value) => {
+      window.bitbot.onScreenStatus((value) => {
         sharingUpdated = true;
-        setSharing(value);
+        setScreenStatus(value);
       }),
+      window.bitbot.onMediaNotice((event) => setNotice(formatMediaNotice(event))),
       window.bitbot.onTranscript((e) => {
         setTranscriptEvents((current) => addTranscriptEvent(current, e));
         if (e.role === "model" && e.final) setLastLine(e.text);
@@ -104,9 +130,9 @@ export function Bar() {
       .then(setState)
       .catch(() => {});
     window.bitbot
-      .screenSharing()
+      .screenStatus()
       .then((value) => {
-        if (!sharingUpdated) setSharing(value);
+        if (!sharingUpdated) setScreenStatus(value);
       })
       .catch(() => {});
     window.bitbot
@@ -137,7 +163,9 @@ export function Bar() {
 
   useEffect(() => {
     if (!inSession) return;
-    const playback = startPlayback();
+    const playback = startPlayback({
+      onFlushed: () => window.bitbot.playbackFlushed(),
+    });
     // Main sends no "speech ended" event, so estimate when the queued audio
     // runs out: 24 kHz 16-bit mono is 48 bytes per millisecond.
     let speakingUntil = 0;
@@ -212,7 +240,21 @@ export function Bar() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleMute]);
 
-  const line = sharingLine(sharing, mic);
+  const screenOff = screenStatus.state === "off";
+  const screenPaused = screenStatus.state === "paused";
+  const toggleScreenPause = () => {
+    if (screenOff) return;
+    const nextPaused = screenStatus.state === "active";
+    window.bitbot
+      .setScreenPaused(nextPaused)
+      .catch(() =>
+        setNotice(
+          nextPaused
+            ? "Screen sharing could not be paused."
+            : "Screen sharing could not be resumed.",
+        ),
+      );
+  };
 
   const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
 
@@ -258,16 +300,45 @@ export function Bar() {
         </p>
       </header>
 
-      {line && (
-        <p role="status" className="text-sm text-primary">
-          {line}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        <p
+          id="screen-status"
+          role="status"
+          className={screenStatus.state === "active" ? "text-primary" : "text-muted-foreground"}
+        >
+          {screenSharingLine(screenStatus)}
         </p>
-      )}
+        <p
+          id="mic-status"
+          role="status"
+          className={mic.state === "live" ? "text-primary" : "text-muted-foreground"}
+        >
+          {micSharingLine(mic)}
+        </p>
+      </div>
 
-      <div role="toolbar" aria-label="Session controls" className="flex gap-2">
+      <div role="toolbar" aria-label="Session controls" className="flex flex-wrap gap-2">
         <Button id="session" size="sm" onClick={toggleSession}>
           {inSession ? <Power /> : <Play />}
           {inSession ? "End session" : "Start session"}
+        </Button>
+        <Button
+          id="share"
+          size="sm"
+          variant="outline"
+          aria-pressed={screenPaused}
+          disabled={screenOff}
+          title={
+            screenOff
+              ? "Screen sharing is off"
+              : screenPaused
+                ? "Resume screen sharing"
+                : "Pause screen sharing"
+          }
+          onClick={toggleScreenPause}
+        >
+          {screenOff ? <MonitorOff /> : screenPaused ? <Play /> : <Pause />}
+          {screenOff ? "Screen off" : screenPaused ? "Resume sharing" : "Pause sharing"}
         </Button>
         <Button
           id="mute"
