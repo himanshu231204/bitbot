@@ -63,12 +63,13 @@ function formatMediaNotice(notice: MediaNotice): string {
  * The BitBot bar (docs/m1/ui-spec.md). Start, Stop and typed requests go
  * through the worker bridge (#9). The full transcript view arrives with #14.
  */
-/** The one-line cost estimate. It always says "estimate" and when the rates were checked. */
+/** Show the limitations of the estimate, even when a session has missing usage. */
 function formatCost(cost: CostStatus): string {
+  const limit =
+    cost.limitUsd === null ? "" : ` · estimate limit ${formatUsd(cost.limitUsd)} (not a billing cap)`;
   if (cost.tracking === "unavailable" || cost.estimatedUsd === null)
-    return "Cost not available: the provider has not reported usage.";
-  const limit = cost.limitUsd === null ? "" : ` · limit ${formatUsd(cost.limitUsd)}`;
-  return `Estimated cost ${formatUsd(cost.estimatedUsd)}${limit} · rates checked ${cost.ratesCheckedOn}`;
+    return `Cost estimate not available: missing usage reports. Charges may continue.${limit}`;
+  return `Estimated cost ${formatUsd(cost.estimatedUsd)}${limit} · reference rates checked ${cost.ratesCheckedOn} (not verified for this model)`;
 }
 
 export function Bar() {

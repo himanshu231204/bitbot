@@ -1557,7 +1557,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipIf(gemini_live is None, "google-adk is not installed")
 class GeminiUsageTest(unittest.TestCase):
-    """usage_metadata is cumulative per connection; the worker reports deltas."""
+    """Synthetic cumulative-per-connection metadata exercises delta estimation."""
 
     def make(self):
         return GeminiLiveSession("test-model", runner_factory=lambda: None)

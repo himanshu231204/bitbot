@@ -510,6 +510,7 @@ test("the bar shows a running cost estimate labelled as an estimate, with the ra
   expect(line.textContent).toContain("$1.23");
   expect(line.textContent?.toLowerCase()).toContain("estimate");
   expect(line.textContent).toContain("2026-12-19");
+  expect(line.textContent).toMatch(/not verified for this model/i);
 });
 
 test("a spend under one cent says so instead of showing $0.00", async () => {
@@ -523,14 +524,20 @@ test("the limit is shown beside the estimate", async () => {
   render(<Bar />);
   await actState("listening");
   await actCost(cost({ estimatedUsd: 0.5, limitUsd: 2 }));
-  expect(screen.getByTestId("cost").textContent).toContain("limit $2.00");
+  expect(screen.getByTestId("cost").textContent).toContain("estimate limit $2.00");
+  expect(screen.getByTestId("cost").textContent).toMatch(/not a billing cap/i);
 });
 
-test("when usage is unavailable the bar says the cost is not being tracked", async () => {
+test("when a later usage report is missing the bar warns the estimate is unavailable", async () => {
   render(<Bar />);
   await actState("listening");
-  await actCost(cost({ estimatedUsd: null, tracking: "unavailable" }));
-  expect(screen.getByTestId("cost").textContent?.toLowerCase()).toContain("not available");
+  await actCost(cost({ limitUsd: 2 }));
+  await actCost(cost({ estimatedUsd: null, tracking: "unavailable", limitUsd: 2 }));
+  const line = screen.getByTestId("cost");
+  expect(line.textContent).toMatch(/not available/i);
+  expect(line.textContent).toMatch(/missing usage/i);
+  expect(line.textContent).toContain("estimate limit $2.00");
+  expect(line.textContent).toMatch(/not a billing cap/i);
 });
 
 test("no cost line before a session reports anything", async () => {

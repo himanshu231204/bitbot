@@ -97,11 +97,16 @@ test("no limit means no enforcement", () => {
   assert.equal(m.status.limitUsd, null);
 });
 
-test("a task that finishes with no usage marks the cost unavailable; later usage recovers it", () => {
+test("a task that finishes with no usage marks the session estimate unavailable until reset", () => {
   const { m } = meter();
   m.taskCompleted();
   assert.equal(m.status.tracking, "unavailable");
   assert.equal(m.status.estimatedUsd, null);
+  m.addUsage(10, 10);
+  assert.equal(m.status.inputTokens, 10, "later usage still counts");
+  assert.equal(m.status.tracking, "unavailable", "later usage cannot establish complete coverage");
+  assert.equal(m.status.estimatedUsd, null);
+  m.reset();
   m.addUsage(10, 10);
   assert.equal(m.status.tracking, "tracking");
   assert.ok(m.status.estimatedUsd > 0);
@@ -112,6 +117,29 @@ test("a task that finishes after usage keeps tracking", () => {
   m.addUsage(10, 10);
   m.taskCompleted();
   assert.equal(m.status.tracking, "tracking");
+});
+
+test("a later task that completes without new usage invalidates a previously tracked session estimate", () => {
+  const { m, changes } = meter();
+  m.addUsage(10, 10);
+  m.taskCompleted();
+  m.addUsage(5, 5);
+  m.taskCompleted();
+  assert.equal(m.status.tracking, "tracking");
+  m.taskCompleted();
+  assert.equal(m.status.tracking, "unavailable");
+  assert.equal(m.status.estimatedUsd, null);
+  assert.equal(m.status.inputTokens, 15);
+  assert.equal(changes.at(-1).tracking, "unavailable");
+});
+
+test("the estimate limit still fires on known tokens when usage was missing", () => {
+  const { m, limits } = meter(3);
+  m.taskCompleted();
+  m.addUsage(1_000_000, 0);
+  assert.equal(m.status.tracking, "unavailable");
+  assert.equal(m.status.limitReached, true);
+  assert.equal(limits.length, 1);
 });
 
 test("reset starts a new session at zero and re-arms the limit", () => {
@@ -133,12 +161,18 @@ test("usage after the limit is reached still counts", () => {
   assert.equal(m.status.estimatedUsd, 6);
 });
 
-test("parseSpendLimit accepts a positive number and rejects the rest", () => {
+test("only an unset spend limit means no limit in live mode", () => {
+  assert.equal(parseSpendLimit(undefined), null);
   assert.equal(parseSpendLimit("2.5"), 2.5);
   assert.equal(parseSpendLimit(" 10 "), 10);
-  for (const bad of [undefined, "", "0", "-1", "abc", "NaN", "Infinity", "1e999"]) {
-    assert.equal(parseSpendLimit(bad), null, String(bad));
+  for (const bad of ["", " ", "0", "-1", "abc", "NaN", "Infinity", "1e999", "0x10", "0b10"]) {
+    assert.throws(() => parseSpendLimit(bad), /BITBOT_SESSION_LIMIT_USD/, String(bad));
   }
+});
+
+test("fake sessions do not apply a provider spend limit", () => {
+  assert.equal(parseSpendLimit("2.5", false), null);
+  assert.equal(parseSpendLimit("invalid", false), null);
 });
 
 test("formatUsd shows cents, and says so when the spend is below a cent", () => {

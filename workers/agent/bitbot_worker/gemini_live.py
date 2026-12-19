@@ -201,7 +201,8 @@ class GeminiLiveSession:
         self._session_id: str | None = None
         self._types = None  # google.genai.types
         self._stream_gen = 0
-        # Last cumulative usage_metadata totals seen on the current connection.
+        # Last usage_metadata totals seen on the current connection. We assume
+        # these are cumulative; confirm against the real pinned ADK/model.
         self._usage_seen = (0, 0)
         self._stream_open_lock = asyncio.Lock()
         self._closed = False
@@ -1189,11 +1190,15 @@ class GeminiLiveSession:
                 self._reconnect_owner = None
 
     def reset_usage_baseline(self) -> None:
-        """A new connection reports totals from zero; keep what was already counted."""
+        """Assume new-connection totals start at zero; keep the prior estimate."""
         self._usage_seen = (0, 0)
 
     def _usage_events(self, event: Any) -> list[LiveEvent]:
-        """Turn the provider's cumulative token totals into new-token deltas."""
+        """Estimate deltas assuming connection-cumulative provider totals.
+
+        Counter scope, resets on resumption, and handling of thinking tokens
+        must be verified with the real pinned ADK/model before billing reliance.
+        """
         meta = getattr(event, "usage_metadata", None)
         if meta is None:
             return []
@@ -1203,9 +1208,9 @@ class GeminiLiveSession:
             return []
         thoughts = getattr(meta, "thoughts_token_count", None)
         if isinstance(thoughts, int):
-            total_out += thoughts  # thinking tokens are billed as output
+            total_out += thoughts  # estimate thinking tokens as output
         seen_in, seen_out = self._usage_seen
-        # A total that went down means a fresh connection; count it from zero.
+        # A decrease is treated as a counter reset for this estimate.
         if total_in < seen_in or total_out < seen_out:
             seen_in = seen_out = 0
         self._usage_seen = (total_in, total_out)

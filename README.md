@@ -45,7 +45,7 @@ python -m pip install -r workers/agent/requirements-live.txt -r workers/agent/re
 npm test
 ```
 
-[QUICKSTART.md](QUICKSTART.md) has the full steps for Windows, macOS and Linux, including the demo where the worker turns a Hinglish request into a diagram.
+[QUICKSTART.md](QUICKSTART.md) has the full steps for Windows, macOS and Linux, including the demo where the worker turns a Hinglish request into a diagram. Gemini Live's optional [estimate-based session limit](QUICKSTART.md#5-try-gemini-live-optional-experimental) is not a provider billing cap.
 
 ## Contribute in 10 minutes
 
