@@ -32,6 +32,8 @@
     if (command.kind === "clear") {
       generation = command.generation;
       hide();
+      // A cleared marker is gone; the next one must not start from its stale target.
+      previous = null;
       return;
     }
     if (command.kind !== "show" || command.generation <= generation) return;

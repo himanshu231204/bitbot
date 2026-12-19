@@ -15,6 +15,10 @@ import type { PaintCommand, PointerDisplay, PointerResult } from "./pointer-type
 const PAINT = "pointer:paint";
 const PAINTED = "pointer:painted";
 const PAINT_TIMEOUT_MS = 500;
+// A cold window load (renderer process + loadFile) is bounded separately from paint.
+const READY_TIMEOUT_MS = 2000;
+// Native bounds on scaled secondary displays can round by one DIP.
+const BOUNDS_TOLERANCE_DIP = 1;
 type ShowCommand = Extract<PaintCommand, { kind: "show" }>;
 type Failure = Extract<PointerResult, { ok: false }>["reason"];
 
@@ -27,6 +31,8 @@ interface Options {
   createWindow(options: BrowserWindowConstructorOptions): BrowserWindow;
   ipc: Pick<IpcMain, "on" | "removeListener">;
   clock?: Clock;
+  /** Called (asynchronously) when a display's overlay fails closed; call rebuild to recover. */
+  onUnavailable?(displayId: string): void;
 }
 interface Entry {
   display: PointerDisplay;
@@ -127,6 +133,10 @@ export class PointerOverlay {
     try {
       window.setContentProtection(true);
       window.setIgnoreMouseEvents(true);
+      // Windows shrinks a new window to the work area, leaving the taskbar strip
+      // uncovered. Size it to the whole display before loading; validWindow still
+      // rejects it if the platform refuses.
+      window.setContentBounds({ ...display.dip });
       // A previously painted surface must not flash while Chromium prepares the next marker.
       window.setOpacity(0);
       if (!window.isContentProtected() || window.getOpacity() !== 0) {
@@ -189,15 +199,17 @@ export class PointerOverlay {
     try {
       const actual = window.getContentBounds();
       const expected = display.dip;
+      const near = (a: number, b: number) =>
+        Number.isFinite(a) && Math.abs(a - b) <= BOUNDS_TOLERANCE_DIP;
       return (
         window.isContentProtected() &&
         !window.isFocused() &&
         window.webContents.getURL() === pageUrl &&
         window.webContents.getZoomFactor() === 1 &&
-        actual.x === expected.x &&
-        actual.y === expected.y &&
-        actual.width === expected.width &&
-        actual.height === expected.height
+        near(actual.x, expected.x) &&
+        near(actual.y, expected.y) &&
+        near(actual.width, expected.width) &&
+        near(actual.height, expected.height)
       );
     } catch {
       return false;
@@ -208,6 +220,16 @@ export class PointerOverlay {
     if (entry.failed) return;
     entry.failed = true;
     if (this.active?.entry === entry) this.endActive("unavailable");
+    const notify = this.options.onUnavailable;
+    // Only a window that loaded and then failed is reported. A failure while creating
+    // (e.g. no content protection) would fail again on rebuild, so reporting it could loop.
+    if (notify && entry.loaded) {
+      const id = entry.display.id;
+      // Deferred so the owner's rebuild never re-enters this manager mid-operation.
+      queueMicrotask(() => {
+        if (!this.disposed && this.entries.get(id) === entry) notify(id);
+      });
+    }
     // Keep the failed entry as unavailable until an explicit rebuild.
     if (!entry.window.isDestroyed()) {
       try {
@@ -258,16 +280,20 @@ export class PointerOverlay {
         resolve,
         dispatched: false,
         settled: false,
-        deadline: this.clock.now() + PAINT_TIMEOUT_MS,
+        deadline: this.clock.now() + READY_TIMEOUT_MS,
         abort: () => {
           if (this.active === active) this.endActive("superseded");
         },
       };
       this.active = active;
       signal.addEventListener("abort", active.abort, { once: true });
-      active.timeout = this.clock.setTimeout(() => {
-        if (this.active === active) this.endActive("timeout");
-      }, PAINT_TIMEOUT_MS);
+      const arm = (ms: number) => {
+        if (active.timeout !== undefined) this.clock.clearTimeout(active.timeout);
+        active.timeout = this.clock.setTimeout(() => {
+          if (this.active === active) this.endActive("timeout");
+        }, ms);
+      };
+      arm(READY_TIMEOUT_MS);
       if (signal.aborted) {
         this.endActive("superseded");
         return;
@@ -284,6 +310,9 @@ export class PointerOverlay {
             if (this.active === active) this.endActive("unavailable");
             return;
           }
+          // The paint window starts once the renderer is ready, not at the request.
+          active.deadline = this.clock.now() + PAINT_TIMEOUT_MS;
+          arm(PAINT_TIMEOUT_MS);
           try {
             entry.window.setOpacity(0);
             if (entry.window.getOpacity() !== 0) {
