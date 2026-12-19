@@ -7,9 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
-const { screenSharingLine, micSharingLine } = require(
-  join(app, "dist/shared/sharing.js"),
-);
+const { screenSharingLine, micSharingLine } = require(join(app, "dist/shared/sharing.js"));
 
 test("screenSharingLine covers active, paused and off for gemini and local", () => {
   const cases = [

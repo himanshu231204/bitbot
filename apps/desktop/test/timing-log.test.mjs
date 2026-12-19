@@ -168,7 +168,10 @@ test("writes sanitized meta and allowlisted event lines without private extras",
     );
   }
 
-  const lines = raw.trim().split("\n").map((line) => JSON.parse(line));
+  const lines = raw
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
   assert.equal(lines.length, 5);
 
   const [metaLine, ev1, ev2, ev3, ev4] = lines;
