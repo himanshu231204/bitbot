@@ -17,7 +17,8 @@ export class ConnectorHost {
   #connectors = new Map();
   #down = false;
 
-  constructor({ credentials, authorize, timeoutMs = 30000, createTransport } = {}) {
+  constructor({ credentials, authorize, timeoutMs = 30000, createTransport, sleep } = {}) {
+    this.sleep = sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.credentials = credentials;
     this.authorize = authorize;
     this.timeoutMs = timeoutMs;
@@ -87,7 +88,8 @@ export class ConnectorHost {
     return tool.annotations?.readOnlyHint === true ? "read" : "write";
   }
 
-  async callTool(qualified, args = {}, { signal } = {}) {
+  /** Checks enabled tool, permission, credential and approval. Returns what the send step needs. */
+  async #prepare(qualified, args) {
     if (this.#down) throw new HostError("tool_disabled", "host is shut down");
     const i = qualified.indexOf(SEP);
     const c = i > 0 ? this.#connectors.get(qualified.slice(0, i)) : undefined;
@@ -101,7 +103,50 @@ export class ConnectorHost {
       const allowed = await this.authorize({ connector: c.manifest.name, tool: tool.name, permission, args });
       if (!allowed) throw new HostError("permission_denied", "the action was not approved");
     }
+    return { c, tool, permission };
+  }
+
+  #send({ c, tool }, args, signal) {
+    if (this.#down) return Promise.reject(new HostError("cancelled", "host is shut down"));
     return c.transport.request("tools/call", { name: tool.name, arguments: args }, { signal, timeoutMs: this.timeoutMs });
+  }
+
+  /** One attempt, no retry. */
+  async callTool(qualified, args = {}, { signal } = {}) {
+    return this.#send(await this.#prepare(qualified, args), args, signal);
+  }
+
+  /**
+   * Calls with the retry rules for connectors. Approval is asked once.
+   * - auth_revoked is never retried.
+   * - rate_limited is retried after the provider's retry-after (the request was refused).
+   * - A read that times out or loses its connection is retried.
+   * - A write that times out or loses its connection is uncertain: with no
+   *   `reconcile` hook it fails as outcome_unknown and is not resent. With one,
+   *   reconcile({connector, tool, args}) -> {status: "done" | "not_done" | "unknown"}
+   *   runs first; only "not_done" allows a resend.
+   */
+  async callToolSafely(qualified, args = {}, { signal, maxAttempts = 3, reconcile } = {}) {
+    const ctx = await this.#prepare(qualified, args);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.#send(ctx, args, signal);
+      } catch (e) {
+        if (!(e instanceof HostError) || attempt >= maxAttempts) throw e;
+        if (e.code === "rate_limited") {
+          await this.sleep(e.retryAfterMs ?? 1000 * 2 ** (attempt - 1));
+        } else if (e.code === "timeout" || e.code === "transport_error") {
+          if (ctx.permission !== "read") {
+            const unknown = new HostError("outcome_unknown", `could not confirm whether ${ctx.tool.name} was applied`, { cause: e });
+            if (!reconcile) throw unknown;
+            const r = await reconcile({ connector: ctx.c.manifest.name, tool: ctx.tool.name, args });
+            if (r.status === "done") return { reconciled: true, content: [] };
+            if (r.status !== "not_done") throw unknown;
+          }
+        } else throw e;
+        if (signal?.aborted) throw new HostError("cancelled", "call was cancelled");
+      }
+    }
   }
 
   /** Rejects pending calls, stops local servers, closes remote sessions. Safe to call twice. */
