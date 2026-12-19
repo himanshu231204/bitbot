@@ -863,3 +863,21 @@ test("the worker environment is read when a worker starts", async () => {
   await until(() => bridge.state === "listening");
   assert.equal(calls, 1);
 });
+
+test("diagnostics redact the worker's original keys even after the next key is selected", async () => {
+  let selected = "synthetic-old-key";
+  const { bridge, seen, until } = await started("secret-diagnostic", {
+    env: () => ({
+      ...process.env,
+      GEMINI_API_KEY: selected,
+      GOOGLE_API_KEY: "synthetic-google-key",
+    }),
+  });
+  selected = "synthetic-new-key";
+  bridge.sendText("diagnostic request");
+  await until(() => seen.logs.some((line) => line.startsWith("worker: credentials: ")));
+  assert.equal(
+    seen.logs.find((line) => line.startsWith("worker: credentials: ")),
+    "worker: credentials: [redacted] [redacted]",
+  );
+});

@@ -23,6 +23,34 @@ export interface Cipher {
   decrypt(blob: Buffer): string;
 }
 
+type SafeStorage = Pick<
+  Electron.SafeStorage,
+  "isEncryptionAvailable" | "getSelectedStorageBackend" | "encryptString" | "decryptString"
+>;
+
+/** Require actual OS-backed encryption; Electron on Linux may use a well-known password. */
+export function safeStorageCipher(storage: SafeStorage, platform = process.platform): Cipher {
+  return {
+    isAvailable: () => {
+      try {
+        if (!storage.isEncryptionAvailable()) return false;
+        if (platform !== "linux") return true;
+        const backend = storage.getSelectedStorageBackend();
+        return (
+          backend === "gnome_libsecret" ||
+          backend === "kwallet" ||
+          backend === "kwallet5" ||
+          backend === "kwallet6"
+        );
+      } catch {
+        return false;
+      }
+    },
+    encrypt: (plain) => storage.encryptString(plain),
+    decrypt: (blob) => storage.decryptString(blob),
+  };
+}
+
 export type SetResult = { ok: true } | { ok: false; reason: string };
 export type CheckResult = { ok: true; key: string } | { ok: false; reason: string };
 
@@ -96,6 +124,7 @@ export function redactSecrets(
   secrets: readonly (string | null | undefined)[],
 ): string {
   let out = line;
-  for (const s of secrets) if (s) out = out.split(s).join("[redacted]");
+  const values = secrets.filter((s): s is string => Boolean(s)).sort((a, b) => b.length - a.length);
+  for (const s of values) out = out.split(s).join("[redacted]");
   return out.replace(KEY_SHAPE, "[redacted]");
 }

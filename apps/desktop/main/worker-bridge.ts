@@ -13,6 +13,8 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createInterface } from "node:readline";
 
+import { redactSecrets } from "./key-store";
+import { workerApiKeys } from "./worker-config";
 import type { FrameMetadata } from "./desktop-capture";
 import type { TimingLog, TimingRecordInput, TimingStage } from "./timing-log";
 import {
@@ -117,6 +119,7 @@ const FROM_WORKER = new Set([
 
 export class WorkerBridge {
   private child: ChildProcess | null = null;
+  private workerSecrets: (string | undefined)[] = [];
   private stateValue: BridgeState = "idle";
   private active: string | null = null;
   /** The task that last completed, whose speech may still be arriving; cleared by Stop or a new task. */
@@ -186,9 +189,15 @@ export class WorkerBridge {
     Object.assign(this.dropped, { malformed: 0, invalid: 0, stale: 0 });
     this.setState("starting");
     const spawn = this.options.spawn ?? nodeSpawn;
+    const env = typeof this.options.env === "function" ? this.options.env() : this.options.env;
+    // The key may be replaced or removed in Settings while this worker is still running.
+    // Keep its exact spawn-time values for diagnostics (including late stderr).
+    const secrets = workerApiKeys(env ?? process.env);
+    this.workerSecrets = secrets;
+    const logWorker = (line: string) => this.options.events.log?.(redactSecrets(line, secrets));
     const child = spawn(this.options.command, this.options.args, {
       cwd: this.options.cwd,
-      env: typeof this.options.env === "function" ? this.options.env() : this.options.env,
+      env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -199,12 +208,12 @@ export class WorkerBridge {
     createInterface({ input: child.stdout! }).on("line", (line) => {
       if (this.child === child) this.onLine(line);
     });
-    createInterface({ input: child.stderr! }).on("line", (line) => this.log(`worker: ${line}`));
+    createInterface({ input: child.stderr! }).on("line", (line) => logWorker(`worker: ${line}`));
     child.stdin!.on("error", () => {
       // The worker is gone; the close handler reports it.
     });
     child.once("error", (err) => {
-      this.log(`worker could not start: ${err.message}`);
+      logWorker(`worker could not start: ${err.message}`);
       this.fail(
         "session_failed",
         "The worker could not start. Check the Python setup, then start a new session.",
@@ -213,6 +222,7 @@ export class WorkerBridge {
     child.once("close", (code, signal) => {
       if (this.child !== child) return; // Shutdown gave up on it; a newer session may be running.
       this.child = null;
+      this.workerSecrets = [];
       if (this.stopping) {
         // Expected exit (shutdown, or fail() ending the worker). A failed session
         // stays in "error" until the user starts again; otherwise go idle.
@@ -349,7 +359,10 @@ export class WorkerBridge {
         // Never let quitting hang on a worker that survives the first kill.
         this.log("worker survived the kill; force-killing it");
         child.kill("SIGKILL");
-        if (this.child === child) this.child = null;
+        if (this.child === child) {
+          this.child = null;
+          this.workerSecrets = [];
+        }
       }
     }
     // Only end this worker's session; never reset a session that replaced it.
@@ -637,7 +650,7 @@ export class WorkerBridge {
   }
 
   private log(line: string): void {
-    this.options.events.log?.(line);
+    this.options.events.log?.(redactSecrets(line, this.workerSecrets));
   }
 }
 

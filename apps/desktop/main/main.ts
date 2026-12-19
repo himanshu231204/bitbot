@@ -43,7 +43,7 @@ import {
   type SetApiKeyResult,
   type SpeechAudioEvent,
 } from "../shared/ipc";
-import { KeyStore, redactSecrets } from "./key-store";
+import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
 import { consentPrompt, type Consent } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { MediaClient } from "./media-client";
@@ -557,7 +557,7 @@ function createBridge(
     command,
     args,
     cwd,
-    env: () => workerEnv(process.env, keyStore?.get() ?? null),
+    env: () => workerEnv(process.env, GEMINI ? (keyStore?.get() ?? null) : null),
     failureHint: GEMINI ? KEY_REJECTED_HINT : undefined,
     contracts: validators,
     requireMedia: shareTarget !== null || GEMINI,
@@ -780,11 +780,10 @@ if (handleSquirrelEvent(() => app.quit())) {
         window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
       }
     });
-    keyStore = new KeyStore(path.join(app.getPath("userData"), "gemini-key.bin"), {
-      isAvailable: () => safeStorage.isEncryptionAvailable(),
-      encrypt: (plain) => safeStorage.encryptString(plain),
-      decrypt: (blob) => safeStorage.decryptString(blob),
-    });
+    keyStore = new KeyStore(
+      path.join(app.getPath("userData"), "gemini-key.bin"),
+      safeStorageCipher(safeStorage),
+    );
     const timingLog = createTimingLog();
     hardenSession(() => window, mic);
     const bar = (window = createBar());

@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
-const { KeyStore, checkApiKey, redactSecrets } = require(join(app, "dist/main/key-store.js"));
+const { KeyStore, checkApiKey, redactSecrets, safeStorageCipher } = require(
+  join(app, "dist/main/key-store.js"),
+);
 const { workerEnv } = require(join(app, "dist/main/worker-config.js"));
 
 const FAKE_KEY = "AIzaFAKEKEYFORTESTS0123456789abcdefg";
@@ -65,6 +67,85 @@ test("nothing is stored when the OS store is unavailable", () => {
   assert.equal(ks.get(), null);
 });
 
+test("Linux rejects an insecure or unknown storage backend, including existing saved blobs", () => {
+  for (const backend of ["basic_text", "unknown"]) {
+    const { dir, ks } = store();
+    assert.deepEqual(ks.set(FAKE_KEY), { ok: true });
+    const file = join(dir, "gemini-key.bin");
+    const original = readFileSync(file);
+    const cipher = fakeCipher();
+    const insecure = new KeyStore(
+      file,
+      safeStorageCipher(
+        {
+          isEncryptionAvailable: () => true,
+          getSelectedStorageBackend: () => backend,
+          encryptString: cipher.encrypt,
+          decryptString: cipher.decrypt,
+        },
+        "linux",
+      ),
+    );
+    assert.equal(insecure.get(), null);
+    const result = insecure.set(FAKE_KEY + "2");
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /secure storage/i);
+    assert.deepEqual(readFileSync(file), original);
+    assert.deepEqual(readdirSync(dir), ["gemini-key.bin"]);
+  }
+});
+
+test("OS storage failures report unavailable rather than saving a key", () => {
+  const cipher = fakeCipher();
+  const storage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => {
+      throw new Error("backend unavailable");
+    },
+    encryptString: cipher.encrypt,
+    decryptString: cipher.decrypt,
+  };
+  const { dir, ks } = store(safeStorageCipher(storage, "linux"));
+  assert.equal(ks.set(FAKE_KEY).ok, false);
+  assert.equal(ks.get(), null);
+  assert.deepEqual(readdirSync(dir), []);
+  storage.isEncryptionAvailable = () => {
+    throw new Error("encryption unavailable");
+  };
+  assert.equal(ks.set(FAKE_KEY).ok, false);
+  assert.equal(ks.get(), null);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test("secure Linux backends and Windows/macOS can still save and read the key", () => {
+  for (const [platform, backend] of [
+    ["linux", "gnome_libsecret"],
+    ["linux", "kwallet"],
+    ["linux", "kwallet5"],
+    ["linux", "kwallet6"],
+    ["win32", null],
+    ["darwin", null],
+  ]) {
+    const cipher = fakeCipher();
+    const { ks } = store(
+      safeStorageCipher(
+        {
+          isEncryptionAvailable: () => true,
+          getSelectedStorageBackend: () => {
+            if (!backend) throw new Error("Linux-specific method must not be called");
+            return backend;
+          },
+          encryptString: cipher.encrypt,
+          decryptString: cipher.decrypt,
+        },
+        platform,
+      ),
+    );
+    assert.deepEqual(ks.set(FAKE_KEY), { ok: true });
+    assert.equal(ks.get(), FAKE_KEY);
+  }
+});
+
 test("a corrupt or foreign file reads as no key", () => {
   const { dir, ks } = store();
   writeFileSync(join(dir, "gemini-key.bin"), "garbage");
@@ -94,15 +175,57 @@ test("redactSecrets removes the key and key-shaped strings from log lines", () =
   assert.ok(!out.includes("AIzaSyAAAA"));
   assert.match(out, /\[redacted\]/);
   assert.equal(redactSecrets("nothing here", [FAKE_KEY]), "nothing here");
+  assert.equal(
+    redactSecrets("synthetic-key and synthetic-key-long", ["synthetic-key", "synthetic-key-long"]),
+    "[redacted] and [redacted]",
+  );
 });
 
-test("workerEnv hands the key to the worker environment only", () => {
-  const env = workerEnv({ PATH: "/bin", GEMINI_API_KEY: "from-shell" }, FAKE_KEY);
+test("workerEnv hands the saved key to Gemini workers only", () => {
+  const live = {
+    BITBOT_SESSION: "gemini_live",
+    PATH: "/bin",
+    GEMINI_API_KEY: "from-shell",
+    Gemini_Api_Key: "case-variant-gemini-shell",
+    google_api_key: "case-variant-google-shell",
+  };
+  const env = workerEnv(live, FAKE_KEY);
   assert.equal(env.GEMINI_API_KEY, FAKE_KEY);
   assert.equal(env.GOOGLE_API_KEY, FAKE_KEY);
+  assert.equal(env.Gemini_Api_Key, undefined);
+  assert.equal(env.google_api_key, undefined);
   // Without a stored key the developer's shell variable still works.
-  assert.equal(workerEnv({ GEMINI_API_KEY: "from-shell" }).GEMINI_API_KEY, "from-shell");
-  assert.equal(workerEnv({ PATH: "/bin" }, null).GEMINI_API_KEY, undefined);
+  assert.equal(workerEnv(live).GEMINI_API_KEY, "from-shell");
+  assert.equal(
+    workerEnv({ ...live, GEMINI_API_KEY: undefined, GOOGLE_API_KEY: "google-shell" })
+      .GOOGLE_API_KEY,
+    "google-shell",
+  );
+  assert.equal(workerEnv({ BITBOT_SESSION: "gemini_live" }, null).GEMINI_API_KEY, undefined);
+  assert.equal(live.GEMINI_API_KEY, "from-shell");
+});
+
+test("default and fake workers inherit neither API key variable, even if a key is saved", () => {
+  for (const session of [undefined, "fake", "invalid"]) {
+    for (const saved of [null, FAKE_KEY]) {
+      const parent = {
+        BITBOT_SESSION: session,
+        GEMINI_API_KEY: "from-shell",
+        GOOGLE_API_KEY: "from-google-shell",
+        Gemini_Api_Key: "case-variant-gemini-shell",
+        google_api_key: "case-variant-google-shell",
+        PATH: "/bin",
+      };
+      const env = workerEnv(parent, saved);
+      assert.equal(env.GEMINI_API_KEY, undefined);
+      assert.equal(env.GOOGLE_API_KEY, undefined);
+      assert.equal(env.Gemini_Api_Key, undefined);
+      assert.equal(env.google_api_key, undefined);
+      assert.equal(env.PATH, "/bin");
+      assert.equal(parent.GEMINI_API_KEY, "from-shell");
+      assert.equal(parent.GOOGLE_API_KEY, "from-google-shell");
+    }
+  }
 });
 
 test("the renderer API can save or remove a key but has no way to read it", () => {
