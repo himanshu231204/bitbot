@@ -130,9 +130,10 @@ test("abort cancels a pending call", async () => {
 });
 
 test("a call that never answers times out", async () => {
-  make({ timeoutMs: 50 });
+  make();
   host.register(manifest());
   await host.connect("mock");
+  host.timeoutMs = 50; // after connect: starting node can take longer than this on slow runners
   assert.equal(await code(host.callTool("mock__hang", {})), "timeout");
 });
 
