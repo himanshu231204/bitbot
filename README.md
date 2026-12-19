@@ -92,7 +92,7 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 | [apps/desktop/overlay](./apps/desktop/overlay/README.md) | Click-through pointer, annotation and action-ring overlay |
 | [workers/agent](./workers/agent/README.md) | ADK and the Gemini Live session |
 | [packages/contracts](./packages/contracts/README.md) | Shared message, diagram and connector manifest schemas ([draft v0](./packages/contracts/schema/README.md)) |
-| [packages/integrations](./packages/integrations/README.md) | Windows, browser and connector adapters |
+| [packages/integrations](./packages/integrations/README.md) | Windows, browser and connector adapters; MCP host with locally reviewed per-tool permissions |
 | [tests](./tests/README.md) | Fixtures and end-to-end validation |
 | [assets](./assets/README.md) | Mascot and desktop artwork |
 

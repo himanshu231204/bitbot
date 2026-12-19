@@ -12,7 +12,7 @@
     "node": ">=22.16"
   },
   "scripts": {
-    "test": "node --test \"tests/contracts/*.test.mjs\" \"tests/repo/*.test.mjs\"",
+    "test": "node --test \"tests/contracts/*.test.mjs\" \"tests/integrations/*.test.mjs\" \"tests/repo/*.test.mjs\"",
     "review": "node scripts/ocr-review.mjs"
   }
 }

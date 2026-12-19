@@ -82,7 +82,7 @@ flowchart TD
 
 ## Plugin design
 
-The user can add a connector without changing the core agent. A connector manifest declares its name, transport, endpoint or reviewed local command, authentication method, exposed tools, and requested permissions. The plugin host discovers tool schemas, applies the enabled tool list, and supplies credentials at execution time. A new service with an official MCP server can usually be connected through configuration.
+The user can add a connector without changing the core agent. A connector manifest declares its name, transport, endpoint or reviewed local command, authentication method, exposed tools, and requested permissions. The plugin host discovers tool schemas, applies the enabled tool list and a separately reviewed local per-tool permission policy, and supplies credentials at execution time. Server-provided annotations cannot grant read privileges or bypass write approval; unclassified tools remain disabled. A new service with an official MCP server can usually be connected through configuration.
 
 | Capability | Preferred integration |
 | --- | --- |
