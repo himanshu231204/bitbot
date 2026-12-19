@@ -186,7 +186,7 @@
             "required": ["session"],
             "additionalProperties": false,
             "properties": {
-              "session": { "enum": ["fake", "gemini_live"] },
+              "session": { "enum": ["fake", "gemini_live", "ollama"] },
               "media": {
                 "description": "Loopback media channel: connect to 127.0.0.1 on this port and send the token first.",
                 "type": "object",

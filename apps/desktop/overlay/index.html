@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BitBot guide pointer</title>
+    <link rel="stylesheet" href="./pointer.css" />
+    <script src="./pointer.js" defer></script>
+  </head>
+  <body>
+    <svg id="pointer-canvas" xmlns="http://www.w3.org/2000/svg" aria-label="BitBot guide">
+      <g id="pointer-annotation" visibility="hidden">
+        <g id="label">
+          <rect id="label-bg" rx="6" />
+          <text id="pointer-label" role="status" aria-live="polite"></text>
+        </g>
+        <rect id="pointer-ring" rx="8" />
+        <rect id="pointer-pulse" rx="10" visibility="hidden" />
+        <g id="pointer-tip">
+          <path d="M 0 0 L 0 17 L 4.5 13 L 7.5 19 L 10 18 L 7 12.5 L 12 12.5 Z" />
+          <g id="pointer-tag">
+            <rect x="11" y="18" width="40" height="15" rx="7.5" />
+            <text x="31" y="25.5">BitBot</text>
+          </g>
+        </g>
+      </g>
+    </svg>
+  </body>
+</html>
