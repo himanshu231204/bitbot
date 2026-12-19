@@ -123,3 +123,20 @@ const round = worker
   ? ` / worker: ${worker.states.join(" → ")}, ${worker.transcripts} transcript lines, ${worker.diagramNodes}-box diagram`
   : "";
 console.log(`smoke ok: ${shown.about} / ${shown.status}${round}`);
+
+// Slice A: run the isolated synthetic paint harness on Windows only. The
+// normal app is intentionally not wired to pointer rendering yet.
+if (process.platform === "win32") {
+  const pointerFixture = fileURLToPath(new URL("./fixtures/pointer-smoke/", import.meta.url));
+  const probe = spawnSync(electron, [pointerFixture], {
+    env: { ...process.env, ELECTRON_ENABLE_LOGGING: "0" },
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  if (probe.status !== 0 || !(probe.stdout ?? "").includes("BITBOT_POINTER_SMOKE ok")) {
+    console.error(probe.stdout, probe.stderr, probe.error ?? "");
+    console.error("Windows pointer smoke failed");
+    process.exit(1);
+  }
+  console.log("pointer smoke ok: protected non-focused overlay, paint acknowledgment and clear");
+}
