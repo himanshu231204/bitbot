@@ -287,8 +287,16 @@ class Worker:
             self._flush_voice_turn(task_id, pending)
             if self.active_task == task_id:
                 prepare = getattr(self.session, "prepare_voice_turn", None)
-                if callable(prepare):
-                    prepare(turn_seq)
+                if callable(prepare) and prepare(turn_seq) is False:
+                    discard = getattr(self.session, "discard_voice_turn", None)
+                    if callable(discard):
+                        discard(turn_seq)
+                    self._active_voice_seq = None
+                    self.active_task = None
+                    self._finished.add(task_id)
+                    self._completed_task = task_id
+                    self.emit("complete", task_id)
+                    return
                 await self.session.start_turn(self._turn, None)
             return
 

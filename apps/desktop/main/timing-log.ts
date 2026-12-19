@@ -14,6 +14,7 @@ export type TimingStage =
   | "frame_capture"
   | "frame_sent"
   | "audio_dropped"
+  | "frame_dropped"
   | "request_sent"
   | "speech_end"
   | "proposal_shown"
@@ -65,6 +66,7 @@ const VALID_STAGES: ReadonlySet<string> = new Set<TimingStage>([
   "frame_capture",
   "frame_sent",
   "audio_dropped",
+  "frame_dropped",
   "request_sent",
   "speech_end",
   "proposal_shown",

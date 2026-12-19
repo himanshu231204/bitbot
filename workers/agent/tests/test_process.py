@@ -136,7 +136,9 @@ class ProcessTests(unittest.TestCase):
             protocol.make("media_state", "t-1", {"mic": "live", "screen": "active"}),
             protocol.make("media_state", None, {"mic": "broken", "screen": "active"}),
             protocol.make("media_state", None, {"mic": "live", "screen": "broken"}),
-            protocol.make("media_state", None, {"mic": "live", "screen": "active", "timing": "yes"}),
+            protocol.make(
+                "media_state", None, {"mic": "live", "screen": "active", "timing": "yes"}
+            ),
             protocol.make("request", "t-1", {"input": {"kind": "voice", "turn_seq": 0}}),
             protocol.make("request", "t-1", {"input": {"kind": "voice", "turn_seq": True}}),
         ]

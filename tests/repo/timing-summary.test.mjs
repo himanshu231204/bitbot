@@ -175,6 +175,23 @@ test("computes capture vs provider FPS, max queue_depth, and drop counters", () 
       queue_depth: 8,
       dropped_audio: 3,
     }),
+    // Desktop frame drop counter rises cumulatively 1 -> 3 (max in desktop = 3)
+    ev({
+      domain: "desktop",
+      ts_ms: 1500,
+      stage: "frame_dropped",
+      media: "frame",
+      queue_depth: 1,
+      dropped_frames: 1,
+    }),
+    ev({
+      domain: "desktop",
+      ts_ms: 2500,
+      stage: "frame_dropped",
+      media: "frame",
+      queue_depth: 1,
+      dropped_frames: 3,
+    }),
     // Provider sends 3 frames over 4000 ms (at 1050, 3050, 5050) => 2 intervals / 4s = 0.5 FPS
     // Also a non-frame provider_send (media: "audio") which must not inflate frame send FPS
     ev({
@@ -224,7 +241,9 @@ test("computes capture vs provider FPS, max queue_depth, and drop counters", () 
   assert.equal(summary.cadence.providerSendFps, 0.5);
   assert.equal(summary.queues.maxQueueDepth, 10);
   assert.equal(summary.queues.droppedAudio, 7); // 3 desktop + 4 worker
-  assert.equal(summary.queues.droppedFrames, 2); // 0 desktop + 2 worker
+  assert.equal(summary.queues.droppedFrames, 5); // 3 desktop + 2 worker
+  assert.deepEqual(summary.queues.droppedAudioByDomain, { desktop: 3, worker: 4 });
+  assert.deepEqual(summary.queues.droppedFramesByDomain, { desktop: 3, worker: 2 });
 });
 
 test("handles 0-frame, 1-frame, blank, and malformed lines without NaN or Infinity", () => {

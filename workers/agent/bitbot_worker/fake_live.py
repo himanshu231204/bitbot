@@ -76,8 +76,9 @@ class FakeLiveSession:
                 task.cancel()
             self._voice_tasks.clear()
 
-    def prepare_voice_turn(self, turn_seq: int) -> None:
+    def prepare_voice_turn(self, turn_seq: int) -> bool:
         self._adopted_voice_seq = turn_seq
+        return True
 
     def discard_voice_turn(self, turn_seq: int) -> None:
         if self._adopted_voice_seq == turn_seq:

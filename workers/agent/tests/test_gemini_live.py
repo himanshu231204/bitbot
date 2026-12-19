@@ -96,7 +96,10 @@ class GeminiLiveWorkerTest(unittest.IsolatedAsyncioTestCase):
             return runner, "local-user", session_id
 
         session = GeminiLiveSession("test-model", runner_factory=factory)
-        with mock.patch.dict(os.environ, FAKE_KEY):
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0),
+        ):
             async with Harness(session) as h:
                 await h.send(request("a", "first task"))
                 # Wake the old reader first so it queues the failure before the
@@ -122,7 +125,10 @@ class GeminiLiveWorkerTest(unittest.IsolatedAsyncioTestCase):
             return runner, "local-user", session_id
 
         session = GeminiLiveSession("test-model", runner_factory=factory)
-        with mock.patch.dict(os.environ, FAKE_KEY):
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0),
+        ):
             async with Harness(session) as h:
                 await h.send(request("a", "first task"))
                 await h.worker.on_frame_image("f-1", b"latest frame")
@@ -759,7 +765,10 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
             return runner, "local-user", session_id
 
         session = GeminiLiveSession("test-model", runner_factory=factory)
-        with mock.patch.dict(os.environ, FAKE_KEY):
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0),
+        ):
             async with Harness(session) as h:
                 await h.send(
                     protocol.make("media_state", None, {"mic": "live", "screen": "active"})
@@ -841,7 +850,10 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
             return runner, "local-user", session_id
 
         session = GeminiLiveSession("test-model", runner_factory=factory1)
-        with mock.patch.dict(os.environ, FAKE_KEY):
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0),
+        ):
             async with Harness(session) as h:
                 await h.send(
                     protocol.make(
@@ -899,7 +911,10 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
             return runner, "local-user", session_id
 
         session2 = GeminiLiveSession("test-model", runner_factory=factory2, max_reconnects=2)
-        with mock.patch.dict(os.environ, FAKE_KEY):
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0),
+        ):
             async with Harness(session2) as h2:
                 await h2.send(
                     protocol.make("media_state", None, {"mic": "live", "screen": "active"})
@@ -928,7 +943,10 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
             return runner, "local-user", session_id
 
         session3 = GeminiLiveSession("test-model", runner_factory=factory3, max_reconnects=1)
-        with mock.patch.dict(os.environ, FAKE_KEY):
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0),
+        ):
             async with Harness(session3) as h3:
                 await h3.send(
                     protocol.make("media_state", None, {"mic": "live", "screen": "active"})
@@ -1019,7 +1037,10 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
             return runner, "local-user", session_id
 
         session = GeminiLiveSession("test-model", runner_factory=factory)
-        with mock.patch.dict(os.environ, FAKE_KEY):
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0),
+        ):
             async with Harness(session) as h:
                 await h.send(
                     protocol.make(
@@ -1167,6 +1188,264 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 await runner.events.put(None)
                 await session.close()
+
+    async def test_stop_clears_resumption_handle_on_rearm_and_next_start_turn(self):
+        # 1) Stop with live media active re-arms immediately without old resumption handle.
+        r1 = [StubRunner(), StubRunner()]
+        s1 = iter(zip(r1, ("s-1", "s-2"), strict=True))
+
+        async def factory1():
+            runner, session_id = next(s1)
+            return runner, "local-user", session_id
+
+        session1 = GeminiLiveSession("test-model", runner_factory=factory1)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            await session1.start()
+            try:
+                await session1.set_media_state("live", "active")
+                await session1.start_turn(1, "first")
+                await r1[0].events.put(
+                    event(
+                        live_session_resumption_update=types.LiveServerSessionResumptionUpdate(
+                            new_handle="h-stop", resumable=True
+                        )
+                    )
+                )
+                for _ in range(50):
+                    if session1._resumption_handle == "h-stop":
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(session1._resumption_handle, "h-stop")
+
+                await session1.interrupt(1)
+                self.assertIsNone(session1._resumption_handle)
+                self.assertEqual(len(r1[1].calls), 1)
+                self.assertIsNone(r1[1].calls[0]["run_config"].session_resumption.handle)
+            finally:
+                for r in r1:
+                    await r.events.put(None)
+                await session1.close()
+
+        # 2) Stop while paused/muted does not pass old resumption handle on next start_turn.
+        r2 = [StubRunner(), StubRunner()]
+        s2 = iter(zip(r2, ("p-1", "p-2"), strict=True))
+
+        async def factory2():
+            runner, session_id = next(s2)
+            return runner, "local-user", session_id
+
+        session2 = GeminiLiveSession("test-model", runner_factory=factory2)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            await session2.start()
+            try:
+                await session2.set_media_state("muted", "paused")
+                await session2.start_turn(1, "first")
+                await r2[0].events.put(
+                    event(
+                        live_session_resumption_update=types.LiveServerSessionResumptionUpdate(
+                            new_handle="h-paused", resumable=True
+                        )
+                    )
+                )
+                for _ in range(50):
+                    if session2._resumption_handle == "h-paused":
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(session2._resumption_handle, "h-paused")
+
+                await session2.interrupt(1)
+                self.assertIsNone(session2._resumption_handle)
+                self.assertEqual(len(r2[1].calls), 0)
+
+                await session2.start_turn(2, "second")
+                self.assertEqual(len(r2[1].calls), 1)
+                self.assertIsNone(r2[1].calls[0]["run_config"].session_resumption.handle)
+            finally:
+                for r in r2:
+                    await r.events.put(None)
+                await session2.close()
+
+    async def test_concurrent_start_turn_during_reconnect_does_not_wedge_reconnecting(self):
+        runners = [StubRunner(), StubRunner(), StubRunner()]
+        sessions = iter(zip(runners, ("s-1", "s-2", "s-3"), strict=True))
+
+        async def factory():
+            runner, session_id = next(sessions)
+            return runner, "local-user", session_id
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        entered_yield = asyncio.Event()
+        release_yield = asyncio.Event()
+        orig_events_put = session._events.put
+
+        async def paused_events_put(item):
+            if (
+                getattr(item, "kind", None) == "media_status"
+                and item.status_event == "reconnecting"
+            ):
+                entered_yield.set()
+                await release_yield.wait()
+            await orig_events_put(item)
+
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0),
+            mock.patch.object(session._events, "put", side_effect=paused_events_put),
+        ):
+            await session.start()
+            try:
+                await session.set_media_state("live", "active")
+                await runners[0].events.put(event(go_away=types.LiveServerGoAway(time_left="5s")))
+                await asyncio.wait_for(entered_yield.wait(), timeout=2)
+                self.assertTrue(session._reconnecting)
+                self.assertIsNone(session._queue)
+
+                # start_turn() arrives during reconnect's yield and opens the replacement stream.
+                await session.start_turn(1, "after go_away")
+                self.assertIsNotNone(session._queue)
+                release_yield.set()
+                # Let _handle_reconnect finish its early exit.
+                for _ in range(50):
+                    if runners[0].closed.is_set():
+                        break
+                    await asyncio.sleep(0.01)
+                await asyncio.sleep(0.02)
+
+                self.assertFalse(session._reconnecting)
+                # Audio and draw_diagram must still work on the replacement stream.
+                await session.send_audio(b"\x01" * 320)
+                sent = queued(session)
+                self.assertTrue(any(r.blob and r.blob.mime_type.startswith("audio/") for r in sent))
+                call = asyncio.create_task(
+                    session.draw_diagram([], [], tool_context("fc-after", "s-2"))
+                )
+                await asyncio.sleep(0.01)
+                self.assertFalse(call.done())
+                await session.send_tool_result("fc-after", True, "ok")
+                self.assertTrue((await asyncio.wait_for(call, 2))["ok"])
+                self.assertEqual(len(runners[1].calls), 1)
+                self.assertEqual(len(runners[2].calls), 0)
+            finally:
+                release_yield.set()
+                for r in runners:
+                    await r.events.put(None)
+                await session.close()
+
+    async def test_stale_voice_turn_authorization_after_barge_in_does_not_hang_active_task(self):
+        runner = StubRunner()
+
+        async def factory():
+            return runner, "local-user", "s-1"
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session) as h:
+                await h.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "active"})
+                )
+                await runner.events.put(
+                    event(input_transcription=types.Transcription(text="Turn 1", finished=True))
+                )
+                await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 1
+                )
+                await runner.events.put(event(interrupted=True))
+                await runner.events.put(
+                    event(input_transcription=types.Transcription(text="Turn 2", finished=False))
+                )
+                await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 2
+                )
+
+                # Main authorizes stale turn_seq=1 after turn_seq=2 already arrived.
+                await h.send(
+                    protocol.make("request", "t-1", {"input": {"kind": "voice", "turn_seq": 1}})
+                )
+                await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-1")
+                self.assertIsNone(h.worker.active_task)
+                self.assertIsNone(session._adopted_voice_seq)
+                await runner.events.put(None)
+
+    async def test_resumption_update_with_resumable_false_clears_handle(self):
+        runners = [StubRunner(), StubRunner()]
+        sessions = iter(zip(runners, ("s-1", "s-2"), strict=True))
+
+        async def factory():
+            runner, session_id = next(sessions)
+            return runner, "local-user", session_id
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0),
+        ):
+            async with Harness(session) as h:
+                await h.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "active"})
+                )
+                await runners[0].events.put(
+                    event(
+                        live_session_resumption_update=types.LiveServerSessionResumptionUpdate(
+                            new_handle="h-1", resumable=True
+                        )
+                    )
+                )
+                for _ in range(50):
+                    if session._resumption_handle == "h-1":
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(session._resumption_handle, "h-1")
+
+                await runners[0].events.put(
+                    event(
+                        live_session_resumption_update=types.LiveServerSessionResumptionUpdate(
+                            new_handle=None, resumable=False
+                        )
+                    )
+                )
+                for _ in range(50):
+                    if session._resumption_handle is None:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertIsNone(session._resumption_handle)
+
+                await runners[0].events.put(event(go_away=types.LiveServerGoAway(time_left="5s")))
+                await h.wait_for(
+                    lambda m: m["type"] == "media_status" and m["payload"]["event"] == "reconnected"
+                )
+                self.assertIsNone(runners[1].calls[0]["run_config"].session_resumption.handle)
+                await runners[1].events.put(None)
+
+    async def test_reconnect_applies_exponential_backoff(self):
+        attempts = 0
+        runner = StubRunner()
+
+        async def factory():
+            nonlocal attempts
+            attempts += 1
+            if attempts in (2, 3):
+                raise ConnectionError(f"blip-{attempts}")
+            return runner, "local-user", f"s-{attempts}"
+
+        session = GeminiLiveSession("test-model", runner_factory=factory, max_reconnects=3)
+        self.assertTrue(hasattr(gemini_live, "RECONNECT_BACKOFF_S"))
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "RECONNECT_BACKOFF_S", 0.02),
+        ):
+            async with Harness(session) as h:
+                await h.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "active"})
+                )
+                started = asyncio.get_running_loop().time()
+                await runner.events.put(ConnectionError("drop"))
+                await h.wait_for(
+                    lambda m: m["type"] == "media_status" and m["payload"]["event"] == "reconnected"
+                )
+                elapsed = asyncio.get_running_loop().time() - started
+                # Exponential backoff across 3 attempts: 0.02 + 0.04 + 0.08 = 0.14s.
+                self.assertGreaterEqual(elapsed, 0.10)
+                await runner.events.put(None)
 
 
 if __name__ == "__main__":

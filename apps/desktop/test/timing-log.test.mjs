@@ -114,6 +114,24 @@ test("writes sanitized meta and allowlisted event lines without private extras",
     transcript: "private user utterance",
   });
 
+  log.record({
+    domain: "desktop",
+    tsMs: 250,
+    stage: "audio_dropped",
+    media: "audio",
+    queueDepth: 4,
+    droppedAudio: 2,
+  });
+
+  log.record({
+    domain: "desktop",
+    tsMs: 300,
+    stage: "frame_dropped",
+    media: "frame",
+    queueDepth: 1,
+    droppedFrames: 3,
+  });
+
   // Invalid events must be dropped silently.
   log.record({ domain: "desktop", tsMs: -5, stage: "frame_capture", frameId: "bad-neg" });
   log.record({ domain: "desktop", tsMs: Number.NaN, stage: "frame_capture", frameId: "bad-nan" });
@@ -151,9 +169,9 @@ test("writes sanitized meta and allowlisted event lines without private extras",
   }
 
   const lines = raw.trim().split("\n").map((line) => JSON.parse(line));
-  assert.equal(lines.length, 3);
+  assert.equal(lines.length, 5);
 
-  const [metaLine, ev1, ev2] = lines;
+  const [metaLine, ev1, ev2, ev3, ev4] = lines;
   assert.equal(metaLine.kind, "meta");
   assert.deepEqual(Object.keys(metaLine).sort(), [
     "kind",
@@ -190,5 +208,25 @@ test("writes sanitized meta and allowlisted event lines without private extras",
     queue_depth: 1,
     dropped_audio: 3,
     dropped_frames: 2,
+  });
+
+  assert.deepEqual(ev3, {
+    kind: "event",
+    domain: "desktop",
+    ts_ms: 250,
+    stage: "audio_dropped",
+    media: "audio",
+    queue_depth: 4,
+    dropped_audio: 2,
+  });
+
+  assert.deepEqual(ev4, {
+    kind: "event",
+    domain: "desktop",
+    ts_ms: 300,
+    stage: "frame_dropped",
+    media: "frame",
+    queue_depth: 1,
+    dropped_frames: 3,
   });
 });

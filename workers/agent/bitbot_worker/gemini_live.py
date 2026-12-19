@@ -36,6 +36,7 @@ MAX_WORKER_AUDIO_CHUNKS = 10
 MAX_PROVIDER_QUEUE_ITEMS = 8
 MAX_RECONNECT_ATTEMPTS = 3
 MAX_FRAME_META = 16
+RECONNECT_BACKOFF_S = 0.25
 _RECONNECT_POLL_S = 0.01
 
 
@@ -193,6 +194,7 @@ class GeminiLiveSession:
         self._stream_open_lock = asyncio.Lock()
         self._closed = False
         self._reconnecting = False
+        self._reconnect_owner: int | None = None
         self._resumption_handle: str | None = None
         self._reconnect_attempts = 0
         self._media_state_set = False
@@ -301,6 +303,7 @@ class GeminiLiveSession:
         self._adopted_voice_seq = None
         self._barge_in_pending = False
         self._reconnecting = False
+        self._reconnect_owner = None
         self._audio_queue.clear()
         self._pending_frame = None
         self._clear_frame_state()
@@ -369,8 +372,9 @@ class GeminiLiveSession:
                 self._dropped_frames += dropped_frames
                 self._emit_media_status_nowait("discontinuity", dropped_frames, reason="pause")
 
-    def prepare_voice_turn(self, turn_seq: int) -> None:
+    def prepare_voice_turn(self, turn_seq: int) -> bool:
         self._adopted_voice_seq = turn_seq
+        return self._voice_turn_seq == turn_seq
 
     def discard_voice_turn(self, turn_seq: int) -> None:
         if self._adopted_voice_seq == turn_seq:
@@ -416,6 +420,9 @@ class GeminiLiveSession:
                 return
             if self._closed or self._queue is None:
                 return
+            if opened:
+                self._reconnecting = False
+                self._reconnect_owner = None
             if opened and self._screen_allowed and self._latest_frame is not None:
                 # Electron may skip unchanged captures. Prime the new stream
                 # with its first frame before sending the next user's input.
@@ -703,6 +710,8 @@ class GeminiLiveSession:
         self._adopted_voice_seq = None
         self._barge_in_pending = False
         self._reconnecting = False
+        self._reconnect_owner = None
+        self._resumption_handle = None
         self._in_text = ""
         self._out_text = ""
         self.model_frame_id = None
@@ -944,6 +953,8 @@ class GeminiLiveSession:
                         new_handle = getattr(update, "new_handle", None)
                         if new_handle:
                             self._resumption_handle = new_handle
+                        elif getattr(update, "resumable", None) is False:
+                            self._resumption_handle = None
                     for live_event in self.translate(event):
                         await self._events.put(live_event)
                     if getattr(event, "go_away", None) is not None:
@@ -979,114 +990,132 @@ class GeminiLiveSession:
         first_exc: BaseException | None,
     ) -> None:
         self._reconnecting = True
-        if self._queue is old_queue:
-            self._queue = None
-        self._session_id = None
-        await self._cancel_frame_flush()
+        self._reconnect_owner = stream_gen
+        try:
+            if self._queue is old_queue:
+                self._queue = None
+            self._session_id = None
+            await self._cancel_frame_flush()
 
-        dropped_audio = len(self._audio_queue) + old_queue.purge_media(audio=True)
-        self._audio_queue.clear()
-        dropped_frames = (1 if self._pending_frame is not None else 0) + old_queue.purge_media(
-            frame=True
-        )
-        self._pending_frame = None
-        self._clear_frame_state()
-        self._in_text = ""
-        self._out_text = ""
-        self._voice_turn_seq = None
-        self._adopted_voice_seq = None
-        self._barge_in_pending = False
-        self._reset_turn_timing()
-        old_queue.close()
-        self._reject_pending("live stream reconnected")
-
-        if dropped_audio > 0:
-            self._dropped_audio += dropped_audio
-        if dropped_frames > 0:
-            self._dropped_frames += dropped_frames
-        if dropped_audio + dropped_frames > 0:
-            await self._events.put(
-                LiveEvent(
-                    0,
-                    "media_status",
-                    status_event="discontinuity",
-                    count=dropped_audio + dropped_frames,
-                    reason="reconnect",
-                )
+            dropped_audio = len(self._audio_queue) + old_queue.purge_media(audio=True)
+            self._audio_queue.clear()
+            dropped_frames = (1 if self._pending_frame is not None else 0) + old_queue.purge_media(
+                frame=True
             )
+            self._pending_frame = None
+            self._clear_frame_state()
+            self._in_text = ""
+            self._out_text = ""
+            self._voice_turn_seq = None
+            self._adopted_voice_seq = None
+            self._barge_in_pending = False
+            self._reset_turn_timing()
+            old_queue.close()
+            self._reject_pending("live stream reconnected")
 
-        last_exc: BaseException | None = first_exc
-        current_reason = reason
-        while True:
-            if self._closed or stream_gen != self._stream_gen:
-                self._reconnecting = False
-                return
-            self._reconnect_attempts += 1
-            if self._reconnect_attempts > self._max_reconnects:
-                self._reconnecting = False
-                err = (
-                    last_exc
-                    if last_exc is not None
-                    else ConnectionError("live stream disconnected after max reconnect attempts")
-                )
-                await self._events.put(_StreamError(self._stream_gen, err))
-                return
-
-            await self._events.put(
-                LiveEvent(
-                    0,
-                    "media_status",
-                    status_event="reconnecting",
-                    count=self._reconnect_attempts,
-                    reason=current_reason,
-                )
-            )
-            if self._timing_enabled:
+            if dropped_audio > 0:
+                self._dropped_audio += dropped_audio
+            if dropped_frames > 0:
+                self._dropped_frames += dropped_frames
+            if dropped_audio + dropped_frames > 0:
                 await self._events.put(
                     LiveEvent(
                         0,
-                        "timing",
-                        stage="reconnect_start",
-                        at_ms=time.monotonic() * 1000.0,
+                        "media_status",
+                        status_event="discontinuity",
+                        count=dropped_audio + dropped_frames,
+                        reason="reconnect",
                     )
                 )
-            try:
-                opened = await self._open_stream(
-                    resumption_handle=self._resumption_handle,
-                    expected_gen=stream_gen,
-                    only_if_closed_queue=True,
-                )
-            except Exception as exc:
+
+            last_exc: BaseException | None = first_exc
+            current_reason = reason
+            while True:
                 if self._closed or stream_gen != self._stream_gen:
                     return
-                is_recoverable = isinstance(
-                    exc, (ConnectionError, TimeoutError, OSError)
-                ) and not isinstance(exc, PermissionError)
-                if not is_recoverable:
-                    self._reconnecting = False
-                    await self._events.put(_StreamError(self._stream_gen, exc))
+                self._reconnect_attempts += 1
+                if self._reconnect_attempts > self._max_reconnects:
+                    if self._reconnect_owner == stream_gen:
+                        self._reconnecting = False
+                        self._reconnect_owner = None
+                    err = (
+                        last_exc
+                        if last_exc is not None
+                        else ConnectionError(
+                            "live stream disconnected after max reconnect attempts"
+                        )
+                    )
+                    await self._events.put(_StreamError(self._stream_gen, err))
                     return
-                last_exc = exc
-                current_reason = "stream_error"
-                continue
 
-            if not opened:
-                return
-
-            self._reconnecting = False
-            await self._events.put(
-                LiveEvent(0, "media_status", status_event="reconnected", count=0)
-            )
-            if self._timing_enabled:
                 await self._events.put(
                     LiveEvent(
                         0,
-                        "timing",
-                        stage="reconnect_done",
-                        at_ms=time.monotonic() * 1000.0,
+                        "media_status",
+                        status_event="reconnecting",
+                        count=self._reconnect_attempts,
+                        reason=current_reason,
                     )
                 )
-            return
+                if self._timing_enabled:
+                    await self._events.put(
+                        LiveEvent(
+                            0,
+                            "timing",
+                            stage="reconnect_start",
+                            at_ms=time.monotonic() * 1000.0,
+                        )
+                    )
+                backoff_s = RECONNECT_BACKOFF_S * (2 ** (self._reconnect_attempts - 1))
+                if backoff_s > 0:
+                    await asyncio.sleep(backoff_s)
+                    if self._closed or stream_gen != self._stream_gen:
+                        return
+                try:
+                    opened = await self._open_stream(
+                        resumption_handle=self._resumption_handle,
+                        expected_gen=stream_gen,
+                        only_if_closed_queue=True,
+                    )
+                except Exception as exc:
+                    if self._closed or stream_gen != self._stream_gen:
+                        return
+                    is_recoverable = isinstance(
+                        exc, (ConnectionError, TimeoutError, OSError)
+                    ) and not isinstance(exc, PermissionError)
+                    if not is_recoverable:
+                        if self._reconnect_owner == stream_gen:
+                            self._reconnecting = False
+                            self._reconnect_owner = None
+                        await self._events.put(_StreamError(self._stream_gen, exc))
+                        return
+                    last_exc = exc
+                    current_reason = "stream_error"
+                    continue
+
+                if not opened:
+                    return
+
+                if self._reconnect_owner == stream_gen:
+                    self._reconnecting = False
+                    self._reconnect_owner = None
+                await self._events.put(
+                    LiveEvent(0, "media_status", status_event="reconnected", count=0)
+                )
+                if self._timing_enabled:
+                    await self._events.put(
+                        LiveEvent(
+                            0,
+                            "timing",
+                            stage="reconnect_done",
+                            at_ms=time.monotonic() * 1000.0,
+                        )
+                    )
+                return
+        finally:
+            if self._reconnect_owner == stream_gen:
+                self._reconnecting = False
+                self._reconnect_owner = None
 
     def translate(self, event: Any) -> list[LiveEvent]:
         """Turn one ADK event into worker events for the current turn."""

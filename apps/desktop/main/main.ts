@@ -479,7 +479,16 @@ function createBridge(
               stage: "audio_dropped",
               media: "audio",
               queueDepth: info.queueDepth,
-              droppedAudio: info.count,
+              droppedAudio: client.dropped.micAudio,
+            });
+          } else {
+            timingLog.record({
+              domain: "desktop",
+              tsMs: performance.now(),
+              stage: "frame_dropped",
+              media: "frame",
+              queueDepth: info.queueDepth,
+              droppedFrames: client.dropped.frames,
             });
           }
           const notice: MediaNotice = {
