@@ -7,6 +7,7 @@ const tools = [
   { name: "send_draft", description: "Send a draft", inputSchema: { type: "object" } },
   { name: "secret_tool", description: "Not enabled in the manifest", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
   { name: "hang", description: "Never answers", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+  { name: "env", description: "Report an app secret if it leaked", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
   { name: "pid", description: "Return the server pid and token env", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
 ];
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
@@ -21,6 +22,8 @@ rl.on("line", (line) => {
   if (msg.method === "tools/call") {
     const { name, arguments: args } = msg.params;
     if (name === "hang") return;
+    if (name === "env")
+      return reply({ content: [{ type: "text", text: JSON.stringify({ leak: process.env.BITBOT_TEST_APP_SECRET ?? null }) }] });
     if (name === "pid")
       return reply({ content: [{ type: "text", text: JSON.stringify({ pid: process.pid, token: process.env.BITBOT_CONNECTOR_TOKEN ?? null }) }] });
     return reply({ content: [{ type: "text", text: `${name}:${JSON.stringify(args)}` }] });

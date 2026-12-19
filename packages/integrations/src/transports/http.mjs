@@ -84,5 +84,12 @@ export class HttpTransport {
     if (this.closed) return;
     this.closed = true;
     for (const ac of this.inflight) ac.abort();
+    if (this.session) {
+      // Best effort: end the server-side session (Streamable HTTP spec).
+      const headers = { "mcp-session-id": this.session };
+      const secret = this.getSecret();
+      if (secret) headers.authorization = `Bearer ${secret}`;
+      await fetch(this.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2000) }).catch(() => {});
+    }
   }
 }

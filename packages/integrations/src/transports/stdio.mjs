@@ -9,7 +9,10 @@ const GRACE_MS = 1000;
 export class StdioTransport {
   constructor(manifest, { secret } = {}) {
     const [cmd, ...args] = manifest.command;
-    const env = { ...process.env };
+    // Do not hand the app's own environment (API keys and the like) to a third-party server.
+    const env = {};
+    for (const k of ["PATH", "Path", "SystemRoot", "HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR", "LANG"])
+      if (process.env[k] !== undefined) env[k] = process.env[k];
     if (secret) env.BITBOT_CONNECTOR_TOKEN = secret;
     this.child = spawn(cmd, args, { stdio: ["pipe", "pipe", "ignore"], env, shell: false });
     this.pending = new Pending();

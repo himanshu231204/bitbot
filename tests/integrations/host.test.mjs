@@ -126,3 +126,13 @@ test("shutdown rejects pending calls, stops the child and refuses new calls", as
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   assert.equal(await code(host.callTool("mock__echo", {})), "tool_disabled");
 });
+
+test("stdio servers do not inherit the app's environment", async () => {
+  process.env.BITBOT_TEST_APP_SECRET = "must-not-leak";
+  make();
+  host.register(manifest({ tools: ["env"] }));
+  await host.connect("mock");
+  const r = await host.callTool("mock__env", {});
+  delete process.env.BITBOT_TEST_APP_SECRET;
+  assert.equal(JSON.parse(r.content[0].text).leak, null);
+});

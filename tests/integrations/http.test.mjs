@@ -16,6 +16,7 @@ async function start(handler) {
   srv = createServer(async (req, res) => {
     let body = "";
     for await (const c of req) body += c;
+    if (req.method === "DELETE") return void res.writeHead(204).end();
     const msg = JSON.parse(body);
     seen.push({ auth: req.headers.authorization, session: req.headers["mcp-session-id"], method: msg.method });
     if (msg.id === undefined) { res.writeHead(202).end(); return; }

@@ -25,6 +25,7 @@ export async function startMock(script = {}) {
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const c of req) body += c;
+    if (req.method === "DELETE") return void res.writeHead(204).end();
     const msg = JSON.parse(body);
     state.requests.push(msg.method);
     const json = (result) => {
