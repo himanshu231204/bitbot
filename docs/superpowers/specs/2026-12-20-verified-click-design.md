@@ -82,7 +82,9 @@ the control supports it, or a left click at the centre if not. It answers with
 a fixed result, never native error text. The runtime id stays in main.
 
 **Verification.** Main re-reads the window every 150 ms for up to 2 s. A control
-named `expect.name` → `verified`. Otherwise `not_verified`.
+named `expect.name` that was not in the snapshot the click was based on →
+`verified`. Otherwise `not_verified`, so a name that was already showing never
+counts as proof.
 
 **Timings.** New stages `screen_observed`, `action_proposed`,
 `input_dispatched`; the existing `verified_action` marks the verified change.
