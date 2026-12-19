@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - First-run Gemini API key setup. The key is encrypted with Windows secure storage (Electron `safeStorage`, DPAPI), kept only in Electron main, passed to the worker through its environment and redacted from logs (#17).
 - Windows 11 setup guide: prerequisites, virtual environment, API key handling in PowerShell and cmd, running with Gemini Live, permissions and troubleshooting (#27). Not yet verified by hand on Windows.
+- AI guide pointer foundation (#30, PR #104 Slice A): display-local coordinate mapping, capture-protected click-through overlay renderer, and synthetic Windows smoke fixture. Not wired to the worker or production app; no native actions.
 
 ## [0.3.0] - 2026-12-20
 
