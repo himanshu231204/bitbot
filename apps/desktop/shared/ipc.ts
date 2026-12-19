@@ -15,6 +15,7 @@ export const CHANNELS = {
   sendText: "bitbot:send-text",
   sessionState: "bitbot:session-state",
   screenStatus: "bitbot:screen-status",
+  costStatus: "bitbot:cost-status",
   setScreenPaused: "bitbot:set-screen-paused",
   playbackFlushed: "bitbot:playback-flushed",
   micStatus: "bitbot:mic-status",
@@ -34,6 +35,7 @@ export const EVENTS = {
   state: "bitbot:state",
   screen: "bitbot:screen",
   mediaNotice: "bitbot:media-notice",
+  cost: "bitbot:cost",
   transcript: "bitbot:transcript",
   speech: "bitbot:speech",
   diagram: "bitbot:diagram",
@@ -90,6 +92,20 @@ export interface MediaNotice {
   reason?: MediaNoticeReason;
 }
 
+/** The running cost estimate for this session. Main prices the worker's token counts. */
+export interface CostStatus {
+  inputTokens: number;
+  outputTokens: number;
+  /** US dollars, unrounded. Null when missing usage makes the session estimate incomplete. */
+  estimatedUsd: number | null;
+  /** waiting: no usage yet. tracking: usage arriving. unavailable: a completion had no new usage. */
+  tracking: "waiting" | "tracking" | "unavailable";
+  limitUsd: number | null;
+  limitReached: boolean;
+  /** When the reference rates were last checked (YYYY-MM-DD), not a quote for the current model. */
+  ratesCheckedOn: string;
+}
+
 export type MicState = "off" | "live" | "muted";
 export type MicDestination = "gemini" | "local";
 /** Mic state and where its audio goes. */
@@ -136,6 +152,7 @@ export interface BridgeError {
     | "unknown_tool"
     | "session_failed"
     | "mic_unavailable"
+    | "spend_limit"
     | "api_key_missing"
     | "internal";
   message: string;
@@ -187,6 +204,9 @@ export interface BitBotApi {
   onState(cb: (state: BridgeState) => void): Unsubscribe;
   onScreenStatus(cb: (status: ScreenStatus) => void): Unsubscribe;
   onMediaNotice(cb: (notice: MediaNotice) => void): Unsubscribe;
+  /** The estimate so far, or null before a session has ever started. */
+  costStatus(): Promise<CostStatus | null>;
+  onCost(cb: (status: CostStatus) => void): Unsubscribe;
   onTranscript(cb: (event: TranscriptEvent) => void): Unsubscribe;
   onSpeech(cb: (event: TextEvent) => void): Unsubscribe;
   onSpeechAudio(cb: (event: SpeechAudioEvent) => void): Unsubscribe;

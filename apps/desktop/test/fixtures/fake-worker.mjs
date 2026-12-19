@@ -64,6 +64,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (msg.type === "media_state") {
+    if (scenario === "usage") {
+      out("usage", null, { input_tokens: 120, output_tokens: 40 });
+      out("usage", null, { input_tokens: -1, output_tokens: 0 }); // invalid: dropped
+      out("usage", null, { input_tokens: 0, output_tokens: 5 });
+    }
     if (scenario === "telemetry") {
       out("media_status", null, { event: "audio_dropped", count: 2, reason: "backpressure" });
       out("media_status", null, { event: "reconnecting", count: 0, reason: "go_away" });
