@@ -190,6 +190,7 @@ class GeminiLiveSession:
         self._session_id: str | None = None
         self._types = None  # google.genai.types
         self._stream_gen = 0
+        self._stream_open_lock = asyncio.Lock()
         self._closed = False
         self._reconnecting = False
         self._resumption_handle: str | None = None
@@ -226,42 +227,54 @@ class GeminiLiveSession:
         resumption_handle: str | None = None,
         *,
         expected_gen: int | None = None,
+        only_if_closed_queue: bool = False,
     ) -> bool:
-        from google.adk.agents.run_config import RunConfig, StreamingMode
+        async with self._stream_open_lock:
+            if self._closed:
+                return False
+            if expected_gen is not None and self._stream_gen != expected_gen:
+                return False
+            if only_if_closed_queue and self._queue is not None:
+                return False
+            from google.adk.agents.run_config import RunConfig, StreamingMode
 
-        types = self._types
-        runner, user_id, session_id = await (self._runner_factory or self._default_runner)()
-        if self._closed or (expected_gen is not None and self._stream_gen != expected_gen):
-            return False
-        queue = _BitBotLiveRequestQueue(on_get=self._wake_sender)
-        try:
-            run_config = RunConfig(
-                streaming_mode=StreamingMode.BIDI,
-                response_modalities=["AUDIO"],
-                # ADK reconnects on GoAway with the latest resumption handle.
-                session_resumption=types.SessionResumptionConfig(handle=resumption_handle),
-                # Audio and video sessions end after 2 minutes without compression.
-                context_window_compression=types.ContextWindowCompressionConfig(
-                    sliding_window=types.SlidingWindow()
-                ),
-                save_live_blob=False,
-            )
-            stream = runner.run_live(
-                user_id=user_id,
-                session_id=session_id,
-                live_request_queue=queue,
-                run_config=run_config,
-            )
-        except BaseException:
-            queue.close()
-            raise
-        self._stream_gen += 1
-        gen = self._stream_gen
-        self._session_id = session_id
-        self._queue = queue
-        self._audio_sent_on_stream = False
-        self._pump = asyncio.create_task(self._read(stream, queue, gen))
-        return True
+            types = self._types
+            runner, user_id, session_id = await (self._runner_factory or self._default_runner)()
+            if self._closed:
+                return False
+            if expected_gen is not None and self._stream_gen != expected_gen:
+                return False
+            if only_if_closed_queue and self._queue is not None:
+                return False
+            queue = _BitBotLiveRequestQueue(on_get=self._wake_sender)
+            try:
+                run_config = RunConfig(
+                    streaming_mode=StreamingMode.BIDI,
+                    response_modalities=["AUDIO"],
+                    # ADK reconnects on GoAway with the latest resumption handle.
+                    session_resumption=types.SessionResumptionConfig(handle=resumption_handle),
+                    # Audio and video sessions end after 2 minutes without compression.
+                    context_window_compression=types.ContextWindowCompressionConfig(
+                        sliding_window=types.SlidingWindow()
+                    ),
+                    save_live_blob=False,
+                )
+                stream = runner.run_live(
+                    user_id=user_id,
+                    session_id=session_id,
+                    live_request_queue=queue,
+                    run_config=run_config,
+                )
+            except BaseException:
+                queue.close()
+                raise
+            self._stream_gen += 1
+            gen = self._stream_gen
+            self._session_id = session_id
+            self._queue = queue
+            self._audio_sent_on_stream = False
+            self._pump = asyncio.create_task(self._read(stream, queue, gen))
+            return True
 
     async def _default_runner(self):
         from google.adk.agents import LlmAgent
@@ -378,11 +391,12 @@ class GeminiLiveSession:
         if text is None and self._adopted_voice_seq is not None:
             seq = self._adopted_voice_seq
             self._adopted_voice_seq = None
+            if seq != self._voice_turn_seq:
+                return
             self._turn = turn
             self._completed_turn = None
             self._barge_in_pending = False
-            if self._voice_turn_seq == seq:
-                self._voice_turn_seq = None
+            self._voice_turn_seq = None
             return
 
         self._adopted_voice_seq = None
@@ -392,11 +406,17 @@ class GeminiLiveSession:
         self._reset_turn_timing()
         if self._queue is None:
             try:
-                await self._open_stream(resumption_handle=self._resumption_handle)
+                opened = await self._open_stream(
+                    resumption_handle=self._resumption_handle,
+                    expected_gen=self._stream_gen,
+                    only_if_closed_queue=True,
+                )
             except Exception as exc:
                 await self._events.put(exc)
                 return
-            if self._screen_allowed and self._latest_frame is not None:
+            if self._closed or self._queue is None:
+                return
+            if opened and self._screen_allowed and self._latest_frame is not None:
                 # Electron may skip unchanged captures. Prime the new stream
                 # with its first frame before sending the next user's input.
                 self._send_frame_now(self._latest_frame, time.monotonic())
@@ -706,12 +726,23 @@ class GeminiLiveSession:
             and self._media_state_set
             and (self._mic_state == "live" or self._screen_state == "active")
         ):
+            expected_gen = self._stream_gen
             try:
-                await self._open_stream(resumption_handle=self._resumption_handle)
+                opened = await self._open_stream(
+                    resumption_handle=self._resumption_handle,
+                    expected_gen=expected_gen,
+                    only_if_closed_queue=True,
+                )
             except Exception as exc:
                 await self._events.put(exc)
                 return
-            if self._screen_state == "active" and self._latest_frame is not None:
+            if (
+                opened
+                and self._queue is not None
+                and not self._closed
+                and self._screen_state == "active"
+                and self._latest_frame is not None
+            ):
                 self._send_frame_now(self._latest_frame, time.monotonic())
 
     def _reject_pending(self, detail: str) -> None:
@@ -733,12 +764,22 @@ class GeminiLiveSession:
           edges: The arrows, each from a source node id to a target node id.
         """
         session = getattr(tool_context, "session", None)
-        if getattr(session, "id", None) != self._session_id:
+        if (
+            self._closed
+            or self._reconnecting
+            or self._session_id is None
+            or getattr(session, "id", None) != self._session_id
+        ):
             return {"ok": False, "detail": "the task is no longer active"}
 
         turn = self._turn
         turn_seq = 0
-        if self._barge_in_pending and self._media_state_set and self._mic_state == "live":
+        if (
+            self._barge_in_pending
+            and self._media_state_set
+            and self._mic_state == "live"
+            and not self._reconnecting
+        ):
             self._barge_in_pending = False
             self._turn = None
             self._completed_turn = None
@@ -952,6 +993,10 @@ class GeminiLiveSession:
         self._clear_frame_state()
         self._in_text = ""
         self._out_text = ""
+        self._voice_turn_seq = None
+        self._adopted_voice_seq = None
+        self._barge_in_pending = False
+        self._reset_turn_timing()
         old_queue.close()
         self._reject_pending("live stream reconnected")
 
@@ -1009,6 +1054,7 @@ class GeminiLiveSession:
                 opened = await self._open_stream(
                     resumption_handle=self._resumption_handle,
                     expected_gen=stream_gen,
+                    only_if_closed_queue=True,
                 )
             except Exception as exc:
                 if self._closed or stream_gen != self._stream_gen:

@@ -962,6 +962,212 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(err["payload"]["recoverable"])
                 self.assertEqual(len(r_perm[1].calls), 0)
 
+    async def test_draw_diagram_rejects_none_session_id_when_stream_unavailable(self):
+        runner = StubRunner()
+
+        async def factory():
+            return runner, "local-user", "s-1"
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "TOOL_RESULT_TIMEOUT_S", 0.05),
+        ):
+            await session.start()
+            try:
+                await session.set_media_state("live", "active")
+                session._barge_in_pending = True
+
+                # 1) Simulate reconnect in progress where _session_id is cleared.
+                session._reconnecting = True
+                session._session_id = None
+                res_reconnecting = await session.draw_diagram(
+                    [], [], SimpleNamespace(function_call_id="fc-1", session=None)
+                )
+                self.assertFalse(res_reconnecting["ok"])
+                self.assertIsNone(session._voice_turn_seq)
+                self.assertTrue(session._barge_in_pending)
+
+                # 2) Even if _reconnecting is False and _session_id is None, missing session id fails.
+                session._reconnecting = False
+                res_no_session = await session.draw_diagram(
+                    [],
+                    [],
+                    SimpleNamespace(function_call_id="fc-2", session=SimpleNamespace(id=None)),
+                )
+                self.assertFalse(res_no_session["ok"])
+                self.assertIsNone(session._voice_turn_seq)
+
+                # 3) After close(), missing session id is rejected and does not open a voice turn.
+                await runner.events.put(None)
+                await session.close()
+                res_closed = await session.draw_diagram(
+                    [], [], SimpleNamespace(function_call_id="fc-3", session=None)
+                )
+                self.assertFalse(res_closed["ok"])
+                self.assertIsNone(session._voice_turn_seq)
+            finally:
+                await runner.events.put(None)
+                await session.close()
+
+    async def test_reconnect_clears_stale_voice_turn_barge_in_and_timing_state(self):
+        runners = [StubRunner(), StubRunner()]
+        sessions = iter(zip(runners, ("s-1", "s-2"), strict=True))
+
+        async def factory():
+            runner, session_id = next(sessions)
+            return runner, "local-user", session_id
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session) as h:
+                await h.send(
+                    protocol.make(
+                        "media_state", None, {"mic": "live", "screen": "active", "timing": True}
+                    )
+                )
+                # Open an unauthorized voice turn and leave barge-in/adopted/timing flags dirty.
+                await runners[0].events.put(
+                    event(
+                        input_transcription=types.Transcription(text="Before drop", finished=True)
+                    )
+                )
+                await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 1
+                )
+                session.prepare_voice_turn(1)
+                session._barge_in_pending = True
+                session._turn_first_response_sent = True
+                session._turn_first_audio_sent = True
+                session._turn_speech_end_sent = True
+
+                await runners[0].events.put(event(go_away=types.LiveServerGoAway(time_left="5s")))
+                await h.wait_for(
+                    lambda m: m["type"] == "media_status" and m["payload"]["event"] == "reconnected"
+                )
+                self.assertIsNone(session._voice_turn_seq)
+                self.assertIsNone(session._adopted_voice_seq)
+                self.assertFalse(session._barge_in_pending)
+                self.assertFalse(session._turn_first_response_sent)
+                self.assertFalse(session._turn_first_audio_sent)
+                self.assertFalse(session._turn_speech_end_sent)
+
+                # Post-reconnect speech starts a clean voice turn with reason="speech".
+                await runners[1].events.put(
+                    event(input_transcription=types.Transcription(text="After drop", finished=True))
+                )
+                vt2 = await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 2
+                )
+                self.assertEqual(vt2["payload"]["reason"], "speech")
+                await h.send(
+                    protocol.make("request", "t-2", {"input": {"kind": "voice", "turn_seq": 2}})
+                )
+                t2_user = await h.wait_for(
+                    lambda m: (
+                        m["type"] == "transcript"
+                        and m["task_id"] == "t-2"
+                        and m["payload"]["role"] == "user"
+                    )
+                )
+                self.assertEqual(t2_user["payload"]["text"], "After drop")
+                t2_stages = [m["payload"]["stage"] for m in h.of("t-2", "timing")]
+                self.assertIn("turn_start", t2_stages)
+                self.assertIn("speech_end", t2_stages)
+                await h.send(protocol.make("media_state", None, {"mic": "off", "screen": "off"}))
+                await runners[1].events.put(None)
+        self.assertEqual(h.of(None, "error"), [])
+
+    async def test_concurrent_interrupt_and_start_turn_open_only_one_stream(self):
+        runners = [StubRunner(), StubRunner(), StubRunner()]
+        session_ids = iter(("s-1", "s-2", "s-3"))
+        call_count = 0
+        second_started = asyncio.Event()
+        allow_second = asyncio.Event()
+
+        async def factory():
+            nonlocal call_count
+            idx = call_count
+            call_count += 1
+            sid = next(session_ids)
+            if idx == 1:
+                second_started.set()
+                await allow_second.wait()
+            return runners[idx], "local-user", sid
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            await session.start()
+            try:
+                await session.set_media_state("live", "active")
+                await session.start_turn(1, "first")
+                await session.send_frame_image("f-1", b"\xff\xd8f1")
+
+                interrupt_task = asyncio.create_task(session.interrupt(1))
+                await asyncio.wait_for(second_started.wait(), timeout=2)
+
+                # While interrupt() awaits runner_factory(), start_turn() runs concurrently.
+                start_task = asyncio.create_task(session.start_turn(2, "second"))
+                await asyncio.sleep(0.02)
+                allow_second.set()
+
+                await asyncio.wait_for(asyncio.gather(interrupt_task, start_task), timeout=2)
+                self.assertEqual(call_count, 2)
+                self.assertEqual(len(runners[1].calls), 1)
+                self.assertEqual(len(runners[2].calls), 0)
+
+                sent = queued(session)
+                self.assertEqual([r.blob.data for r in sent if r.blob], [b"\xff\xd8f1"])
+                self.assertEqual([r.content.parts[0].text for r in sent if r.content], ["second"])
+            finally:
+                allow_second.set()
+                for r in runners:
+                    await r.events.put(None)
+                await session.close()
+
+    async def test_start_turn_does_not_adopt_stale_voice_turn_seq(self):
+        runner = StubRunner()
+
+        async def factory():
+            return runner, "local-user", "s-1"
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            await session.start()
+            try:
+                await session.set_media_state("live", "active")
+                # Open voice turn 1, then advance directly to voice turn 2 (e.g. barge-in).
+                await runner.events.put(
+                    event(input_transcription=types.Transcription(text="Turn 1", finished=True))
+                )
+                await runner.events.put(event(interrupted=True))
+                await runner.events.put(
+                    event(input_transcription=types.Transcription(text="Turn 2", finished=False))
+                )
+                # Wait for _read to process all three events.
+                for _ in range(50):
+                    if session._voice_turn_seq == 2:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(session._voice_turn_seq, 2)
+
+                # Stale authorization for turn_seq=1 must not steal events from turn_seq=2.
+                session.prepare_voice_turn(1)
+                await session.start_turn(1, None)
+                self.assertIsNone(session._turn)
+                self.assertEqual(session._voice_turn_seq, 2)
+
+                emitted = session.translate(
+                    event(input_transcription=types.Transcription(text=" more", finished=True))
+                )
+                transcripts = [e for e in emitted if e.kind == "input_transcript"]
+                self.assertEqual(len(transcripts), 1)
+                self.assertEqual((transcripts[0].turn, transcripts[0].turn_seq), (0, 2))
+                self.assertEqual(transcripts[0].text, "Turn 2 more")
+            finally:
+                await runner.events.put(None)
+                await session.close()
+
 
 if __name__ == "__main__":
     unittest.main()
