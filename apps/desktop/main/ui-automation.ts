@@ -34,6 +34,13 @@ export interface UiaElement {
   type: string;
   bounds: UiaBounds;
 }
+/** A resolved element with the identity a native driver needs. Main only. */
+export interface NativeTarget {
+  element: UiaElement;
+  windowId: string;
+  processId: number;
+  runtimeId: string;
+}
 export interface UiaSnapshot {
   id: string;
   /** Target-window DPI awareness value, not a monitor-coordinate scale. */
@@ -244,6 +251,18 @@ export class UiaReader {
 
   /** Re-read instead of trusting old pixels. No action is dispatched by this class. */
   async resolve(snapshotId: string, ref: string, signal?: AbortSignal): Promise<UiaElement | null> {
+    return (await this.resolveTarget(snapshotId, ref, signal))?.element ?? null;
+  }
+
+  /**
+   * As resolve, plus the native identity a driver needs. Main only: the
+   * runtime id and window handle must never reach the worker or renderer.
+   */
+  async resolveTarget(
+    snapshotId: string,
+    ref: string,
+    signal?: AbortSignal,
+  ): Promise<NativeTarget | null> {
     const snapshot = this.latest;
     const wanted = snapshot?.refs.get(ref);
     if (!snapshot || snapshot.id !== snapshotId || !wanted || signal?.aborted) return null;
@@ -272,6 +291,28 @@ export class UiaReader {
       this.invalidate();
       return null;
     }
-    return publicElement(target, ref);
+    return {
+      element: publicElement(target, ref),
+      windowId: observation.windowId,
+      processId: observation.processId,
+      runtimeId: target.runtimeId,
+    };
+  }
+
+  /**
+   * Control names in the window in front, or null if it is not the given
+   * window. Leaves the latest snapshot as it is; used to check a click's effect.
+   */
+  async namesIn(
+    windowId: string,
+    processId: number,
+    signal?: AbortSignal,
+  ): Promise<string[] | null> {
+    const epoch = this.epoch;
+    const observation = await this.read(signal);
+    if (!observation || epoch !== this.epoch || signal?.aborted) return null;
+    if (observation.windowId !== windowId || observation.processId !== processId) return null;
+    // A capped name is only a prefix, so it cannot prove an exact name is showing.
+    return observation.controls.filter((c) => !c.capped).map((c) => c.name);
   }
 }

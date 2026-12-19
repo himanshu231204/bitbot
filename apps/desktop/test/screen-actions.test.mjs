@@ -1,0 +1,252 @@
+// ScreenActions: the gate between a worker's click proposal and the native driver.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { UiaReader } from "../dist/main/ui-automation.js";
+import { ScreenActions } from "../dist/main/screen-actions.js";
+
+const button = (name, runtimeId = "7.1") => ({
+  runtimeId,
+  name,
+  type: "Button",
+  sensitive: false,
+  bounds: { x: 100, y: 100, width: 80, height: 30 },
+});
+const window = (controls, overrides = {}) => ({
+  windowId: "22",
+  processId: 123,
+  dpi: 96,
+  bounds: { x: 0, y: 0, width: 800, height: 600 },
+  controls,
+  ...overrides,
+});
+
+/** A screen whose contents the test changes; the driver's click flips the button. */
+function setup(options = {}) {
+  const screen = { value: window([button("Turn on")]) };
+  const reads = [];
+  const reader = new UiaReader(async () => {
+    reads.push(screen.value);
+    return screen.value;
+  });
+  const clicks = [];
+  const driver = {
+    click: options.click
+      ? (target, signal) => options.click(target, signal, screen)
+      : async (target) => {
+          clicks.push(target);
+          screen.value = window([button("Turn off")]);
+          return { ok: true, method: "invoke" };
+        },
+  };
+  const clock = { now: 1000 };
+  const timings = [];
+  const actions = new ScreenActions({
+    reader,
+    driver,
+    enabled: options.enabled ?? (() => true),
+    // Real time plus an offset the stale-snapshot test pushes forward.
+    now: () => clock.now + performance.now(),
+    timing: { record: (r) => timings.push(r) },
+    verifyTimeoutMs: options.verifyTimeoutMs ?? 300,
+    verifyIntervalMs: 10,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  });
+  return { actions, screen, clicks, clock, timings, reads };
+}
+
+const proposal = (snapshotId, overrides = {}) => ({
+  call_id: "c-1",
+  based_on_frame_id: null,
+  snapshot_id: snapshotId,
+  target: { ref: "e1" },
+  expect: { name: "Turn off" },
+  ...overrides,
+});
+const signal = () => new AbortController().signal;
+
+test("read lists the controls and names the snapshot", async () => {
+  const { actions, timings } = setup();
+  const read = await actions.read("t-1", signal());
+  assert.equal(read.ok, true);
+  assert.match(read.snapshot_id, /\S/);
+  assert.equal(read.detail, 'e1 Button "Turn on"');
+  assert.equal(read.detail.includes("7.1"), false);
+  assert.deepEqual(
+    timings.map((t) => [t.stage, t.taskId]),
+    [["screen_observed", "t-1"]],
+  );
+});
+
+test("a valid click is dispatched once and verified by a fresh read", async () => {
+  const { actions, clicks, timings } = setup();
+  const read = await actions.read("t-1", signal());
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.deepEqual(
+    { ok: result.ok, outcome: result.outcome },
+    { ok: true, outcome: "verified" },
+  );
+  assert.equal(clicks.length, 1);
+  assert.equal(clicks[0].runtimeId, "7.1");
+  assert.equal(clicks[0].windowId, "22");
+  assert.equal(result.detail.includes("7.1"), false);
+  assert.deepEqual(
+    timings.map((t) => t.stage),
+    ["screen_observed", "action_proposed", "input_dispatched", "verified_action"],
+  );
+});
+
+test("disabled actions refuse to read or click", async () => {
+  const { actions, clicks } = setup({ enabled: () => false });
+  const read = await actions.read("t-1", signal());
+  assert.equal(read.ok, false);
+  const result = await actions.click("t-1", proposal("s-1"), signal());
+  assert.deepEqual([result.ok, result.outcome], [false, "blocked"]);
+  assert.equal(clicks.length, 0);
+});
+
+test("a stale snapshot is blocked without moving anything", async () => {
+  const { actions, clicks, clock } = setup();
+  const read = await actions.read("t-1", signal());
+  clock.now += 10_001;
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "blocked");
+  assert.equal(clicks.length, 0);
+});
+
+test("a snapshot read for another task is blocked", async () => {
+  const { actions, clicks } = setup();
+  const read = await actions.read("t-1", signal());
+  const result = await actions.click("t-2", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "blocked");
+  assert.equal(clicks.length, 0);
+});
+
+test("an unknown snapshot id is blocked", async () => {
+  const { actions, clicks } = setup();
+  await actions.read("t-1", signal());
+  const result = await actions.click("t-1", proposal("not-it"), signal());
+  assert.equal(result.outcome, "blocked");
+  assert.equal(clicks.length, 0);
+});
+
+test("a different window in front blocks the click", async () => {
+  const { actions, clicks, screen } = setup();
+  const read = await actions.read("t-1", signal());
+  screen.value = window([button("Turn on")], { windowId: "99" });
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "blocked");
+  assert.equal(clicks.length, 0);
+});
+
+test("a changed control blocks the click", async () => {
+  const { actions, clicks, screen } = setup();
+  const read = await actions.read("t-1", signal());
+  screen.value = window([button("Turn on", "7.2")]);
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "blocked");
+  assert.equal(clicks.length, 0);
+});
+
+test("one read allows one click", async () => {
+  const { actions, clicks } = setup();
+  const read = await actions.read("t-1", signal());
+  await actions.click("t-1", proposal(read.snapshot_id), signal());
+  const again = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(again.outcome, "blocked");
+  assert.equal(clicks.length, 1);
+});
+
+test("an expected name already showing is blocked, since it could not prove the click", async () => {
+  const { actions, clicks, screen } = setup();
+  screen.value = window([button("Turn on"), button("Turn off", "7.9")]);
+  const read = await actions.read("t-1", signal());
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "blocked");
+  assert.equal(clicks.length, 0);
+});
+
+test("Stop before dispatch cancels and nothing is clicked", async () => {
+  const { actions, clicks } = setup();
+  const read = await actions.read("t-1", signal());
+  const stop = new AbortController();
+  stop.abort();
+  const result = await actions.click("t-1", proposal(read.snapshot_id), stop.signal);
+  assert.equal(result.outcome, "cancelled");
+  assert.equal(clicks.length, 0);
+});
+
+test("Stop during the move cancels and is never reported as verified", async () => {
+  const stop = new AbortController();
+  const { actions } = setup({
+    click: (_target, signal, screen) =>
+      new Promise((resolve) => {
+        signal.addEventListener("abort", () => resolve({ ok: false }));
+        setTimeout(() => {
+          screen.value = window([button("Turn off")]);
+          stop.abort();
+        }, 5);
+      }),
+  });
+  const read = await actions.read("t-1", signal());
+  const result = await actions.click("t-1", proposal(read.snapshot_id), stop.signal);
+  assert.equal(result.outcome, "cancelled");
+});
+
+test("cancel() forgets the snapshot, so a late proposal cannot run", async () => {
+  const { actions, clicks } = setup();
+  const read = await actions.read("t-1", signal());
+  actions.cancel();
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "blocked");
+  assert.equal(clicks.length, 0);
+});
+
+test("a second click while one is in flight is blocked", async () => {
+  let release;
+  const { actions } = setup({
+    click: (_t, _s, screen) =>
+      new Promise((resolve) => {
+        release = () => {
+          screen.value = window([button("Turn off")]);
+          resolve({ ok: true, method: "mouse" });
+        };
+      }),
+  });
+  const read = await actions.read("t-1", signal());
+  const first = actions.click("t-1", proposal(read.snapshot_id), signal());
+  await new Promise((r) => setTimeout(r, 5));
+  const second = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(second.outcome, "blocked");
+  release();
+  assert.equal((await first).outcome, "verified");
+});
+
+test("no change within the timeout is not verified", async () => {
+  const { actions } = setup({
+    click: async () => ({ ok: true, method: "invoke" }),
+    verifyTimeoutMs: 50,
+  });
+  const read = await actions.read("t-1", signal());
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.deepEqual([result.ok, result.outcome], [false, "not_verified"]);
+});
+
+test("the expected name in another window does not verify", async () => {
+  const { actions } = setup({
+    click: async (_t, _s, screen) => {
+      screen.value = window([button("Turn off")], { windowId: "99" });
+      return { ok: true, method: "invoke" };
+    },
+    verifyTimeoutMs: 50,
+  });
+  const read = await actions.read("t-1", signal());
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "not_verified");
+});
+
+test("a driver failure is reported as failed", async () => {
+  const { actions } = setup({ click: async () => ({ ok: false }) });
+  const read = await actions.read("t-1", signal());
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.deepEqual([result.ok, result.outcome], [false, "failed"]);
+});
