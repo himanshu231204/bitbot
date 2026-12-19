@@ -33,7 +33,7 @@ class FakeLiveSession:
         self.frames: list[dict[str, Any]] = []
         self.images: list[tuple[str, int]] = []
         self.audio_in = 0
-        self.tool_results: list[tuple[str, bool, str]] = []
+        self.tool_results: list[tuple[str, bool, str, str | None]] = []
         self.interrupted: list[int] = []
         self.mic_state: str = "off"
         self.screen_state: str = "off"
@@ -259,8 +259,10 @@ class FakeLiveSession:
     async def send_audio(self, pcm: bytes) -> None:
         self.audio_in += len(pcm)
 
-    async def send_tool_result(self, call_id: str, ok: bool, detail: str) -> None:
-        self.tool_results.append((call_id, ok, detail))
+    async def send_tool_result(
+        self, call_id: str, ok: bool, detail: str, snapshot_id: str | None = None
+    ) -> None:
+        self.tool_results.append((call_id, ok, detail, snapshot_id))
 
     async def interrupt(self, turn: int) -> None:
         self.interrupted.append(turn)
