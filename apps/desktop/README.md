@@ -4,7 +4,7 @@ The BitBot Electron app, in TypeScript. Today the bar runs the worker, takes typ
 
 ## Setup
 
-From the repository root, with Node 22.13 or newer (Electron Forge needs it):
+From the repository root, with Node 22.16 or newer (Electron Forge needs it):
 
 ```bash
 npm ci

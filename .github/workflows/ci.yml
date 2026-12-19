@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22.13.0  # documented minimum (root engines); keep in step
+          node-version: 22.16.0  # documented minimum (root engines); node:sqlite needs FTS5 (22.16+); keep in step
           cache: npm
       - uses: actions/setup-python@v7
         with:

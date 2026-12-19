@@ -161,8 +161,7 @@ export class MemoryStore {
   private prepareVectors(): void {
     const { dims, model } = this.options;
     const saved = this.conn.prepare("SELECT value FROM meta WHERE key = 'embedding'").get() as
-      | { value: string }
-      | undefined;
+      { value: string } | undefined;
     const current = `${model}:${dims}`;
     if (saved && saved.value !== current) this.conn.exec("DROP TABLE IF EXISTS memory_vec");
     this.conn.exec(
@@ -301,8 +300,7 @@ export class MemoryStore {
     const hits: MemoryHit[] = [];
     for (const [id, score] of ranked) {
       const row = this.conn.prepare("SELECT * FROM memories WHERE id = ?").get(id) as unknown as
-        | Row
-        | undefined;
+        Row | undefined;
       if (row) hits.push({ ...toRecord(row), score });
     }
     return hits;

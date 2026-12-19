@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6.svg)](QUICKSTART.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg)](workers/agent/pyproject.toml)
-[![Node 22.13+](https://img.shields.io/badge/node-22.13%2B-339933.svg)](package.json)
+[![Node 22.16+](https://img.shields.io/badge/node-22.16%2B-339933.svg)](package.json)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 </div>
@@ -36,7 +36,7 @@ The design decisions behind this (the Skydive comparison, the live loop, framewo
 
 ## Quick start
 
-Needs Git, Node.js 22.13+ and Python 3.11+. No API key, GPU or Windows machine is needed for the tests.
+Needs Git, Node.js 22.16+ and Python 3.11+. No API key, GPU or Windows machine is needed for the tests.
 
 ```bash
 git clone https://github.com/himanshu231204/bitbot.git
