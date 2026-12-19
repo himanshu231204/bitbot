@@ -9,7 +9,8 @@ module.exports = {
     name: "BitBot",
     executableName: "bitbot",
     icon: ICON, // Packager adds .ico on Windows
-    asar: true,
+    // External Windows PowerShell cannot read a virtual ASAR path.
+    asar: { unpack: "**/dist/main/uia-snapshot.ps1" },
     // Ship the compiled app only: no TypeScript sources, tests or docs.
     ignore: [
       /^\/(main|preload|renderer|overlay|shared|scripts|test)\//,
