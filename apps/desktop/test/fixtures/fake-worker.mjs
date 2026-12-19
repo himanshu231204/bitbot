@@ -54,6 +54,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (msg.type === "cancel") {
     out("cancel_ack", t, { reason: msg.payload.reason });
+    if (scenario === "voice-turn-on-cancel") {
+      out("voice_turn", null, { turn_seq: 4, reason: "speech" });
+      return;
+    }
     // A late result for the cancelled task: the bridge must drop it.
     out("speech", t, { text: "late speech after cancel" });
     out("diagram_proposal", t, { call_id: "late", based_on_frame_id: null, diagram: goodDiagram });
