@@ -7,6 +7,7 @@ Python worker for Google ADK and the Gemini Live session. Electron main starts i
 | `bitbot_worker/worker.py` | Task bookkeeping: forwards input to the session, turns tool calls into proposals for the active task, drops events from stopped, superseded or finished tasks |
 | `bitbot_worker/live.py` | The `LiveSession` interface the worker drives |
 | `bitbot_worker/gemini_live.py` | Gemini Live session through ADK `run_live`: mic audio and desktop frames in, speech audio, transcripts and tool calls out (`draw_diagram`, `draw_on_screen`, `read_screen`, `show_annotation`, `clear_annotations`) |
+| `bitbot_worker/ollama_live.py` | Offline fallback: Gemma through a local Ollama server (`/api/chat` streaming, tools, images), same events and tool proposals as Gemini Live |
 | `bitbot_worker/media.py` | Loopback binary channel for frames, mic audio and model speech |
 | `bitbot_worker/fake_live.py` | Scripted session for offline tests, read from `tests/fixtures/live/*.json` |
 | `bitbot_worker/diagram.py` | Diagram rules JSON Schema cannot express: unique node IDs, edges between existing nodes |
@@ -39,6 +40,19 @@ python -m bitbot_worker --session gemini_live
 ```
 
 `--model` overrides the default `gemini-3.8-live`. Without a key or without the live requirements, the worker writes one `session_failed` error and exits.
+
+## Offline session (Ollama and Gemma)
+
+```bash
+ollama serve            # in another terminal
+ollama pull gemma3:4b   # a placeholder default; the model is chosen by the 16 GB benchmark (#52)
+python -m bitbot_worker --session ollama --model gemma3:4b
+```
+
+- **Local only:** `--ollama-host` must be `localhost`, `127.0.0.1` or `::1`, so prompts and screen frames never leave the machine.
+- **Startup checks:** Ollama reachable, model installed, and `tools` in its capabilities. Any failure writes one `session_failed` error that names the fix (`ollama serve`, `ollama pull <model>`, pick a tool-capable model). A model without `vision` still works; frames are not sent to it.
+- **Tools:** the same four as Gemini Live. `read_screen` waits up to 3 seconds and the model continues with the answer; the other three are fire and continue. Everything is a proposal that Electron main decides.
+- **Not yet:** local speech recognition and speech output. Voice turns get a short "type your request" reply and mic audio is dropped. Tests use a fake Ollama server (`tests/fake_ollama.py`); a real Gemma run on a 16 GB machine is not done yet.
 
 ## Gemini Live session
 
