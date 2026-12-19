@@ -204,6 +204,17 @@ export class MemoryStore {
       .get(kind, text) as { id: number | bigint } | undefined;
     if (same) {
       db.prepare("UPDATE memories SET created_at = ? WHERE id = ?").run(now, same.id);
+      // A copy saved while embedding was down gets its vector now.
+      if (embedding && this.vectorSearch) {
+        const key = BigInt(same.id);
+        const has = db.prepare("SELECT 1 AS x FROM memory_vec WHERE rowid = ?").get(key);
+        if (!has) {
+          db.prepare("INSERT INTO memory_vec (rowid, embedding) VALUES (?, ?)").run(
+            key,
+            vectorBytes(embedding),
+          );
+        }
+      }
       return toRecord(
         db.prepare("SELECT * FROM memories WHERE id = ?").get(same.id) as unknown as Row,
       );

@@ -215,3 +215,12 @@ test("the packager unpacks the sqlite-vec platform packages", () => {
   const forge = require(join(app, "forge.config.js"));
   assert.equal(forge.packagerConfig.asar.unpackDir, "**/node_modules/sqlite-vec-*");
 });
+
+test("saving the same text again adds the vector it lacked", () => {
+  store.add("preference", "Uses Brave", null);
+  assert.equal(store.vectorCount(), 0);
+  store.add("preference", "Uses Brave", vectorFor("Uses Brave"));
+  assert.equal(store.count(), 1);
+  assert.equal(store.vectorCount(), 1);
+  assert.equal(store.search("which browser", vectorFor("which browser"), 5).length, 1);
+});
