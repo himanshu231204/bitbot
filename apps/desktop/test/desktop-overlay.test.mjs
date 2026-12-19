@@ -61,7 +61,14 @@ test("a window is capture-protected and click-through before it is placed, paint
   const { overlay, log } = rig();
   const result = overlay.show([box(100, 100)], "replace");
   assert.equal(result.ok, true);
-  assert.deepEqual(log, ["2:protect", "2:clickThrough", "2:place", "2:paint", "2:show", "visible:true"]);
+  assert.deepEqual(log, [
+    "2:protect",
+    "2:clickThrough",
+    "2:place",
+    "2:paint",
+    "2:show",
+    "visible:true",
+  ]);
 });
 
 test("only monitors with shapes get a window, and each gets only its own shapes", () => {
@@ -95,7 +102,10 @@ test("add keeps earlier shapes, replace drops them, and the total is capped", ()
   assert.equal(windows[0].painted.at(-1).shapes.length, 2);
   overlay.show([box(400, 10)], "replace");
   assert.equal(windows[0].painted.at(-1).shapes.length, 1);
-  overlay.show(Array.from({ length: MAX_PAINT_SHAPES }, (_, i) => box(i, 10)), "add");
+  overlay.show(
+    Array.from({ length: MAX_PAINT_SHAPES }, (_, i) => box(i, 10)),
+    "add",
+  );
   assert.equal(windows[0].painted.at(-1).shapes.length, MAX_PAINT_SHAPES);
 });
 

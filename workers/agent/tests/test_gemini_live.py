@@ -475,7 +475,13 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in agent.tools}
         self.assertEqual(
             set(tools),
-            {"draw_diagram", "read_screen", "show_annotation", "clear_annotations", "draw_on_screen"},
+            {
+                "draw_diagram",
+                "read_screen",
+                "show_annotation",
+                "clear_annotations",
+                "draw_on_screen",
+            },
         )
         # ADK's live guide: a quick lookup blocks so the model waits for the
         # tree; proposals run in the background so speech keeps flowing.

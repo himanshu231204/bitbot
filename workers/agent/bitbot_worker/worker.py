@@ -76,7 +76,9 @@ def _number_in(value: Any, low: float, high: float) -> bool:
 
 
 def _point_ok(value: Any) -> bool:
-    return isinstance(value, list) and len(value) == 2 and all(_number_in(v, 0, 1000) for v in value)
+    return (
+        isinstance(value, list) and len(value) == 2 and all(_number_in(v, 0, 1000) for v in value)
+    )
 
 
 def draw_shape_problems(shape: Any) -> list[str]:
@@ -96,7 +98,9 @@ def draw_shape_problems(shape: Any) -> list[str]:
         if not _point_ok(shape.get("at")):
             problems.append(f"{kind} at must be [x, y] between 0 and 1000")
         size = shape.get("size")
-        if not (isinstance(size, list) and len(size) == 2 and all(_number_in(v, 1, 1000) for v in size)):
+        if not (
+            isinstance(size, list) and len(size) == 2 and all(_number_in(v, 1, 1000) for v in size)
+        ):
             problems.append(f"{kind} size must be [width, height] between 1 and 1000")
     elif kind == "stroke":
         allowed = {"kind", "color", "points"}

@@ -60,7 +60,15 @@ export type PaintShape =
       /** Draw the label centred inside the shape instead of above it. */
       inside?: boolean;
     }
-  | { kind: "arrow"; color: DrawColor; x1: number; y1: number; x2: number; y2: number; label?: string }
+  | {
+      kind: "arrow";
+      color: DrawColor;
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      label?: string;
+    }
   | { kind: "stroke"; color: DrawColor; points: Point[] }
   | { kind: "text"; color: DrawColor; x: number; y: number; text: string };
 
@@ -74,7 +82,14 @@ const FRAME_RING = 8;
 export function topologyKey(displays: readonly FrameDisplay[]): string {
   return JSON.stringify(
     displays
-      .map((d) => [d.display_id, d.bounds.x, d.bounds.y, d.bounds.width, d.bounds.height, d.scale_factor])
+      .map((d) => [
+        d.display_id,
+        d.bounds.x,
+        d.bounds.y,
+        d.bounds.width,
+        d.bounds.height,
+        d.scale_factor,
+      ])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
   );
 }
@@ -108,11 +123,15 @@ export class FrameLedger {
     now: number,
   ): { ok: true; displays: FrameDisplay[] } | { ok: false; detail: string } {
     const frame = this.frames.find((f) => f.id === frameId);
-    if (!frame) return { ok: false, detail: "that screen frame is not known; look at the screen again" };
+    if (!frame)
+      return { ok: false, detail: "that screen frame is not known; look at the screen again" };
     if (now - frame.at > MAX_FRAME_AGE_MS)
       return { ok: false, detail: "that screen frame is too old; look at the screen again" };
     if (topologyKey(frame.displays) !== topologyKey(current))
-      return { ok: false, detail: "the monitors changed since that frame; look at the screen again" };
+      return {
+        ok: false,
+        detail: "the monitors changed since that frame; look at the screen again",
+      };
     return { ok: true, displays: frame.displays };
   }
 }
@@ -146,7 +165,13 @@ export function mapShapes(
           points: s.points.map(([x, y]): Point => [px(x), py(y)]),
         };
       case "text":
-        return { kind: "text", color: color(s.color), x: px(s.at[0]), y: py(s.at[1]), text: s.text };
+        return {
+          kind: "text",
+          color: color(s.color),
+          x: px(s.at[0]),
+          y: py(s.at[1]),
+          text: s.text,
+        };
       default:
         return {
           kind: s.kind,

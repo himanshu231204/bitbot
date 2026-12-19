@@ -30,13 +30,30 @@ test("an arrow, a stroke and text keep their points", () => {
   const shapes = drawing.mapShapes(
     [
       { kind: "arrow", from: [0, 0], to: [1000, 1000], color: "red", label: "Here" },
-      { kind: "stroke", points: [[500, 500], [1000, 0]] },
+      {
+        kind: "stroke",
+        points: [
+          [500, 500],
+          [1000, 0],
+        ],
+      },
       { kind: "text", at: [1000, 1000], text: "End" },
     ],
     [MAIN],
   );
-  assert.deepEqual(shapes[0], { kind: "arrow", color: "red", x1: 0, y1: 0, x2: 2880, y2: 1620, label: "Here" });
-  assert.deepEqual(shapes[1].points, [[1440, 810], [2880, 0]]);
+  assert.deepEqual(shapes[0], {
+    kind: "arrow",
+    color: "red",
+    x1: 0,
+    y1: 0,
+    x2: 2880,
+    y2: 1620,
+    label: "Here",
+  });
+  assert.deepEqual(shapes[1].points, [
+    [1440, 810],
+    [2880, 0],
+  ]);
   assert.deepEqual(shapes[2], { kind: "text", color: "mint", x: 2880, y: 1620, text: "End" });
 });
 
@@ -48,7 +65,10 @@ test("a shape that lies only in a gap between monitors is not visible", () => {
   assert.equal(drawing.visibleOn(gap, [a, b]), false);
   assert.equal(drawing.visibleOn({ ...gap, x: 900, y: 900 }, [a, b]), true);
   // A vertical line exactly on a monitor's edge still counts.
-  assert.equal(drawing.visibleOn({ kind: "arrow", color: "mint", x1: 0, y1: 0, x2: 0, y2: 500 }, [a]), true);
+  assert.equal(
+    drawing.visibleOn({ kind: "arrow", color: "mint", x1: 0, y1: 0, x2: 0, y2: 500 }, [a]),
+    true,
+  );
 });
 
 test("the frame ledger accepts a recent frame on unchanged monitors", () => {
@@ -62,7 +82,10 @@ test("the frame ledger refuses unknown, old and out-of-date frames", () => {
   const ledger = new drawing.FrameLedger();
   ledger.record("f-1", [LEFT, MAIN], 1000);
   assert.match(ledger.lookup("nope", [LEFT, MAIN], 1100).detail, /not known/);
-  assert.match(ledger.lookup("f-1", [LEFT, MAIN], 1000 + drawing.MAX_FRAME_AGE_MS + 1).detail, /too old/);
+  assert.match(
+    ledger.lookup("f-1", [LEFT, MAIN], 1000 + drawing.MAX_FRAME_AGE_MS + 1).detail,
+    /too old/,
+  );
   const moved = { ...MAIN, bounds: rect(10, 0, 2880, 1620) };
   assert.match(ledger.lookup("f-1", [LEFT, moved], 1100).detail, /monitors changed/);
   const scaled = { ...MAIN, scale_factor: 2 };
