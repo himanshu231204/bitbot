@@ -587,7 +587,6 @@ function registerIpc(
     screenStatus = { state, to: screenTo };
     if (bar.isDestroyed()) return;
     bar.webContents.send(EVENTS.screen, screenStatus);
-    bar.webContents.send(EVENTS.sharing, state === "active" ? shareTarget : null);
   };
   // Only the bar's own page may call these.
   const fromBar = (event: IpcMainInvokeEvent) =>
@@ -659,9 +658,6 @@ function registerIpc(
   });
   ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
     fromBar(event) && handle ? handle.bridge.state : "idle",
-  );
-  ipcMain.handle(CHANNELS.screenSharing, (event): ScreenSharing =>
-    fromBar(event) && screenStatus.state === "active" ? shareTarget : null,
   );
   ipcMain.handle(CHANNELS.screenStatus, (event): ScreenStatus =>
     fromBar(event) ? screenStatus : { state: "off", to: screenTo },

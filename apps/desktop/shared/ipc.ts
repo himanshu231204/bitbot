@@ -14,7 +14,6 @@ export const CHANNELS = {
   stopTask: "bitbot:stop-task",
   sendText: "bitbot:send-text",
   sessionState: "bitbot:session-state",
-  screenSharing: "bitbot:screen-sharing",
   screenStatus: "bitbot:screen-status",
   setScreenPaused: "bitbot:set-screen-paused",
   playbackFlushed: "bitbot:playback-flushed",
@@ -27,7 +26,6 @@ export const CHANNELS = {
 /** Main → renderer events. */
 export const EVENTS = {
   state: "bitbot:state",
-  sharing: "bitbot:sharing",
   screen: "bitbot:screen",
   mediaNotice: "bitbot:media-notice",
   transcript: "bitbot:transcript",
@@ -141,7 +139,6 @@ export interface BitBotApi {
   appInfo(): Promise<AppInfo>;
   /** The session state now, for a page that (re)loads while a session runs. */
   sessionState(): Promise<BridgeState>;
-  screenSharing(): Promise<ScreenSharing>;
   screenStatus(): Promise<ScreenStatus>;
   setScreenPaused(paused: boolean): Promise<void>;
   /** Fire-and-forget notification after playback.flush() clears queued speech. */
@@ -159,7 +156,6 @@ export interface BitBotApi {
   micFailed(reason: MicFailure): Promise<void>;
   onMicStatus(cb: (status: MicStatus) => void): Unsubscribe;
   onState(cb: (state: BridgeState) => void): Unsubscribe;
-  onScreenSharing(cb: (sharing: ScreenSharing) => void): Unsubscribe;
   onScreenStatus(cb: (status: ScreenStatus) => void): Unsubscribe;
   onMediaNotice(cb: (notice: MediaNotice) => void): Unsubscribe;
   onTranscript(cb: (event: TranscriptEvent) => void): Unsubscribe;
