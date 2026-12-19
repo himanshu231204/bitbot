@@ -40,7 +40,7 @@ import {
   type ScreenStatus,
   type SpeechAudioEvent,
 } from "../shared/ipc";
-import { consentPrompt, type Consent } from "./consent";
+import { actionsPrompt, consentPrompt, type Consent, type ConsentPrompt } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { MediaClient } from "./media-client";
 import { MicSession } from "./mic";
@@ -66,7 +66,13 @@ import {
 const DIST = path.join(__dirname, "..");
 const PAGE = path.join(DIST, "renderer", "index.html");
 const PAGE_URL = pathToFileURL(PAGE).toString();
-const REPO_ROOT = path.resolve(app.getAppPath(), "..", "..");
+/**
+ * Resolved lazily: Electron's `app` is not available until the app is running,
+ * so main must stay importable (for example in tests) without a live `app`.
+ */
+function repoRoot(): string {
+  return path.resolve(app.getAppPath(), "..", "..");
+}
 const ICON = path.join(
   DIST,
   "assets",
@@ -544,7 +550,7 @@ function createBridge(
   };
   bar.once("closed", closeMedia);
 
-  const { command, args, cwd } = workerCommand(REPO_ROOT);
+  const { command, args, cwd } = workerCommand(repoRoot());
   const bridge: WorkerBridge = new WorkerBridge({
     command,
     args,
@@ -594,6 +600,117 @@ function createBridge(
   };
 }
 
+/**
+ * Start a session: the mic/screen consent dialog first, then - only once a
+ * session is actually starting - the separate, default-off actions consent
+ * dialog, and the native folder picker when actions and a workspace are
+ * chosen. Returns the actions outcome (`actionsConsent`, `workspaceRoot`);
+ * returns null when the user declined to start a session. Nothing is
+ * persisted beyond the session.
+ *
+ * Exported so the consent flow can be driven with faked dialogs in tests.
+ */
+export async function startSession(deps: {
+  bar: BrowserWindow;
+  shareTarget: ScreenSharing;
+  gemini: boolean;
+  smokeMic: boolean;
+  loadContracts: () => Promise<Contracts>;
+  createBridge: (validators: Contracts, consent: () => Consent) => BridgeHandle;
+  handle: { current: BridgeHandle | null };
+  consent: () => Consent;
+  setConsent: (consent: Consent) => void;
+  setScreenPaused: (paused: boolean) => void;
+  invalidateScreenTools: () => void;
+  beginMic: (consented: boolean) => void;
+  startBridge: () => void;
+  dialog: {
+    showMessageBox: (browserWindow: BrowserWindow, options: any) => Promise<{ response: number }>;
+    showOpenDialog: (
+      browserWindow: BrowserWindow,
+      options: any,
+    ) => Promise<{ filePaths: string[]; canceled: boolean }>;
+  };
+  consentPrompt: (screen: ScreenSharing, gemini: boolean) => ConsentPrompt | null;
+  actionsPrompt: () => ConsentPrompt;
+}): Promise<{ actionsConsent: boolean; workspaceRoot: string | null } | null> {
+  if (
+    deps.handle.current &&
+    deps.handle.current.bridge.state !== "idle" &&
+    deps.handle.current.bridge.state !== "error"
+  ) {
+    return null;
+  }
+  let answer: Consent = { screen: false, mic: deps.smokeMic };
+  const prompt = deps.consentPrompt(deps.shareTarget, deps.gemini);
+  if (prompt) {
+    const { response } = await deps.dialog.showMessageBox(deps.bar, {
+      type: "question",
+      message: prompt.message,
+      detail: prompt.detail,
+      buttons: prompt.buttons,
+      defaultId: 0,
+      cancelId: 0,
+    });
+    const choice = prompt.choices[response];
+    if (!choice || deps.bar.isDestroyed()) return null;
+    answer = choice;
+  }
+  try {
+    const validators = await deps.loadContracts();
+    if (deps.bar.isDestroyed()) return null;
+    if (!deps.handle.current) {
+      deps.handle.current = deps.createBridge(validators, deps.consent);
+    }
+  } catch (err) {
+    console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
+    if (deps.bar.isDestroyed()) return null;
+    deps.bar.webContents.send(EVENTS.error, {
+      code: "session_failed",
+      message: "BitBot could not load its message checks, so no session was started.",
+      recoverable: false,
+    });
+    return null;
+  }
+  if (deps.handle.current!.bridge.state === "error") await deps.handle.current!.bridge.shutdown();
+  if (deps.bar.isDestroyed()) return null;
+
+  // Separate, default-off actions consent. A session has been granted, so ask
+  // about actions before media starts. Cancelling the folder picker leaves
+  // actions on for open_app only: no workspace, edit_file refuses until one
+  // is chosen in a later session.
+  const actions = deps.actionsPrompt();
+  let outcomeActionsConsent = false;
+  let outcomeWorkspaceRoot: string | null = null;
+  if (actions) {
+    const { response } = await deps.dialog.showMessageBox(deps.bar, {
+      type: "question",
+      message: actions.message,
+      detail: actions.detail,
+      buttons: actions.buttons,
+      defaultId: 0,
+      cancelId: 0,
+    });
+    const choice = actions.choices[response];
+    if (!choice || deps.bar.isDestroyed()) return null;
+    outcomeActionsConsent = !!choice.actions;
+    if (choice.actions && choice.workspace) {
+      const { filePaths, canceled } = await deps.dialog.showOpenDialog(deps.bar, {
+        properties: ["openDirectory", "createDirectory"],
+      });
+      outcomeWorkspaceRoot = canceled || filePaths.length === 0 ? null : (filePaths[0] ?? null);
+    }
+  }
+  if (deps.bar.isDestroyed()) return null;
+
+  deps.setConsent(answer);
+  deps.setScreenPaused(false);
+  deps.invalidateScreenTools();
+  deps.beginMic(answer.mic);
+  deps.startBridge();
+  return { actionsConsent: outcomeActionsConsent, workspaceRoot: outcomeWorkspaceRoot };
+}
+
 function registerIpc(
   bar: BrowserWindow,
   mic: MicSession,
@@ -602,6 +719,8 @@ function registerIpc(
   let handle: BridgeHandle | null = null;
   let starting: Promise<void> | null = null;
   let consent: Consent = { screen: false, mic: false };
+  let actionsConsent = false;
+  let workspaceRoot: string | null = null;
   let screenPaused = false;
   const shareTarget = screenShareTarget();
   const screenTo: ScreenDestination = shareTarget ?? MIC_TO;
@@ -650,63 +769,64 @@ function registerIpc(
     electron: process.versions.electron ?? "",
     platform: process.platform,
   }));
-  const startSession = async () => {
-    if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
-    let answer: Consent = { screen: false, mic: SMOKE_MIC };
-    const prompt = consentPrompt(shareTarget, GEMINI);
-    if (prompt) {
-      const { response } = await dialog.showMessageBox(bar, {
-        type: "question",
-        message: prompt.message,
-        detail: prompt.detail,
-        buttons: prompt.buttons,
-        defaultId: 0,
-        cancelId: 0,
-      });
-      const choice = prompt.choices[response];
-      if (!choice || bar.isDestroyed()) return;
-      answer = choice;
-    }
-    try {
-      const validators = await loadContracts();
-      if (bar.isDestroyed()) return;
-      handle ??= createBridge(
-        bar,
-        validators,
-        shareTarget,
-        () => screenStatus.state,
-        setScreenState,
-        () => screenPaused,
-        (paused) => {
-          screenPaused = paused;
+  const startSessionFlow = async (): Promise<void> => {
+    const result = await startSession({
+      bar,
+      shareTarget,
+      gemini: GEMINI,
+      smokeMic: SMOKE_MIC,
+      loadContracts,
+      createBridge: (validators, consentReader) =>
+        createBridge(
+          bar,
+          validators,
+          shareTarget,
+          () => screenStatus.state,
+          setScreenState,
+          () => screenPaused,
+          (paused) => {
+            screenPaused = paused;
+          },
+          mic,
+          consentReader,
+          timingLog,
+          screenToolsHandler,
+          () => screenTools.invalidate(),
+        ),
+      handle: {
+        get current(): BridgeHandle | null {
+          return handle;
         },
-        mic,
-        () => consent,
-        timingLog,
-        screenToolsHandler,
-        () => screenTools.invalidate(),
-      );
-    } catch (err) {
-      console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
-      if (bar.isDestroyed()) return;
-      bar.webContents.send(EVENTS.error, {
-        code: "session_failed",
-        message: "BitBot could not load its message checks, so no session was started.",
-        recoverable: false,
-      });
-      return;
+        set current(value: BridgeHandle | null) {
+          handle = value;
+        },
+      },
+      consent: () => consent,
+      setConsent: (value) => {
+        consent = value;
+      },
+      setScreenPaused: (paused) => {
+        screenPaused = paused;
+      },
+      invalidateScreenTools: () => screenTools.invalidate(),
+      beginMic: (consented) => {
+        mic.begin(consented);
+      },
+      startBridge: () => {
+        handle!.bridge.start();
+      },
+      dialog,
+      consentPrompt,
+      actionsPrompt,
+    });
+    if (result) {
+      actionsConsent = result.actionsConsent;
+      workspaceRoot = result.workspaceRoot;
     }
-    if (handle.bridge.state === "error") await handle.bridge.shutdown();
-    if (bar.isDestroyed()) return;
-    consent = answer;
-    screenPaused = false;
-    screenTools.invalidate();
-    mic.begin(answer.mic);
-    handle.bridge.start();
   };
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
-    starting ??= startSession().finally(() => {
+    starting ??= startSessionFlow().finally(() => {
       starting = null;
     });
     await starting;
@@ -731,6 +851,8 @@ function registerIpc(
   ipcMain.handle(CHANNELS.endSession, async (event) => {
     if (fromBar(event)) {
       screenTools.invalidate();
+      actionsConsent = false;
+      workspaceRoot = null;
       await handle?.bridge.shutdown();
     }
   });
@@ -775,11 +897,12 @@ function registerIpc(
   return { bridge: () => handle?.bridge ?? null };
 }
 
-if (handleSquirrelEvent(() => app.quit())) {
-  // The Windows installer started us to add or remove shortcuts; no window.
-} else if (!app.requestSingleInstanceLock()) {
-  app.quit();
-} else {
+if (process.versions.electron) {
+  if (handleSquirrelEvent(() => app.quit())) {
+    // The Windows installer started us to add or remove shortcuts; no window.
+  } else if (!app.requestSingleInstanceLock()) {
+    app.quit();
+  } else {
   app.on("web-contents-created", (_event, contents) => {
     contents.on("will-attach-webview", (event) => event.preventDefault());
   });
@@ -819,5 +942,6 @@ if (handleSquirrelEvent(() => app.quit())) {
       bar.focus();
     });
   });
+  }
   app.on("window-all-closed", () => app.quit());
 }

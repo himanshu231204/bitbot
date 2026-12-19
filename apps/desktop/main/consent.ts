@@ -5,6 +5,8 @@ import type { ScreenSharing } from "../shared/ipc";
 export interface Consent {
   screen: boolean;
   mic: boolean;
+  actions?: boolean;
+  workspace?: boolean;
 }
 
 export interface ConsentPrompt {
@@ -35,5 +37,27 @@ export function consentPrompt(screen: ScreenSharing, gemini: boolean): ConsentPr
       "BitBot sends your microphone audio to Google Gemini Live until you end the session. Gemini Live usage, including listening time, may be billed while the session is open.",
     buttons: ["Cancel", "No mic", "Use mic"],
     choices: [null, { screen: false, mic: false }, { screen: false, mic: true }],
+  };
+}
+
+/**
+ * The separate, default-off actions consent dialog, shown after the
+ * mic/screen consent when a session actually starts. The first button is the
+ * cancel-equivalent for actions: it starts the session with no actions grant.
+ * `workspace` is only meaningful when `actions` is true.
+ */
+export function actionsPrompt(): ConsentPrompt {
+  return {
+    message: "Let BitBot open apps and edit files for this session?",
+    detail:
+      "Allowing actions lets BitBot open apps from your Start menu and edit files in a "
+      + "workspace folder you pick. Edits need your confirmation first, and nothing is "
+      + "remembered after the session ends.",
+    buttons: ["No actions", "Allow open apps only", "Allow actions and choose a folder"],
+    choices: [
+      { screen: false, mic: false, actions: false },
+      { screen: false, mic: false, actions: true, workspace: false },
+      { screen: false, mic: false, actions: true, workspace: true },
+    ],
   };
 }
