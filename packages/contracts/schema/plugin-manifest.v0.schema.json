@@ -32,11 +32,11 @@
   "allOf": [
     {
       "if": { "properties": { "transport": { "const": "stdio" } } },
-      "then": { "required": ["command"] }
+      "then": { "required": ["command"], "properties": { "command": { "type": "array", "minItems": 1 } } }
     },
     {
       "if": { "properties": { "transport": { "enum": ["streamable_http", "rest_adapter"] } } },
-      "then": { "required": ["endpoint"] }
+      "then": { "required": ["endpoint"], "properties": { "endpoint": { "type": "string", "minLength": 1 } } }
     }
   ]
 }
