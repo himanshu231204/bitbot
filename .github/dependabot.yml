@@ -1,0 +1,58 @@
+# Dependabot opens at most one grouped pull request a week per ecosystem, so
+# updates arrive as a small, reviewable batch instead of a stream of PRs.
+# Security updates (once turned on in the repository settings) still come
+# straight away and separately. Dependabot PRs skip the Open Code Review
+# summary check and the changelog line (see CONTRIBUTING.md).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/" # npm workspaces: one lockfile for the app and packages
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The requirements files are a full pip freeze, so most pins are packages that
+  # google-adk pulls in and caps (websockets, OpenTelemetry, tenacity, ...).
+  # Updating those one by one only produces PRs that can't install, so only the
+  # worker's direct dependencies are updated; the rest follow google-adk.
+  - package-ecosystem: pip
+    directory: "/workers/agent" # pinned requirements-live.txt and requirements-dev.txt
+    allow:
+      - dependency-name: "google-adk"
+      - dependency-name: "jsonschema"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    labels: [dependencies, "area: worker"]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      pip-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    labels: [dependencies, "area: ci"]
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      github-actions:
+        patterns: ["*"]

@@ -1,0 +1,36 @@
+# Thanks people for their first issue or pull request in BitBot and points
+# them at what happens next. Posts one comment; changes nothing else.
+#
+# Security: runs on pull_request_target so it can comment on pull requests
+# from forks, but it never checks out or runs the pull request's code.
+name: Welcome
+
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  welcome:
+    name: Welcome first-time contributors
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/first-interaction@v3
+        with:
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          issue_message: |
+            Thanks for opening your first issue in BitBot! A maintainer will add labels and reply, usually within a week. If you'd like to work on it yourself, say so here, or comment `/claim` on any open issue to take it.
+          pr_message: |
+            Thanks for your first pull request to BitBot! Here's what happens next:
+
+            - CI runs on Ubuntu and Windows. Your first pull request doesn't need the Open Code Review summary.
+            - Labels are added from the files you changed, and a maintainer reviews it, usually within a week.
+            - If changes are requested, push them to the same branch. A pull request that waits on its author for 3 weeks is marked stale and closed a week later; you can always reopen it.
+
+            [CONTRIBUTING.md](https://github.com/himanshu231204/bitbot/blob/main/CONTRIBUTING.md) has the details.

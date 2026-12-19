@@ -1,0 +1,48 @@
+# Labels a pull request by the files it changes (.github/workflows/labeler.yml).
+# Every label here must also be in .github/labels.json; tests/repo checks it.
+# Labels are only added, so a maintainer can still add or remove any by hand.
+
+"area: desktop":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "apps/desktop/main/**"
+          - "apps/desktop/preload/**"
+          - "apps/desktop/renderer/**"
+          - "apps/desktop/shared/**"
+          - "apps/desktop/test/**"
+          - "apps/desktop/*.{js,json,mts,ts}"
+
+"area: overlay":
+  - changed-files:
+      - any-glob-to-any-file: "apps/desktop/overlay/**"
+
+"area: worker":
+  - changed-files:
+      - any-glob-to-any-file: "workers/**"
+
+"area: contracts":
+  - changed-files:
+      - any-glob-to-any-file: "packages/contracts/**"
+
+"area: integrations":
+  - changed-files:
+      - any-glob-to-any-file: "packages/integrations/**"
+
+"area: tests":
+  - changed-files:
+      - any-glob-to-any-file: "tests/**"
+
+"area: ci":
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/**"
+          - ".pre-commit-config.yaml"
+          - ".gitleaks.toml"
+          - ".opencodereview/**"
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "*.md"
+          - "**/README.md"

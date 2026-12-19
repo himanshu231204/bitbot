@@ -1,0 +1,43 @@
+# Pull requests are squash-merged, so the title becomes the commit message on
+# main. This check makes sure it follows Conventional Commits (CONTRIBUTING.md).
+# Needs no secrets, so it works on pull requests from forks.
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Conventional Commit title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Base branch copy of the checker, never the PR's own version of it.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github/scripts/pr-title.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.13.0"
+      - name: Check the title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # The pull request that adds this check has no checker on its base yet.
+          if [ ! -f .github/scripts/pr-title.mjs ]; then
+            echo "::notice::The base branch has no title checker yet, so this check passes."
+            exit 0
+          fi
+          node --input-type=module -e '
+            import { checkTitle } from "./.github/scripts/pr-title.mjs";
+            const problems = checkTitle(process.env.TITLE);
+            for (const p of problems) console.log(`::error title=Pull request title::${p}`);
+            process.exit(problems.length ? 1 : 0);
+          '

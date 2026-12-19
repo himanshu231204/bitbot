@@ -1,0 +1,25 @@
+# Adds `area: …` and `documentation` labels to pull requests from the files
+# they change (.github/labeler.yml), so the review queue can be filtered by area.
+#
+# Security: runs on pull_request_target so it can label pull requests from
+# forks, but it never checks out or runs the pull request's code. The labeler
+# reads the file list from the API and the config from the base branch.
+name: Pull request labels
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    name: Label by changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/labeler@v7
+        with:
+          sync-labels: false

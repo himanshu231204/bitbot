@@ -155,7 +155,7 @@ ocr review --from main --preview              # which files OCR would review, no
 ocr rules check workers/agent/bitbot_worker/worker.py   # which review rule applies to a file
 ```
 
-Project review rules are in [`.opencodereview/rule.json`](.opencodereview/rule.json): the worker's stdout protocol and key handling, the desktop app's Electron sandbox and CSP, and contract versioning. Test fixtures and assets are not reviewed. The Claude Code skills are in [`.claude/skills`](.claude/skills/README.md).
+Project review rules are in [`.opencodereview/rule.json`](.opencodereview/rule.json): the worker's stdout protocol and key handling, the desktop app's Electron sandbox and CSP, and contract versioning. Test fixtures and assets are not reviewed. The agent skills are in [`.agents/skills`](.agents/skills/README.md), with links in `.claude/skills` for Claude Code.
 
 Local providers: CONTRIBUTING.md has the setup for NVIDIA (same as CI) and Gemini. Any provider OCR supports works, as long as the model supports tool calls, because OCR sends its review tools through Chat Completions.
 

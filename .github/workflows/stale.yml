@@ -1,0 +1,53 @@
+# Closes issues and pull requests that wait on their author for too long.
+# Only items a maintainer has labelled `status: waiting on author` are ever
+# touched, so roadmap issues and pull requests waiting on a maintainer are
+# never closed by this workflow. If someone replies after an item is marked
+# stale, it goes back to `status: needs triage`.
+name: Stale
+
+on:
+  schedule:
+    - cron: "30 3 * * *" # daily, 09:00 in India
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: stale
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    name: Mark and close stale items
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/stale@v11
+        with:
+          only-labels: "status: waiting on author"
+          days-before-stale: 21
+          days-before-close: 7
+          stale-issue-label: stale
+          stale-pr-label: stale
+          exempt-issue-labels: "pinned,security"
+          exempt-pr-labels: "pinned,security"
+          exempt-draft-pr: true
+          labels-to-remove-when-unstale: "status: waiting on author"
+          labels-to-add-when-unstale: "status: needs triage"
+          stale-issue-message: >
+            This issue has waited three weeks for a reply from its author, so it's
+            marked stale. It will close in 7 days unless someone replies. A reply
+            puts it back in the maintainers' queue.
+          close-issue-message: >
+            Closed because it waited on its author for four weeks. Reply or reopen
+            it any time with the missing details.
+          stale-pr-message: >
+            This pull request has waited three weeks for changes from its author,
+            so it's marked stale. It will close in 7 days unless there's a new push
+            or comment. Need help finishing it? Ask here.
+          close-pr-message: >
+            Closed because it waited on its author for four weeks. You're welcome to
+            reopen it, or open a new one, when you have time to finish.
+          operations-per-run: 60

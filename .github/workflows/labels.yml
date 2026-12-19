@@ -1,0 +1,70 @@
+# Keeps the repository's labels in step with .github/labels.json, so labels
+# are reviewed in pull requests like any other change. Creates and updates
+# labels; never deletes one. Logic: .github/scripts/sync-labels.mjs (tested in
+# tests/repo/labels.test.mjs).
+name: Labels
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/labels.json
+      - .github/scripts/sync-labels.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write # labels are managed through the issues API
+
+concurrency:
+  group: labels
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync labels from labels.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/labels.json
+            .github/scripts/sync-labels.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { readFileSync } = require("node:fs");
+            const { pathToFileURL } = require("node:url");
+            const root = process.env.GITHUB_WORKSPACE;
+            const { checkLabels, planLabelSync } = await import(
+              pathToFileURL(`${root}/.github/scripts/sync-labels.mjs`).href
+            );
+
+            const wanted = JSON.parse(readFileSync(`${root}/.github/labels.json`, "utf8"));
+            const problems = checkLabels(wanted);
+            if (problems.length) {
+              for (const p of problems) core.error(p);
+              core.setFailed("labels.json has problems; nothing was changed.");
+              return;
+            }
+
+            const existing = await github.paginate(github.rest.issues.listLabelsForRepo, {
+              ...context.repo,
+              per_page: 100,
+            });
+            const plan = planLabelSync(existing, wanted);
+            for (const label of plan.create) {
+              await github.rest.issues.createLabel({ ...context.repo, ...label });
+              core.info(`Created "${label.name}"`);
+            }
+            for (const label of plan.update) {
+              await github.rest.issues.updateLabel({ ...context.repo, ...label });
+              core.info(`Updated "${label.name}"`);
+            }
+            for (const name of plan.unlisted) {
+              core.warning(`"${name}" is on GitHub but not in labels.json. Add it to the file or delete it by hand.`);
+            }
+            core.info(`${plan.create.length} created, ${plan.update.length} updated, ${plan.unlisted.length} not in the file.`);
