@@ -14,7 +14,9 @@ export const CHANNELS = {
   stopTask: "bitbot:stop-task",
   sendText: "bitbot:send-text",
   sessionState: "bitbot:session-state",
-  screenSharing: "bitbot:screen-sharing",
+  screenStatus: "bitbot:screen-status",
+  setScreenPaused: "bitbot:set-screen-paused",
+  playbackFlushed: "bitbot:playback-flushed",
   micStatus: "bitbot:mic-status",
   setMuted: "bitbot:set-muted",
   micAudio: "bitbot:mic-audio",
@@ -24,7 +26,8 @@ export const CHANNELS = {
 /** Main → renderer events. */
 export const EVENTS = {
   state: "bitbot:state",
-  sharing: "bitbot:sharing",
+  screen: "bitbot:screen",
+  mediaNotice: "bitbot:media-notice",
   transcript: "bitbot:transcript",
   speech: "bitbot:speech",
   diagram: "bitbot:diagram",
@@ -47,6 +50,27 @@ export interface AppInfo {
 export type BridgeState = "idle" | "starting" | "listening" | "working" | "error";
 
 export type ScreenSharing = "local" | "gemini" | null;
+
+export type ScreenDestination = "gemini" | "local";
+export type ScreenState = "off" | "active" | "paused";
+/** Screen sharing state and where frames go. */
+export interface ScreenStatus {
+  state: ScreenState;
+  to: ScreenDestination;
+}
+
+export type MediaNoticeEvent =
+  "audio_dropped" | "frame_dropped" | "discontinuity" | "reconnecting" | "reconnected";
+
+export type MediaNoticeReason =
+  "backpressure" | "mute" | "pause" | "reconnect" | "go_away" | "stream_error" | "timeout";
+
+/** Fixed-enum diagnostic notice about media drops, discontinuities, or reconnects. */
+export interface MediaNotice {
+  event: MediaNoticeEvent;
+  count: number;
+  reason?: MediaNoticeReason;
+}
 
 export type MicState = "off" | "live" | "muted";
 export type MicDestination = "gemini" | "local";
@@ -106,7 +130,10 @@ export interface BitBotApi {
   appInfo(): Promise<AppInfo>;
   /** The session state now, for a page that (re)loads while a session runs. */
   sessionState(): Promise<BridgeState>;
-  screenSharing(): Promise<ScreenSharing>;
+  screenStatus(): Promise<ScreenStatus>;
+  setScreenPaused(paused: boolean): Promise<void>;
+  /** Fire-and-forget notification after playback.flush() clears queued speech. */
+  playbackFlushed(): void;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;
@@ -120,7 +147,8 @@ export interface BitBotApi {
   micFailed(reason: MicFailure): Promise<void>;
   onMicStatus(cb: (status: MicStatus) => void): Unsubscribe;
   onState(cb: (state: BridgeState) => void): Unsubscribe;
-  onScreenSharing(cb: (sharing: ScreenSharing) => void): Unsubscribe;
+  onScreenStatus(cb: (status: ScreenStatus) => void): Unsubscribe;
+  onMediaNotice(cb: (notice: MediaNotice) => void): Unsubscribe;
   onTranscript(cb: (event: TranscriptEvent) => void): Unsubscribe;
   onSpeech(cb: (event: TextEvent) => void): Unsubscribe;
   onSpeechAudio(cb: (event: SpeechAudioEvent) => void): Unsubscribe;

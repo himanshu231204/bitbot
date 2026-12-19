@@ -6,15 +6,26 @@ import { Bar } from "@/Bar";
 // Renderer tests for the bar controls (issue #14). window.bitbot is mocked;
 // startCapture/startPlayback (AudioContext + worker URL) are mocked out.
 
+const playbackMock = { push: vi.fn(), flush: vi.fn(), close: vi.fn() };
+let playbackOptions: { onFlushed?: () => void } | undefined;
+
 vi.mock("@/mic/capture", () => ({ startCapture: vi.fn(() => vi.fn()) }));
 vi.mock("@/speech/playback", () => ({
-  startPlayback: vi.fn(() => ({ push: vi.fn(), flush: vi.fn(), close: vi.fn() })),
+  startPlayback: vi.fn((options?: { onFlushed?: () => void }) => {
+    playbackOptions = options;
+    playbackMock.flush = vi.fn(() => {
+      options?.onFlushed?.();
+    });
+    return playbackMock;
+  }),
 }));
 
 type BitBot = {
   appInfo: ReturnType<typeof vi.fn>;
   sessionState: ReturnType<typeof vi.fn>;
-  screenSharing: ReturnType<typeof vi.fn>;
+  screenStatus: ReturnType<typeof vi.fn>;
+  setScreenPaused: ReturnType<typeof vi.fn>;
+  playbackFlushed: ReturnType<typeof vi.fn>;
   startSession: ReturnType<typeof vi.fn>;
   endSession: ReturnType<typeof vi.fn>;
   stopTask: ReturnType<typeof vi.fn>;
@@ -25,7 +36,8 @@ type BitBot = {
   micFailed: ReturnType<typeof vi.fn>;
   onMicStatus: ReturnType<typeof vi.fn>;
   onState: ReturnType<typeof vi.fn>;
-  onScreenSharing: ReturnType<typeof vi.fn>;
+  onScreenStatus: ReturnType<typeof vi.fn>;
+  onMediaNotice: ReturnType<typeof vi.fn>;
   onTranscript: ReturnType<typeof vi.fn>;
   onSpeech: ReturnType<typeof vi.fn>;
   onSpeechAudio: ReturnType<typeof vi.fn>;
@@ -36,7 +48,8 @@ type BitBot = {
 let bitbot: BitBot;
 let onStateCb: ((s: string) => void) | null;
 let onMicStatusCb: ((s: { state: string; to: string }) => void) | null;
-let onScreenSharingCb: ((s: string | null) => void) | null;
+let onScreenStatusCb: ((s: { state: string; to: string }) => void) | null;
+let onMediaNoticeCb: ((n: { event: string; count: number; reason?: string }) => void) | null;
 let onTranscriptCb: ((e: any) => void) | null;
 let onSpeechAudioCb: ((e: any) => void) | null;
 let onDiagramCb: ((e: any) => void) | null;
@@ -46,7 +59,9 @@ function makeBitbot(): BitBot {
   return {
     appInfo: vi.fn().mockResolvedValue({ version: "0.2.0", electron: "30", platform: "win32" }),
     sessionState: vi.fn().mockResolvedValue("idle"),
-    screenSharing: vi.fn().mockResolvedValue(null),
+    screenStatus: vi.fn().mockResolvedValue({ state: "off", to: "local" }),
+    setScreenPaused: vi.fn().mockResolvedValue(undefined),
+    playbackFlushed: vi.fn(),
     startSession: vi.fn().mockResolvedValue(undefined),
     endSession: vi.fn().mockResolvedValue(undefined),
     stopTask: vi.fn().mockResolvedValue(undefined),
@@ -63,8 +78,12 @@ function makeBitbot(): BitBot {
       onStateCb = cb;
       return vi.fn();
     }),
-    onScreenSharing: vi.fn((cb) => {
-      onScreenSharingCb = cb;
+    onScreenStatus: vi.fn((cb) => {
+      onScreenStatusCb = cb;
+      return vi.fn();
+    }),
+    onMediaNotice: vi.fn((cb) => {
+      onMediaNoticeCb = cb;
       return vi.fn();
     }),
     onTranscript: vi.fn((cb) => {
@@ -89,7 +108,9 @@ function makeBitbot(): BitBot {
 
 const actState = (s: string) => act(() => onStateCb!(s));
 const actMic = (s: { state: string; to: string }) => act(() => onMicStatusCb!(s));
-const actSharing = (s: string | null) => act(() => onScreenSharingCb!(s));
+const actScreen = (s: { state: string; to: string }) => act(() => onScreenStatusCb!(s));
+const actMediaNotice = (n: { event: string; count: number; reason?: string }) =>
+  act(() => onMediaNoticeCb!(n));
 const actTranscript = (e: any) => act(() => onTranscriptCb!(e));
 const actSpeechAudio = (e: any) => act(() => onSpeechAudioCb!(e));
 const actDiagram = (e: any) => act(() => onDiagramCb!(e));
@@ -97,9 +118,13 @@ const actError = (e: any) => act(() => onErrorCb!(e));
 
 beforeEach(() => {
   bitbot = makeBitbot();
+  playbackOptions = undefined;
+  playbackMock.push.mockClear();
+  playbackMock.close.mockClear();
   onStateCb = null;
   onMicStatusCb = null;
-  onScreenSharingCb = null;
+  onScreenStatusCb = null;
+  onMediaNoticeCb = null;
   onTranscriptCb = null;
   onSpeechAudioCb = null;
   onDiagramCb = null;
@@ -204,16 +229,105 @@ test("Two Escapes within one second stop the task", () => {
   expect(bitbot.stopTask).toHaveBeenCalledTimes(1);
 });
 
-test("Sharing indicator text", () => {
+test("Separate screen and mic indicators update independently", () => {
   render(<Bar />);
-  actSharing("gemini");
+  const screenStatus = document.getElementById("screen-status")!;
+  const micStatus = document.getElementById("mic-status")!;
+  expect(screenStatus).toHaveTextContent("Screen off");
+  expect(screenStatus).toHaveAttribute("role", "status");
+  expect(micStatus).toHaveTextContent("Mic off");
+  expect(micStatus).toHaveAttribute("role", "status");
+
+  actScreen({ state: "active", to: "gemini" });
   actMic({ state: "live", to: "gemini" });
-  expect(screen.getByText(/Sharing all displays and your mic with Gemini/)).toBeInTheDocument();
+  expect(screenStatus).toHaveTextContent("Sharing all displays with Gemini");
+  expect(micStatus).toHaveTextContent("Mic live · Gemini");
+
   actMic({ state: "muted", to: "gemini" });
-  expect(screen.getByText(/Sharing all displays with Gemini · mic muted/)).toBeInTheDocument();
-  actSharing(null);
-  actMic({ state: "off", to: "local" });
-  expect(screen.queryByText(/Sharing/)).not.toBeInTheDocument();
+  expect(screenStatus).toHaveTextContent("Sharing all displays with Gemini");
+  expect(micStatus).toHaveTextContent("Mic muted");
+
+  actMic({ state: "off", to: "gemini" });
+  expect(screenStatus).toHaveTextContent("Sharing all displays with Gemini");
+  expect(micStatus).toHaveTextContent("Mic off");
+
+  actScreen({ state: "paused", to: "gemini" });
+  expect(screenStatus).toHaveTextContent("Screen sharing paused");
+  expect(micStatus).toHaveTextContent("Mic off");
+
+  actScreen({ state: "off", to: "gemini" });
+  expect(screenStatus).toHaveTextContent("Screen off");
+});
+
+test("Pause sharing toggles screen capture without muting mic or blocking text input", () => {
+  render(<Bar />);
+  const share = document.getElementById("share") as HTMLButtonElement;
+  expect(share).toBeDisabled();
+  expect(share).toHaveTextContent("Screen off");
+  expect(share).toHaveAttribute("aria-pressed", "false");
+
+  actState("listening");
+  actScreen({ state: "active", to: "gemini" });
+  actMic({ state: "live", to: "gemini" });
+  expect(share).not.toBeDisabled();
+  expect(share).toHaveTextContent("Pause sharing");
+  expect(share).toHaveAttribute("aria-pressed", "false");
+
+  fireEvent.click(share);
+  expect(bitbot.setScreenPaused).toHaveBeenCalledWith(true);
+  actScreen({ state: "paused", to: "gemini" });
+  expect(share).toHaveTextContent("Resume sharing");
+  expect(share).toHaveAttribute("aria-pressed", "true");
+  expect(document.getElementById("mic-status")).toHaveTextContent("Mic live · Gemini");
+  expect(screen.getByLabelText(/Type a request/)).not.toBeDisabled();
+
+  fireEvent.click(share);
+  expect(bitbot.setScreenPaused).toHaveBeenCalledWith(false);
+  actScreen({ state: "active", to: "gemini" });
+  expect(share).toHaveTextContent("Pause sharing");
+  expect(share).toHaveAttribute("aria-pressed", "false");
+});
+
+test("Media notice shows safe fixed-string drop and reconnect updates", () => {
+  render(<Bar />);
+  const notice = document.getElementById("notice")!;
+
+  actMediaNotice({ event: "reconnecting", count: 0, reason: "go_away" });
+  expect(notice).toHaveTextContent("Reconnecting live session…");
+
+  actMediaNotice({ event: "reconnected", count: 0 });
+  expect(notice).toHaveTextContent("Live session reconnected.");
+
+  actMediaNotice({ event: "audio_dropped", count: 1, reason: "backpressure" });
+  expect(notice).toHaveTextContent("Dropped 1 audio chunk");
+
+  actMediaNotice({ event: "audio_dropped", count: 4, reason: "backpressure" });
+  expect(notice).toHaveTextContent("Dropped 4 audio chunks");
+
+  actMediaNotice({ event: "frame_dropped", count: 2, reason: "backpressure" });
+  expect(notice).toHaveTextContent("Dropped 2 screen frames");
+
+  actMediaNotice({
+    event: "discontinuity",
+    count: 3,
+    reason: "canary-secret-token" as any,
+  });
+  expect(notice).toHaveTextContent("Media stream reset.");
+  expect(notice.textContent).not.toContain("canary-secret-token");
+
+  actMediaNotice({ event: "discontinuity", count: 1, reason: "mute" });
+  expect(notice).toHaveTextContent("Audio cleared on mute.");
+
+  actMediaNotice({ event: "discontinuity", count: 1, reason: "pause" });
+  expect(notice).toHaveTextContent("Frames cleared on pause.");
+});
+
+test("Playback flush notifies main through playbackFlushed", () => {
+  render(<Bar />);
+  actState("working");
+  expect(playbackOptions?.onFlushed).toBeTypeOf("function");
+  actSpeechAudio({ kind: "flush" });
+  expect(bitbot.playbackFlushed).toHaveBeenCalledTimes(1);
 });
 
 test("Transcript: user and model lines, partials dimmed and hidden", () => {

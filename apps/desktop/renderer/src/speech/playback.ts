@@ -15,6 +15,11 @@ export interface SpeechPlayback {
   close(): void;
 }
 
+export interface SpeechPlaybackOptions {
+  /** Called after flush() clears pending audio and notifies the worklet. */
+  onFlushed?: () => void;
+}
+
 function post(
   node: AudioWorkletNode,
   message: PlaybackMessage,
@@ -23,7 +28,15 @@ function post(
   node.port.postMessage(message, transfer);
 }
 
-export function startPlayback(): SpeechPlayback {
+export function startPlayback(options?: SpeechPlaybackOptions): SpeechPlayback {
+  const onFlushed = options?.onFlushed;
+  const fallback = (): SpeechPlayback => ({
+    push() {},
+    flush() {
+      onFlushed?.();
+    },
+    close() {},
+  });
   let closed = false;
   let node: AudioWorkletNode | null = null;
   let pending: Float32Array[] = [];
@@ -35,7 +48,7 @@ export function startPlayback(): SpeechPlayback {
     });
   } catch {
     // No audio output available: the bar still works, only playback is lost.
-    return { push() {}, flush() {}, close() {} };
+    return fallback();
   }
   // Electron allows audio without a gesture by default, but resume in case
   // the context starts suspended (for example after a sleep).
@@ -64,7 +77,7 @@ export function startPlayback(): SpeechPlayback {
       });
   } catch {
     void context.close().catch(() => {});
-    return { push() {}, flush() {}, close() {} };
+    return fallback();
   }
 
   return {
@@ -78,6 +91,7 @@ export function startPlayback(): SpeechPlayback {
     flush() {
       pending = [];
       if (node) post(node, { type: "flush" });
+      onFlushed?.();
     },
     close() {
       if (closed) return;
