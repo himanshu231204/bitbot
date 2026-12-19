@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- End-to-end milestone tests for the desktop app with the fake worker, using Playwright (`npm run e2e -w @bitbot/desktop`): diagram and node move, invalid edge, Stop with a late old result, and a worker that cannot start. They run in CI on Linux and Windows (#16, #113).
 - Live mode shows a running cost estimate in the bar, built from the token counts Gemini Live reports. Set a positive `BITBOT_SESSION_LIMIT_USD` to end a session when recorded usage reaches that estimate (invalid values prevent live startup). Missing reports mark the session estimate unavailable. Rates and real-provider token accounting need verification; the limit is not a billing cap (#45).
 - Connector plugin host in `packages/integrations` (#47): manifest validation (`validateManifest` in `@bitbot/contracts`), MCP over stdio and Streamable HTTP, enabled-tool filtering, call-time credentials, write approval through Electron main, cancellation and shutdown.
 - Retry rules and a scripted offline mock MCP server for rate limits, revoked tokens, timeouts and ambiguous writes (#48).

@@ -1,0 +1,50 @@
+{
+  "description": "Scripted Live session for the desktop end-to-end tests of Stop and late results. Both turns are slow on purpose so the tests can act in between. Synthetic data only.",
+  "turns": [
+    {
+      "match": ["old answer"],
+      "ignores_interrupt": true,
+      "events": [
+        { "kind": "audio", "pcm_bytes": 4800 },
+        { "kind": "speech", "text": "Pehle purana jawab." },
+        { "kind": "audio", "pcm_bytes": 4800, "delay_ms": 1200 },
+        {
+          "kind": "tool_call",
+          "name": "draw_diagram",
+          "call_id": "call-old",
+          "delay_ms": 100,
+          "args": {
+            "diagram": {
+              "nodes": [
+                { "id": "old-a", "label": "Old A" },
+                { "id": "old-b", "label": "Old B" }
+              ],
+              "edges": [{ "from": "old-a", "to": "old-b" }]
+            }
+          }
+        },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["new answer"],
+      "events": [
+        {
+          "kind": "tool_call",
+          "name": "draw_diagram",
+          "call_id": "call-new",
+          "args": {
+            "diagram": {
+              "nodes": [
+                { "id": "new-a", "label": "New A" },
+                { "id": "new-b", "label": "New B" }
+              ],
+              "edges": [{ "from": "new-a", "to": "new-b" }]
+            }
+          }
+        },
+        { "kind": "turn_complete" }
+      ]
+    }
+  ]
+}

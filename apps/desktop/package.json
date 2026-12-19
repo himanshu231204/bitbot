@@ -14,7 +14,8 @@
     "start": "npm run build && electron-forge start",
     "package": "npm run build && electron-forge package",
     "make": "npm run build && electron-forge make",
-    "smoke": "npm run build && node test/smoke.mjs"
+    "smoke": "npm run build && node test/smoke.mjs",
+    "e2e": "npm run build && node --test --test-concurrency=1 --test-timeout=120000 \"test/e2e/*.e2e.mjs\""
   },
   "dependencies": {
     "@bitbot/contracts": "0.3.0",
@@ -43,6 +44,7 @@
     "vite": "8.4.4",
     "vitest": "5.1.2",
     "jsdom": "29.1.1",
+    "playwright-core": "1.66.1",
     "@testing-library/react": "16.3.3",
     "@testing-library/jest-dom": "8.0.0"
   }
