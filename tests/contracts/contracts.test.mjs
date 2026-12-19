@@ -57,3 +57,15 @@ test("diagrams in the fake Live script satisfy the diagram rules except the brok
   const broken = diagrams.filter(([, d]) => diagramProblems(d).length > 0).map(([id]) => id);
   assert.deepEqual(broken, ["call-broken"]);
 });
+
+test("every message type has a valid and an invalid fixture", () => {
+  const schema = load(join(schemaDir, "message.v0.schema.json"));
+  const valid = new Set(load(join(fixtures, "messages/valid.json")).map((m) => m.type));
+  const invalid = new Set(
+    load(join(fixtures, "messages/invalid.json")).map(({ message }) => message.type),
+  );
+  for (const type of schema.properties.type.enum) {
+    assert.ok(valid.has(type), `no valid fixture for ${type}`);
+    assert.ok(invalid.has(type), `no invalid fixture for ${type}`);
+  }
+});
