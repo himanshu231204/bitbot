@@ -7,6 +7,7 @@ import unittest
 
 from bitbot_worker import protocol
 from bitbot_worker import worker as worker_module
+from bitbot_worker.diagram import diagram_problems
 from bitbot_worker.fake_live import FakeLiveSession
 from bitbot_worker.live import LiveEvent
 from bitbot_worker.worker import Worker
@@ -110,6 +111,41 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.wait_for(lambda m: m["type"] == "complete")
         self.assertEqual(len(h.of("t-en", "diagram_proposal")), 1)
         self.assertIsNone(h.of("t-en", "diagram_proposal")[0]["payload"]["based_on_frame_id"])
+
+    async def _diagram_for(self, task_id: str, text: str):
+        async with Harness() as h:
+            await h.send(request(task_id, text))
+            await h.wait_for(lambda m: m["type"] == "complete")
+        self.assert_all_valid(h)
+        self.assertEqual(h.of(task_id, "error"), [])
+        proposals = h.of(task_id, "diagram_proposal")
+        self.assertEqual(len(proposals), 1)
+        diagram = proposals[0]["payload"]["diagram"]
+        self.assertEqual(diagram_problems(diagram), [])
+        return diagram
+
+    async def test_hinglish_login_flow_keeps_ids_and_edge_label(self):
+        diagram = await self._diagram_for("t-login", "Login se dashboard tak ka flow banao")
+        self.assertEqual([n["id"] for n in diagram["nodes"]], ["login", "auth", "dashboard"])
+        self.assertEqual(
+            [(e["from"], e["to"]) for e in diagram["edges"]],
+            [("login", "auth"), ("auth", "dashboard")],
+        )
+        self.assertEqual(diagram["edges"][0]["label"], "credentials")
+
+    async def test_english_pull_request_flow_has_labelled_edges(self):
+        diagram = await self._diagram_for("t-pr", "Draw how a pull request gets merged")
+        self.assertEqual([n["label"] for n in diagram["nodes"]][-1], "Merge")
+        self.assertEqual([e.get("label") for e in diagram["edges"]], ["push", None, "approved"])
+
+    async def test_six_node_diagram_is_accepted(self):
+        diagram = await self._diagram_for("t-six", "Show the release pipeline")
+        self.assertEqual(len(diagram["nodes"]), 6)
+        self.assertEqual(len(diagram["edges"]), 5)
+
+    async def test_edge_label_in_hindi_survives_unchanged(self):
+        diagram = await self._diagram_for("t-hi", "Draw it with a hindi label on the arrows")
+        self.assertEqual([e["label"] for e in diagram["edges"]], ["अनुरोध भेजो", "जवाब मिला"])
 
     async def test_voice_request_has_no_typed_transcript(self):
         async with Harness() as h:
