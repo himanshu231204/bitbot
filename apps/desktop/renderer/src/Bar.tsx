@@ -5,12 +5,14 @@ import {
   type ApiKeyStatus,
   type BitBotApi,
   type BridgeState,
+  type CostStatus,
   type DiagramEvent,
   type MediaNotice,
   type MicStatus,
   type ScreenStatus,
   type TranscriptEvent,
 } from "../../shared/ipc";
+import { formatUsd } from "../../shared/pricing";
 import { micSharingLine, screenSharingLine } from "../../shared/sharing";
 import { startCapture } from "./mic/capture";
 import { startPlayback } from "./speech/playback";
@@ -62,10 +64,22 @@ function formatMediaNotice(notice: MediaNotice): string {
  * The BitBot bar (docs/m1/ui-spec.md). Start, Stop and typed requests go
  * through the worker bridge (#9). The full transcript view arrives with #14.
  */
+/** Show the limitations of the estimate, even when a session has missing usage. */
+function formatCost(cost: CostStatus): string {
+  const limit =
+    cost.limitUsd === null
+      ? ""
+      : ` · estimate limit ${formatUsd(cost.limitUsd)} (not a billing cap)`;
+  if (cost.tracking === "unavailable" || cost.estimatedUsd === null)
+    return `Cost estimate not available: missing usage reports. Charges may continue.${limit}`;
+  return `Estimated cost ${formatUsd(cost.estimatedUsd)}${limit} · reference rates checked ${cost.ratesCheckedOn} (not verified for this model)`;
+}
+
 export function Bar() {
   const [state, setState] = useState<BridgeState>("idle");
   const [screenStatus, setScreenStatus] = useState<ScreenStatus>({ state: "off", to: "local" });
   const [notice, setNotice] = useState("");
+  const [cost, setCost] = useState<CostStatus | null>(null);
   const [lastLine, setLastLine] = useState("");
   const [text, setText] = useState("");
   const [transcriptEvents, setTranscriptEvents] = useState<TranscriptEvent[]>([]);
@@ -120,6 +134,7 @@ export function Bar() {
         setScreenStatus(value);
       }),
       window.bitbot.onMediaNotice((event) => setNotice(formatMediaNotice(event))),
+      window.bitbot.onCost(setCost),
       window.bitbot.onTranscript((e) => {
         setTranscriptEvents((current) => addTranscriptEvent(current, e));
         if (e.role === "model" && e.final) setLastLine(e.text);
@@ -139,6 +154,10 @@ export function Bar() {
         if (e.code === "api_key_missing") void refreshKeyStatus();
       }),
     ];
+    window.bitbot
+      .costStatus()
+      .then((value) => setCost((current) => current ?? value))
+      .catch(() => {});
     void refreshKeyStatus();
     // After a page reload the worker may still be running; ask main where it stands.
     window.bitbot
@@ -482,6 +501,11 @@ export function Bar() {
       <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
         {lastLine}
       </p>
+      {cost && cost.tracking !== "waiting" && (
+        <p id="cost" data-testid="cost" className="text-xs text-muted-foreground">
+          {formatCost(cost)}
+        </p>
+      )}
       <p id="notice" role="alert" className="line-clamp-2 min-h-4 text-xs text-muted-foreground">
         {notice}
       </p>

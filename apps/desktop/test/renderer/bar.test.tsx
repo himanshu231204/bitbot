@@ -41,6 +41,8 @@ type BitBot = {
   onState: ReturnType<typeof vi.fn>;
   onScreenStatus: ReturnType<typeof vi.fn>;
   onMediaNotice: ReturnType<typeof vi.fn>;
+  costStatus: ReturnType<typeof vi.fn>;
+  onCost: ReturnType<typeof vi.fn>;
   onTranscript: ReturnType<typeof vi.fn>;
   onSpeech: ReturnType<typeof vi.fn>;
   onSpeechAudio: ReturnType<typeof vi.fn>;
@@ -53,6 +55,7 @@ let onStateCb: ((s: string) => void) | null;
 let onMicStatusCb: ((s: { state: string; to: string }) => void) | null;
 let onScreenStatusCb: ((s: { state: string; to: string }) => void) | null;
 let onMediaNoticeCb: ((n: { event: string; count: number; reason?: string }) => void) | null;
+let onCostCb: ((c: any) => void) | null;
 let onTranscriptCb: ((e: any) => void) | null;
 let onSpeechAudioCb: ((e: any) => void) | null;
 let onDiagramCb: ((e: any) => void) | null;
@@ -92,6 +95,11 @@ function makeBitbot(): BitBot {
       onMediaNoticeCb = cb;
       return vi.fn();
     }),
+    costStatus: vi.fn().mockResolvedValue(null),
+    onCost: vi.fn((cb) => {
+      onCostCb = cb;
+      return vi.fn();
+    }),
     onTranscript: vi.fn((cb) => {
       onTranscriptCb = cb;
       return vi.fn();
@@ -117,6 +125,7 @@ const actMic = (s: { state: string; to: string }) => act(() => onMicStatusCb!(s)
 const actScreen = (s: { state: string; to: string }) => act(() => onScreenStatusCb!(s));
 const actMediaNotice = (n: { event: string; count: number; reason?: string }) =>
   act(() => onMediaNoticeCb!(n));
+const actCost = (c: any) => act(() => onCostCb!(c));
 const actTranscript = (e: any) => act(() => onTranscriptCb!(e));
 const actSpeechAudio = (e: any) => act(() => onSpeechAudioCb!(e));
 const actDiagram = (e: any) => act(() => onDiagramCb!(e));
@@ -132,6 +141,7 @@ beforeEach(() => {
   onScreenStatusCb = null;
   onMediaNoticeCb = null;
   onTranscriptCb = null;
+  onCostCb = null;
   onSpeechAudioCb = null;
   onDiagramCb = null;
   onErrorCb = null;
@@ -485,6 +495,72 @@ test("Canvas: cleared when a new session starts", () => {
   expect(screen.getByRole("region", { name: "Diagram" })).toBeInTheDocument();
   actState("starting");
   expect(screen.queryByRole("region", { name: "Diagram" })).not.toBeInTheDocument();
+});
+
+const cost = (over: Record<string, unknown> = {}) => ({
+  inputTokens: 1000,
+  outputTokens: 100,
+  estimatedUsd: 0.0042,
+  tracking: "tracking",
+  limitUsd: null,
+  limitReached: false,
+  ratesCheckedOn: "2026-12-19",
+  ...over,
+});
+
+test("the bar shows a running cost estimate labelled as an estimate, with the rate date", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actCost(cost({ estimatedUsd: 1.234 }));
+  const line = screen.getByTestId("cost");
+  expect(line.textContent).toContain("$1.23");
+  expect(line.textContent?.toLowerCase()).toContain("estimate");
+  expect(line.textContent).toContain("2026-12-19");
+  expect(line.textContent).toMatch(/not verified for this model/i);
+});
+
+test("a spend under one cent says so instead of showing $0.00", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actCost(cost());
+  expect(screen.getByTestId("cost").textContent).toContain("<$0.01");
+});
+
+test("the limit is shown beside the estimate", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actCost(cost({ estimatedUsd: 0.5, limitUsd: 2 }));
+  expect(screen.getByTestId("cost").textContent).toContain("estimate limit $2.00");
+  expect(screen.getByTestId("cost").textContent).toMatch(/not a billing cap/i);
+});
+
+test("when a later usage report is missing the bar warns the estimate is unavailable", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actCost(cost({ limitUsd: 2 }));
+  await actCost(cost({ estimatedUsd: null, tracking: "unavailable", limitUsd: 2 }));
+  const line = screen.getByTestId("cost");
+  expect(line.textContent).toMatch(/not available/i);
+  expect(line.textContent).toMatch(/missing usage/i);
+  expect(line.textContent).toContain("estimate limit $2.00");
+  expect(line.textContent).toMatch(/not a billing cap/i);
+});
+
+test("no cost line before a session reports anything", async () => {
+  render(<Bar />);
+  await actState("listening");
+  expect(screen.queryByTestId("cost")).toBeNull();
+});
+
+test("a spend-limit error is shown to the person", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actError({
+    code: "spend_limit",
+    message: "BitBot reached this session's spend limit",
+    recoverable: true,
+  });
+  expect(screen.getByRole("alert").textContent).toContain("spend limit");
 });
 
 // First-run API key setup (issue #17). The key goes to main once and is never shown again.

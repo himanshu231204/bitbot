@@ -651,6 +651,32 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m["payload"]["frame_id"] for m in arrived], ["f-1", "f-2"])
         self.assert_all_valid(h)
 
+    async def test_usage_events_become_session_level_usage_messages(self):
+        async with Harness() as h:
+            await h.session.emit_event(LiveEvent(0, "usage", input_tokens=120, output_tokens=40))
+            await h.session.emit_event(LiveEvent(0, "usage", input_tokens=0, output_tokens=5))
+            await h.wait_for(lambda m: m["type"] == "usage" and m["payload"]["output_tokens"] == 5)
+        usage = h.of(None, "usage")
+        self.assertEqual(
+            [u["payload"] for u in usage],
+            [
+                {"input_tokens": 120, "output_tokens": 40},
+                {"input_tokens": 0, "output_tokens": 5},
+            ],
+        )
+        self.assert_all_valid(h)
+
+    async def test_negative_usage_counts_are_dropped(self):
+        async with Harness() as h:
+            await h.session.emit_event(LiveEvent(0, "usage", input_tokens=-1, output_tokens=3))
+            await h.session.emit_event(LiveEvent(0, "usage", input_tokens=1, output_tokens=2))
+            await h.wait_for(lambda m: m["type"] == "usage")
+        self.assertEqual(
+            [u["payload"] for u in h.of(None, "usage")],
+            [{"input_tokens": 1, "output_tokens": 2}],
+        )
+        self.assertEqual(h.worker.dropped_events, 1)
+
     async def test_media_status_and_timing_events_validate_against_schema(self):
         async with Harness() as h:
             await h.send(
