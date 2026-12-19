@@ -9,7 +9,14 @@ afterEach(async () => {
   await new Promise((r) => (srv ? srv.close(r) : r()));
   srv = undefined;
 });
-const code = (p) => p.then(() => assert.fail("expected rejection"), (e) => { assert.ok(e instanceof HostError, String(e)); return e.code; });
+const code = (p) =>
+  p.then(
+    () => assert.fail("expected rejection"),
+    (e) => {
+      assert.ok(e instanceof HostError, String(e));
+      return e.code;
+    },
+  );
 
 async function start(handler) {
   const seen = [];
@@ -18,8 +25,15 @@ async function start(handler) {
     for await (const c of req) body += c;
     if (req.method === "DELETE") return void res.writeHead(204).end();
     const msg = JSON.parse(body);
-    seen.push({ auth: req.headers.authorization, session: req.headers["mcp-session-id"], method: msg.method });
-    if (msg.id === undefined) { res.writeHead(202).end(); return; }
+    seen.push({
+      auth: req.headers.authorization,
+      session: req.headers["mcp-session-id"],
+      method: msg.method,
+    });
+    if (msg.id === undefined) {
+      res.writeHead(202).end();
+      return;
+    }
     const out = handler(msg, req, res);
     if (out) {
       res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "s1" });
@@ -30,10 +44,23 @@ async function start(handler) {
   return { url: `http://127.0.0.1:${srv.address().port}/mcp`, seen };
 }
 const ok = (msg) =>
-  msg.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "m", version: "0" } }
-  : msg.method === "tools/list" ? { tools: [{ name: "echo", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] }
-  : { content: [{ type: "text", text: "hi" }] };
-const manifest = (endpoint) => ({ name: "web", transport: "streamable_http", endpoint, auth: "api_key", tools: ["echo"], permissions: ["read"] });
+  msg.method === "initialize"
+    ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "m", version: "0" } }
+    : msg.method === "tools/list"
+      ? {
+          tools: [
+            { name: "echo", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+          ],
+        }
+      : { content: [{ type: "text", text: "hi" }] };
+const manifest = (endpoint) => ({
+  name: "web",
+  transport: "streamable_http",
+  endpoint,
+  auth: "api_key",
+  tools: ["echo"],
+  permissions: ["read"],
+});
 
 test("http connector sends the credential per request and keeps the session id", async () => {
   const { url, seen } = await start(ok);
@@ -45,7 +72,10 @@ test("http connector sends the credential per request and keeps the session id",
   token = "t2"; // rotated in the store; the next call uses it
   await host.callTool("web__echo", {});
   const calls = seen.filter((s) => s.method === "tools/call");
-  assert.deepEqual(calls.map((c) => c.auth), ["Bearer t1", "Bearer t2"]);
+  assert.deepEqual(
+    calls.map((c) => c.auth),
+    ["Bearer t1", "Bearer t2"],
+  );
   assert.equal(calls[0].session, "s1");
 });
 
@@ -60,8 +90,14 @@ test("http missing auth fails without any request", async () => {
 test("401 maps to auth_revoked and 429 to rate_limited with retry-after", async () => {
   let mode = "ok";
   const { url } = await start((msg, req, res) => {
-    if (msg.method === "tools/call" && mode === "401") { res.writeHead(401).end(); return; }
-    if (msg.method === "tools/call" && mode === "429") { res.writeHead(429, { "retry-after": "7" }).end(); return; }
+    if (msg.method === "tools/call" && mode === "401") {
+      res.writeHead(401).end();
+      return;
+    }
+    if (msg.method === "tools/call" && mode === "429") {
+      res.writeHead(429, { "retry-after": "7" }).end();
+      return;
+    }
     return ok(msg);
   });
   host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
@@ -76,7 +112,9 @@ test("401 maps to auth_revoked and 429 to rate_limited with retry-after", async 
 });
 
 test("http abort and shutdown reject pending calls", async () => {
-  const { url } = await start((msg, req, res) => (msg.method === "tools/call" ? undefined : ok(msg)));
+  const { url } = await start((msg, req, res) =>
+    msg.method === "tools/call" ? undefined : ok(msg),
+  );
   host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
   host.register(manifest(url));
   await host.connect("web");
@@ -93,7 +131,9 @@ test("an SSE reply is read", async () => {
   const { url } = await start((msg, req, res) => {
     if (msg.method !== "tools/call") return ok(msg);
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "sse" }] } })}\n\n`);
+    res.end(
+      `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "sse" }] } })}\n\n`,
+    );
   });
   host = new ConnectorHost({ credentials: { get: () => "t" }, authorize: async () => true });
   host.register(manifest(url));

@@ -25,7 +25,11 @@ async function setup(script, opts = {}) {
   host.register(manifestFor(mock.url));
   await host.connect("mock");
 }
-const fail = (p) => p.then(() => assert.fail("expected rejection"), (e) => e);
+const fail = (p) =>
+  p.then(
+    () => assert.fail("expected rejection"),
+    (e) => e,
+  );
 
 test("read succeeds on the first try with one request", async () => {
   await setup();
@@ -36,7 +40,10 @@ test("read succeeds on the first try with one request", async () => {
 test("draft is created once and needs approval", async () => {
   await setup();
   await host.callToolSafely("mock__create_draft", { key: "d1" });
-  assert.deepEqual(mock.state.applied.map((a) => a.name), ["create_draft"]);
+  assert.deepEqual(
+    mock.state.applied.map((a) => a.name),
+    ["create_draft"],
+  );
 });
 
 test("revoked token fails with auth_revoked and is never retried", async () => {
@@ -110,7 +117,13 @@ test("ambiguous write that did not apply is retried exactly once after reconcile
 
 test("write timeout is treated as uncertain, and an unknown reconcile stops the retry", async () => {
   await setup({ publish_post: ["hang", "ok"] });
-  const e = await fail(host.callToolSafely("mock__publish_post", { key: "p5" }, { reconcile: async () => ({ status: "unknown" }) }));
+  const e = await fail(
+    host.callToolSafely(
+      "mock__publish_post",
+      { key: "p5" },
+      { reconcile: async () => ({ status: "unknown" }) },
+    ),
+  );
   assert.equal(e.code, "outcome_unknown");
   assert.equal(mock.count("publish_post"), 1);
 });

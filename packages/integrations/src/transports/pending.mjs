@@ -44,7 +44,12 @@ export class Pending {
   settle(msg) {
     const entry = this.#map.get(msg.id);
     if (!entry) return;
-    if (msg.error) entry.reject(new HostError("transport_error", msg.error.message ?? "server error", { rpcCode: msg.error.code }));
+    if (msg.error)
+      entry.reject(
+        new HostError("transport_error", msg.error.message ?? "server error", {
+          rpcCode: msg.error.code,
+        }),
+      );
     else entry.resolve(msg.result);
   }
 

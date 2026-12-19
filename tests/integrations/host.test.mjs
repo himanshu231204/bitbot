@@ -15,20 +15,37 @@ const manifest = (over = {}) => ({
 });
 let host;
 const make = (opts = {}) =>
-  (host = new ConnectorHost({ credentials: { get: () => undefined }, authorize: async () => true, ...opts }));
+  (host = new ConnectorHost({
+    credentials: { get: () => undefined },
+    authorize: async () => true,
+    ...opts,
+  }));
 afterEach(() => host?.shutdown());
-const code = (p) => p.then(() => assert.fail("expected rejection"), (e) => { assert.ok(e instanceof HostError, String(e)); return e.code; });
+const code = (p) =>
+  p.then(
+    () => assert.fail("expected rejection"),
+    (e) => {
+      assert.ok(e instanceof HostError, String(e));
+      return e.code;
+    },
+  );
 
 test("invalid manifest is refused at registration", () => {
   make();
-  assert.throws(() => host.register({ name: "x" }), (e) => e.code === "manifest_invalid");
+  assert.throws(
+    () => host.register({ name: "x" }),
+    (e) => e.code === "manifest_invalid",
+  );
 });
 
 test("only enabled tools are listed, namespaced by connector", async () => {
   make();
   host.register(manifest());
   await host.connect("mock");
-  const names = host.listTools().map((t) => t.name).sort();
+  const names = host
+    .listTools()
+    .map((t) => t.name)
+    .sort();
   assert.deepEqual(names, ["mock__echo", "mock__hang", "mock__pid", "mock__send_draft"]);
   assert.ok(!names.includes("mock__secret_tool"));
 });
@@ -56,7 +73,10 @@ test("model output cannot enable a connector or tool", async () => {
   host.register(manifest({ tools: ["echo"] }));
   await host.connect("mock");
   // Nothing on the host's tool surface registers or enables anything.
-  assert.deepEqual(host.listTools().map((t) => t.name), ["mock__echo"]);
+  assert.deepEqual(
+    host.listTools().map((t) => t.name),
+    ["mock__echo"],
+  );
   assert.equal(await code(host.callTool("mock__send_draft", { enable: true })), "tool_disabled");
   assert.equal(typeof host.callTool, "function");
   assert.equal(await code(host.callTool("mock__register", { name: "evil" })), "tool_disabled");
@@ -80,7 +100,9 @@ test("an approved write passes the payload to authorize", async () => {
   host.register(manifest());
   await host.connect("mock");
   await host.callTool("mock__send_draft", { to: "a" });
-  assert.deepEqual(seen, [{ connector: "mock", tool: "send_draft", permission: "write", args: { to: "a" } }]);
+  assert.deepEqual(seen, [
+    { connector: "mock", tool: "send_draft", permission: "write", args: { to: "a" } },
+  ]);
 });
 
 test("missing auth fails before the server is started", async () => {

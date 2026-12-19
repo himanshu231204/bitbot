@@ -53,10 +53,12 @@ export function validateManifest(manifest) {
   if (!manifestValidator(manifest))
     return manifestValidator.errors.map((e) => `${e.instancePath || "/"} ${e.message}`);
   const problems = [];
-  if (manifest.command && manifest.command.length === 0) problems.push("/command must not be empty");
+  if (manifest.command && manifest.command.length === 0)
+    problems.push("/command must not be empty");
   if (manifest.command && manifest.command.some((part) => part === ""))
     problems.push("/command must not contain empty strings");
-  if (new Set(manifest.tools).size !== manifest.tools.length) problems.push("/tools has duplicate names");
+  if (new Set(manifest.tools).size !== manifest.tools.length)
+    problems.push("/tools has duplicate names");
   if (manifest.endpoint) {
     let url;
     try {
@@ -68,7 +70,8 @@ export function validateManifest(manifest) {
       problems.push("/endpoint must be https (http is allowed only for loopback)");
     if (url.username || url.password) problems.push("/endpoint must not contain credentials");
     for (const key of url.searchParams.keys())
-      if (SECRET_PARAM.test(key)) problems.push(`/endpoint query parameter ${JSON.stringify(key)} looks like a credential`);
+      if (SECRET_PARAM.test(key))
+        problems.push(`/endpoint query parameter ${JSON.stringify(key)} looks like a credential`);
   }
   return problems;
 }

@@ -44,5 +44,7 @@ test("credentials in the endpoint are rejected", () => {
   const http = { ...stdio, transport: "streamable_http" };
   delete http.command;
   assert.ok(validateManifest({ ...http, endpoint: "https://user:pw@example.com/mcp" }).length > 0);
-  assert.ok(validateManifest({ ...http, endpoint: "https://example.com/mcp?api_key=abc" }).length > 0);
+  assert.ok(
+    validateManifest({ ...http, endpoint: "https://example.com/mcp?api_key=abc" }).length > 0,
+  );
 });

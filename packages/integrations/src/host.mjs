@@ -27,17 +27,23 @@ export class ConnectorHost {
 
   #defaultTransport(manifest) {
     const getSecret = () => this.credentials.get(manifest.name);
-    if (manifest.transport === "stdio") return new StdioTransport(manifest, { secret: getSecret() });
+    if (manifest.transport === "stdio")
+      return new StdioTransport(manifest, { secret: getSecret() });
     if (manifest.transport === "streamable_http") return new HttpTransport(manifest, { getSecret });
-    throw new HostError("manifest_invalid", `transport ${manifest.transport} is not supported by the host`);
+    throw new HostError(
+      "manifest_invalid",
+      `transport ${manifest.transport} is not supported by the host`,
+    );
   }
 
   /** Adds a connector from a user-approved manifest. Does not start it. */
   register(manifest) {
     const problems = validateManifest(manifest);
     if (problems.length) throw new HostError("manifest_invalid", problems.join("; "), { problems });
-    if (manifest.transport === "rest_adapter") throw new HostError("manifest_invalid", "rest_adapter is not supported by the host yet");
-    if (this.#connectors.has(manifest.name)) throw new HostError("manifest_invalid", `connector ${manifest.name} is already registered`);
+    if (manifest.transport === "rest_adapter")
+      throw new HostError("manifest_invalid", "rest_adapter is not supported by the host yet");
+    if (this.#connectors.has(manifest.name))
+      throw new HostError("manifest_invalid", `connector ${manifest.name} is already registered`);
     this.#connectors.set(manifest.name, { manifest, transport: undefined, tools: new Map() });
   }
 
@@ -55,7 +61,15 @@ export class ConnectorHost {
     c.transport = this.createTransport(c.manifest);
     const opts = { timeoutMs: this.timeoutMs };
     try {
-      await c.transport.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "bitbot", version: "0" } }, opts);
+      await c.transport.request(
+        "initialize",
+        {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "bitbot", version: "0" },
+        },
+        opts,
+      );
       c.transport.notify("notifications/initialized");
       const { tools = [] } = await c.transport.request("tools/list", {}, opts);
       c.tools.clear();
@@ -94,13 +108,22 @@ export class ConnectorHost {
     const i = qualified.indexOf(SEP);
     const c = i > 0 ? this.#connectors.get(qualified.slice(0, i)) : undefined;
     const tool = c?.tools.get(qualified.slice(i + SEP.length));
-    if (!c || !tool || !c.transport) throw new HostError("tool_disabled", `tool ${qualified} is not enabled`);
+    if (!c || !tool || !c.transport)
+      throw new HostError("tool_disabled", `tool ${qualified} is not enabled`);
     const permission = this.#permissionOf(tool);
     if (!c.manifest.permissions.includes(permission))
-      throw new HostError("permission_denied", `connector ${c.manifest.name} has no ${permission} permission`);
+      throw new HostError(
+        "permission_denied",
+        `connector ${c.manifest.name} has no ${permission} permission`,
+      );
     this.#requireAuth(c.manifest);
     if (permission !== "read") {
-      const allowed = await this.authorize({ connector: c.manifest.name, tool: tool.name, permission, args });
+      const allowed = await this.authorize({
+        connector: c.manifest.name,
+        tool: tool.name,
+        permission,
+        args,
+      });
       if (!allowed) throw new HostError("permission_denied", "the action was not approved");
     }
     return { c, tool, permission };
@@ -108,7 +131,11 @@ export class ConnectorHost {
 
   #send({ c, tool }, args, signal) {
     if (this.#down) return Promise.reject(new HostError("cancelled", "host is shut down"));
-    return c.transport.request("tools/call", { name: tool.name, arguments: args }, { signal, timeoutMs: this.timeoutMs });
+    return c.transport.request(
+      "tools/call",
+      { name: tool.name, arguments: args },
+      { signal, timeoutMs: this.timeoutMs },
+    );
   }
 
   /** One attempt, no retry. */
@@ -137,9 +164,17 @@ export class ConnectorHost {
           await this.sleep(e.retryAfterMs ?? 1000 * 2 ** (attempt - 1));
         } else if (e.code === "timeout" || e.code === "transport_error") {
           if (ctx.permission !== "read") {
-            const unknown = new HostError("outcome_unknown", `could not confirm whether ${ctx.tool.name} was applied`, { cause: e });
+            const unknown = new HostError(
+              "outcome_unknown",
+              `could not confirm whether ${ctx.tool.name} was applied`,
+              { cause: e },
+            );
             if (!reconcile) throw unknown;
-            const r = await reconcile({ connector: ctx.c.manifest.name, tool: ctx.tool.name, args });
+            const r = await reconcile({
+              connector: ctx.c.manifest.name,
+              tool: ctx.tool.name,
+              args,
+            });
             if (r.status === "done") return { reconciled: true, content: [] };
             if (r.status !== "not_done") throw unknown;
           }

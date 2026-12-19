@@ -24,26 +24,41 @@ export class HttpTransport {
     const ac = new AbortController();
     this.inflight.add(ac);
     let reason;
-    const stop = (r) => { reason = r; ac.abort(); };
+    const stop = (r) => {
+      reason = r;
+      ac.abort();
+    };
     const onAbort = () => stop("cancelled");
     if (signal?.aborted) onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
     const timer = timeoutMs ? setTimeout(() => stop("timeout"), timeoutMs) : undefined;
     try {
-      const res = await fetch(this.url, { method: "POST", headers: this.#headers(), body: JSON.stringify(body), signal: ac.signal });
+      const res = await fetch(this.url, {
+        method: "POST",
+        headers: this.#headers(),
+        body: JSON.stringify(body),
+        signal: ac.signal,
+      });
       const sid = res.headers.get("mcp-session-id");
       if (sid) this.session = sid;
-      if (res.status === 401 || res.status === 403) throw new HostError("auth_revoked", `provider refused the credential (${res.status})`);
+      if (res.status === 401 || res.status === 403)
+        throw new HostError("auth_revoked", `provider refused the credential (${res.status})`);
       if (res.status === 429) {
         const secs = Number(res.headers.get("retry-after"));
-        throw new HostError("rate_limited", "provider rate limit", { retryAfterMs: Number.isFinite(secs) ? secs * 1000 : undefined });
+        throw new HostError("rate_limited", "provider rate limit", {
+          retryAfterMs: Number.isFinite(secs) ? secs * 1000 : undefined,
+        });
       }
-      if (!res.ok) throw new HostError("transport_error", `provider answered ${res.status}`, { status: res.status });
+      if (!res.ok)
+        throw new HostError("transport_error", `provider answered ${res.status}`, {
+          status: res.status,
+        });
       return res;
     } catch (e) {
       if (e instanceof HostError) throw e;
       if (reason === "timeout") throw new HostError("timeout", `no answer within ${timeoutMs} ms`);
-      if (reason === "cancelled" || this.closed) throw new HostError("cancelled", "call was cancelled");
+      if (reason === "cancelled" || this.closed)
+        throw new HostError("cancelled", "call was cancelled");
       throw new HostError("transport_error", `request failed: ${e.message}`);
     } finally {
       clearTimeout(timer);
@@ -60,7 +75,11 @@ export class HttpTransport {
       const text = await res.text();
       if ((res.headers.get("content-type") ?? "").includes("text/event-stream")) {
         for (const block of text.split(/\n\n/)) {
-          const data = block.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("\n");
+          const data = block
+            .split("\n")
+            .filter((l) => l.startsWith("data:"))
+            .map((l) => l.slice(5).trim())
+            .join("\n");
           if (!data) continue;
           const m = JSON.parse(data);
           if (m.id === id) msg = m;
@@ -72,7 +91,10 @@ export class HttpTransport {
       throw new HostError("transport_error", `unreadable reply: ${e.message}`);
     }
     if (!msg) throw new HostError("transport_error", "no reply for the request");
-    if (msg.error) throw new HostError("transport_error", msg.error.message ?? "server error", { rpcCode: msg.error.code });
+    if (msg.error)
+      throw new HostError("transport_error", msg.error.message ?? "server error", {
+        rpcCode: msg.error.code,
+      });
     return msg.result;
   }
 
@@ -89,7 +111,9 @@ export class HttpTransport {
       const headers = { "mcp-session-id": this.session };
       const secret = this.getSecret();
       if (secret) headers.authorization = `Bearer ${secret}`;
-      await fetch(this.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2000) }).catch(() => {});
+      await fetch(this.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2000) }).catch(
+        () => {},
+      );
     }
   }
 }
