@@ -42,3 +42,16 @@ The app starts the worker from `workers/agent` in this checkout, so install its 
 | `test/`     | `node:test` tests and the Electron smoke test (`test/`), plus Vitest renderer tests for the bar and transcript (`test/renderer/`) |
 
 See [docs/m1/architecture.md](../../docs/m1/architecture.md) for the rules each folder follows.
+
+## Clicking for you (off by default)
+
+On Windows, `BITBOT_DESKTOP_ACTIONS=1` lets the worker read the controls of the window in front (`read_screen`) and propose a click on one of them (`click_element`, #78). It still needs screen-sharing consent for the session. Electron main decides every click in `main/screen-actions.ts`:
+
+- The proposal must name the latest read, made for the same task, at most 10 seconds ago. One read allows one click.
+- A fresh read must find the same window in front, the same process and the same control. Otherwise nothing moves and the answer is `blocked`.
+- The expected result (`expect.name`) must not already be showing, so a click can always be checked.
+- Stop, a new request or the end of the session cancels a queued or running click, and a late proposal from a stopped task is dropped.
+
+Then the fixed PowerShell host `main/uia-click.ps1` moves your real mouse along a gentle curve at the cursor's Balanced speed, and presses the control with UI Automation Invoke, or with a left click at its centre if Invoke is not offered. The request travels on its stdin; nothing from the model reaches its command line. BitBot re-reads the window every 150 ms for up to 2 seconds and answers `verified` only when a control named `expect.name` has appeared, `not_verified` otherwise. The timing log (`BITBOT_TIMING_LOG`) records `screen_observed`, `action_proposed`, `input_dispatched` and `verified_action`.
+
+Not yet: the Gemini tool for clicking (the fake worker drives it today), yielding when you move the mouse (#38), the extra checks for send, delete and purchase (#36), typing and scrolling (#37). On Windows, `npm run smoke` also runs `test/fixtures/click-smoke`, which clicks a synthetic button through the real reader, gate and driver in four cases: valid, stale, focus changed and Stop.

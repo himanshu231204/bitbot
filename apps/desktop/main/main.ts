@@ -60,6 +60,9 @@ import { MicSession } from "./mic";
 import { createOverlayWindow } from "./overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
+import { ScreenActions } from "./screen-actions";
+import { UiaReader } from "./ui-automation";
+import { PowerShellActionDriver } from "./action-driver";
 import { formatUsd, PRICING } from "../shared/pricing";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
@@ -390,6 +393,13 @@ const DESKTOP_DRAW =
     ? false
     : process.env.BITBOT_DESKTOP_DRAW === "1" || process.platform === "win32";
 
+/**
+ * Reading the window in front and clicking its controls (#78) is off by
+ * default. BITBOT_DESKTOP_ACTIONS=1 turns it on, on Windows only, and it still
+ * needs screen-sharing consent for the session.
+ */
+const DESKTOP_ACTIONS = process.env.BITBOT_DESKTOP_ACTIONS === "1" && process.platform === "win32";
+
 let desktopDrawing: DesktopDrawing | null = null;
 
 function getDesktopDrawing(): DesktopDrawing {
@@ -656,6 +666,16 @@ function createBridge(
     },
   });
   const { command, args, cwd } = workerCommand(REPO_ROOT);
+  // Main owns the gate: a proposal is checked against the active task, a fresh
+  // read and consent before the real pointer moves.
+  const screenActions = DESKTOP_ACTIONS
+    ? new ScreenActions({
+        reader: new UiaReader(),
+        driver: new PowerShellActionDriver(),
+        enabled: () => consent().screen && shareTarget !== null && !isScreenPaused(),
+        timing: timingLog,
+      })
+    : null;
   const bridge: WorkerBridge = new WorkerBridge({
     command,
     args,
@@ -666,6 +686,7 @@ function createBridge(
     requireMedia: shareTarget !== null || GEMINI,
     canAcceptVoiceTurn: () => mic.state === "live",
     timing: timingLog,
+    ...(screenActions ? { screen: screenActions } : {}),
     memory: {
       context: () => memory.context(),
       recall: (query) => memory.recall(query),
@@ -747,12 +768,15 @@ function registerIpc(
   const fromBar = (event: IpcMainInvokeEvent) =>
     !bar.isDestroyed() && event.sender === bar.webContents;
 
-  ipcMain.handle(CHANNELS.appInfo, (): AppInfo => ({
-    name: app.getName(),
-    version: app.getVersion(),
-    electron: process.versions.electron ?? "",
-    platform: process.platform,
-  }));
+  ipcMain.handle(
+    CHANNELS.appInfo,
+    (): AppInfo => ({
+      name: app.getName(),
+      version: app.getVersion(),
+      electron: process.versions.electron ?? "",
+      platform: process.platform,
+    }),
+  );
   const startSession = async () => {
     if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
     if (GEMINI && !hasApiKey()) {
@@ -834,10 +858,13 @@ function registerIpc(
     mic.begin(answer.mic);
     handle.bridge.start();
   };
-  ipcMain.handle(CHANNELS.apiKeyStatus, (event): ApiKeyStatus => ({
-    required: GEMINI,
-    configured: fromBar(event) && hasApiKey(),
-  }));
+  ipcMain.handle(
+    CHANNELS.apiKeyStatus,
+    (event): ApiKeyStatus => ({
+      required: GEMINI,
+      configured: fromBar(event) && hasApiKey(),
+    }),
+  );
   ipcMain.handle(CHANNELS.setApiKey, (event, key: unknown): SetApiKeyResult => {
     if (!fromBar(event) || !keyStore)
       return { ok: false, reason: "BitBot could not save the key." };
@@ -854,14 +881,16 @@ function registerIpc(
     });
     await starting;
   });
-  ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
-    fromBar(event) && handle ? handle.bridge.state : "idle",
+  ipcMain.handle(
+    CHANNELS.sessionState,
+    (event): BridgeState => (fromBar(event) && handle ? handle.bridge.state : "idle"),
   );
   ipcMain.handle(CHANNELS.costStatus, (event): CostStatus | null =>
     fromBar(event) && handle ? handle.cost.status : null,
   );
-  ipcMain.handle(CHANNELS.screenStatus, (event): ScreenStatus =>
-    fromBar(event) ? screenStatus : { state: "off", to: screenTo },
+  ipcMain.handle(
+    CHANNELS.screenStatus,
+    (event): ScreenStatus => (fromBar(event) ? screenStatus : { state: "off", to: screenTo }),
   );
   ipcMain.handle(CHANNELS.setScreenPaused, (event, paused: unknown) => {
     if (fromBar(event) && typeof paused === "boolean") handle?.setScreenPaused(paused);
@@ -882,18 +911,22 @@ function registerIpc(
     if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return false;
     return handle.bridge.sendText(text) !== null;
   });
-  ipcMain.handle(CHANNELS.micStatus, (event): MicStatus => ({
-    state: fromBar(event) ? mic.state : "off",
-    to: MIC_TO,
-  }));
+  ipcMain.handle(
+    CHANNELS.micStatus,
+    (event): MicStatus => ({
+      state: fromBar(event) ? mic.state : "off",
+      to: MIC_TO,
+    }),
+  );
   ipcMain.handle(CHANNELS.setMuted, (event, muted: unknown) => {
     if (!fromBar(event) || typeof muted !== "boolean") return;
     mic.setMuted(muted);
     if (muted) handle?.clearAudioQueue();
     handle?.sendMediaState();
   });
-  ipcMain.handle(CHANNELS.memoryStatus, (event): MemoryStatus =>
-    fromBar(event) ? memory.status() : { enabled: false, count: 0 },
+  ipcMain.handle(
+    CHANNELS.memoryStatus,
+    (event): MemoryStatus => (fromBar(event) ? memory.status() : { enabled: false, count: 0 }),
   );
   // Main asks the user itself, so a compromised page cannot turn memory on or
   // wipe it without a click in a native dialog.

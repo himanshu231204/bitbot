@@ -12,7 +12,7 @@ module.exports = {
     // External Windows PowerShell cannot read a virtual ASAR path, and SQLite
     // can only load the sqlite-vec library (vec0.dll) from a real file.
     asar: {
-      unpack: "**/dist/main/uia-snapshot.ps1",
+      unpack: "**/dist/main/*.ps1",
       unpackDir: "**/node_modules/sqlite-vec-*",
     },
     // Ship the compiled app only: no TypeScript sources, tests or docs.

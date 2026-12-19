@@ -14,7 +14,8 @@ for (const file of ["bitbot.ico", "bitbot-64.png", "bitbot-256.png"]) {
 }
 
 // Fixed local-only Windows UI Automation host (never run from the renderer).
-cpSync(join(app, "main", "uia-snapshot.ps1"), join(dist, "main", "uia-snapshot.ps1"));
+for (const host of ["uia-snapshot.ps1", "uia-click.ps1"])
+  cpSync(join(app, "main", host), join(dist, "main", host));
 
 // Local, capture-protected renderers: the pointer (index.html, pointer.*) and the
 // desktop drawing page (overlay.*, geometry.js). Copy only executable view assets.

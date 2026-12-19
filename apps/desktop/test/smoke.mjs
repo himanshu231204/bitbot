@@ -139,4 +139,21 @@ if (process.platform === "win32") {
     process.exit(1);
   }
   console.log("pointer smoke ok: protected non-focused overlay, paint acknowledgment and clear");
+
+  // #78: a scripted click through the real reader, gate and driver.
+  const clickFixture = fileURLToPath(new URL("./fixtures/click-smoke/", import.meta.url));
+  const click = spawnSync(electron, [clickFixture], {
+    env: { ...process.env, ELECTRON_ENABLE_LOGGING: "0" },
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  const clickLine = (click.stdout ?? "")
+    .split("\n")
+    .find((l) => l.startsWith("BITBOT_CLICK_SMOKE ok"));
+  if (click.status !== 0 || !clickLine) {
+    console.error(click.stdout, click.stderr, click.error ?? "");
+    console.error("Windows click smoke failed");
+    process.exit(1);
+  }
+  console.log(`click smoke ok: ${clickLine.slice("BITBOT_CLICK_SMOKE ok ".length)}`);
 }
