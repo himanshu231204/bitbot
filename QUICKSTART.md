@@ -90,9 +90,10 @@ The desktop app uses the fake session unless you opt in. You need your own Gemin
 
 ```powershell
 $env:BITBOT_SESSION = "gemini_live"
-$env:GEMINI_API_KEY = "<your key>"
 npm start -w @bitbot/desktop
 ```
+
+On first start the bar asks for your Gemini API key. BitBot encrypts it with Windows secure storage (DPAPI, tied to your Windows account), keeps it only in Electron main, and hands it to the worker through its environment. Use **Replace API key** in the bar to change or remove it. For scripts and CI you can still set `GEMINI_API_KEY` in your shell; a saved key wins over it.
 
 This path has not yet been verified end to end on Windows hardware (#18), so expect rough edges.
 

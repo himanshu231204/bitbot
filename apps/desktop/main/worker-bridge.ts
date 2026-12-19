@@ -72,7 +72,10 @@ export interface BridgeOptions {
   command: string;
   args: string[];
   cwd?: string;
-  env?: NodeJS.ProcessEnv;
+  /** The worker's environment, or a function read each time a worker starts. */
+  env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
+  /** Added to the session_failed message, e.g. how to fix a rejected API key. */
+  failureHint?: string;
   contracts: Contracts;
   events: Partial<BridgeEvents>;
   requireMedia?: boolean;
@@ -185,7 +188,7 @@ export class WorkerBridge {
     const spawn = this.options.spawn ?? nodeSpawn;
     const child = spawn(this.options.command, this.options.args, {
       cwd: this.options.cwd,
-      env: this.options.env,
+      env: typeof this.options.env === "function" ? this.options.env() : this.options.env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -559,7 +562,9 @@ export class WorkerBridge {
       this.log("worker reported session_failed");
       this.fail(
         "session_failed",
-        "The live session could not run. Start a new session to try again.",
+        `The live session could not run. Start a new session to try again.${
+          this.options.failureHint ? ` ${this.options.failureHint}` : ""
+        }`,
       );
       return;
     }

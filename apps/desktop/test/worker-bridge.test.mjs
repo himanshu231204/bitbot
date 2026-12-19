@@ -841,3 +841,25 @@ test("recordPlaybackFlushed does not misattribute a later flush to a previously 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a rejected key shows the fix: the failure hint is added to session_failed", async () => {
+  const { bridge, seen, until } = harness("session-failed", {
+    failureHint: "Replace your Gemini API key, then start again.",
+  });
+  bridge.start();
+  await until(() => bridge.state === "error");
+  assert.match(seen.errors[0].message, /Replace your Gemini API key/);
+});
+
+test("the worker environment is read when a worker starts", async () => {
+  let calls = 0;
+  const { bridge, until } = harness("flow", {
+    env: () => {
+      calls++;
+      return { ...process.env, GEMINI_API_KEY: "fake-key-for-test" };
+    },
+  });
+  bridge.start();
+  await until(() => bridge.state === "listening");
+  assert.equal(calls, 1);
+});

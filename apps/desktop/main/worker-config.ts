@@ -37,7 +37,19 @@ export function workerCommand(
   return { command, args, cwd };
 }
 
-/** Environment for the worker: the parent's, with Python output unbuffered. */
-export function workerEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" };
+/**
+ * Environment for the worker: the parent's, with Python output unbuffered.
+ * A key saved in the OS store is passed here, and only here; it wins over a
+ * key in the developer's shell.
+ */
+export function workerEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  apiKey: string | null = null,
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" };
+  if (apiKey) {
+    out.GEMINI_API_KEY = apiKey;
+    out.GOOGLE_API_KEY = apiKey;
+  }
+  return out;
 }

@@ -14,6 +14,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  safeStorage,
   screen,
   session,
   shell,
@@ -28,6 +29,7 @@ import { pathToFileURL } from "node:url";
 import {
   CHANNELS,
   EVENTS,
+  type ApiKeyStatus,
   type AppInfo,
   type BridgeState,
   type MediaNotice,
@@ -38,8 +40,10 @@ import {
   type ScreenSharing,
   type ScreenState,
   type ScreenStatus,
+  type SetApiKeyResult,
   type SpeechAudioEvent,
 } from "../shared/ipc";
+import { KeyStore, redactSecrets } from "./key-store";
 import { consentPrompt, type Consent } from "./consent";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { MediaClient } from "./media-client";
@@ -264,6 +268,18 @@ function loadContracts(): Promise<Contracts> {
 }
 
 const GEMINI = process.env.BITBOT_SESSION === "gemini_live";
+
+/**
+ * The Gemini API key lives in the OS key store (DPAPI on Windows) and is read
+ * only here, when a worker starts. A key in the developer's shell
+ * (GEMINI_API_KEY / GOOGLE_API_KEY) still works when none is saved.
+ */
+let keyStore: KeyStore | null = null;
+const shellKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
+const hasApiKey = () => Boolean(keyStore?.has() || shellKey());
+const KEY_MISSING_TEXT = "Add your Gemini API key to start a session. It is kept in Windows secure storage.";
+const KEY_REJECTED_HINT =
+  "If Google rejected your Gemini API key, replace it: Settings > API key, then start again.";
 const MIC_TO: MicDestination = GEMINI ? "gemini" : "local";
 /** `npm run smoke` cannot click a dialog. Never applies to a Gemini session. */
 const SMOKE_MIC =
@@ -386,7 +402,8 @@ function createBridge(
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
   };
-  const log = (line: string) => console.error(`[bitbot] ${line}`);
+  const log = (line: string) =>
+    console.error(`[bitbot] ${redactSecrets(line, [keyStore?.get(), shellKey()])}`);
 
   const sendSpeechAudio = (event: SpeechAudioEvent) => send(EVENTS.speechAudio, event);
   const flushSpeech = () => sendSpeechAudio({ kind: "flush" });
@@ -539,7 +556,8 @@ function createBridge(
     command,
     args,
     cwd,
-    env: workerEnv(),
+    env: () => workerEnv(process.env, keyStore?.get() ?? null),
+    failureHint: GEMINI ? KEY_REJECTED_HINT : undefined,
     contracts: validators,
     requireMedia: shareTarget !== null || GEMINI,
     canAcceptVoiceTurn: () => mic.state === "live",
@@ -609,6 +627,16 @@ function registerIpc(
   }));
   const startSession = async () => {
     if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
+    if (GEMINI && !hasApiKey()) {
+      if (!bar.isDestroyed()) {
+        bar.webContents.send(EVENTS.error, {
+          code: "api_key_missing",
+          message: KEY_MISSING_TEXT,
+          recoverable: true,
+        });
+      }
+      return;
+    }
     let answer: Consent = { screen: false, mic: SMOKE_MIC };
     const prompt = consentPrompt(shareTarget, GEMINI);
     if (prompt) {
@@ -658,6 +686,18 @@ function registerIpc(
     mic.begin(answer.mic);
     handle.bridge.start();
   };
+  ipcMain.handle(CHANNELS.apiKeyStatus, (event): ApiKeyStatus => ({
+    required: GEMINI,
+    configured: fromBar(event) && hasApiKey(),
+  }));
+  ipcMain.handle(CHANNELS.setApiKey, (event, key: unknown): SetApiKeyResult => {
+    if (!fromBar(event) || !keyStore) return { ok: false, reason: "BitBot could not save the key." };
+    // A running worker keeps the key it started with; the new one applies to the next session.
+    return keyStore.set(key);
+  });
+  ipcMain.handle(CHANNELS.removeApiKey, (event) => {
+    if (fromBar(event)) keyStore?.remove();
+  });
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
     starting ??= startSession().finally(() => {
@@ -737,6 +777,11 @@ if (handleSquirrelEvent(() => app.quit())) {
       if (window && !window.isDestroyed()) {
         window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
       }
+    });
+    keyStore = new KeyStore(path.join(app.getPath("userData"), "gemini-key.bin"), {
+      isAvailable: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (plain) => safeStorage.encryptString(plain),
+      decrypt: (blob) => safeStorage.decryptString(blob),
     });
     const timingLog = createTimingLog();
     hardenSession(() => window, mic);
