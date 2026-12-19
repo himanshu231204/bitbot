@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+A developer preview. It runs from source (Node.js and Python); there is no installer, no signed build and no bundled worker yet (#53, #54, #55). The default fake session needs no API key. Gemini Live is opt-in with `BITBOT_SESSION=gemini_live` and your own `GEMINI_API_KEY`, and it has not yet been run against the real service on Windows hardware (#18), so treat it as experimental. Two-monitor capture is checked only with simulated displays (#70). The screen reading and pointing tools are in the worker, but the app refuses those requests until the Windows UI Automation reader (#31) and overlay (#30) land.
+
 ### Added
 
 - Read-only Windows UI Automation foundation for Electron main (#31): bounded foreground control snapshots, snapshot-local element references and fresh bounds resolution; no worker wiring or action dispatch yet.
@@ -23,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Opt-in monotonic NDJSON timing logger (`BITBOT_TIMING_LOG`, `BITBOT_TIMING_NETWORK`) with strict privacy allowlist and `scripts/timing-summary.mjs` for per-domain `n`/`p50`/`p95`, cadence FPS, and queue drop reporting (incomplete spans omitted rather than counted as `0 ms`). Windows 11 and real Gemini Live hardware verification remain pending.
 - Maintainer tooling for a growing contributor base: labels kept as code in `.github/labels.json` (synced by `.github/workflows/labels.yml`) with new `status: …`, `breaking change`, `dependencies`, `security`, `stale` and `pinned` labels; automatic `area: …` labels on pull requests; a welcome comment on first issues and PRs; a stale policy that only touches items waiting on their author; weekly grouped Dependabot updates; a Conventional Commit check on PR titles; and a maintainer guide, `MAINTAINING.md` (#84).
 - CodeQL code scanning for the Python worker, the TypeScript app and the GitHub Actions workflows, on every pull request, every push to `main` and once a week; results appear under Security > Code scanning (#85).
+- Worker tools for reading the screen and pointing at a control: the Gemini Live agent now has `read_screen`, `show_annotation` and `clear_annotations` beside `draw_diagram`, with matching `read_screen`, `show_annotation` and `clear_annotations` messages and an `invalid_arguments` error code in the contract. Tools come from one registry in the worker, each forwarded to Electron main as a request. Main refuses screen requests with a spoken reason until the Windows UI Automation reader (#31) and overlay (#30) land (#29, #32).
 
 ### Changed
 

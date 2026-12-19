@@ -114,6 +114,7 @@ export interface BridgeError {
   code:
     | "malformed_message"
     | "invalid_diagram"
+    | "invalid_arguments"
     | "unknown_tool"
     | "session_failed"
     | "mic_unavailable"

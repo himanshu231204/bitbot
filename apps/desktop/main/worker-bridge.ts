@@ -101,6 +101,9 @@ const FROM_WORKER = new Set([
   "transcript",
   "speech",
   "diagram_proposal",
+  "read_screen",
+  "show_annotation",
+  "clear_annotations",
   "complete",
   "interrupted",
   "error",
@@ -435,6 +438,10 @@ export class WorkerBridge {
         return;
       case "diagram_proposal":
         return this.onDiagram(taskId, p);
+      case "read_screen":
+      case "show_annotation":
+      case "clear_annotations":
+        return this.onScreenRequest(taskId, msg.type, p);
       case "interrupted":
         this.options.events.flush?.();
         return;
@@ -471,6 +478,20 @@ export class WorkerBridge {
       frameId: basedOnFrameId,
     });
     this.options.events.diagram?.({ taskId, basedOnFrameId, diagram });
+  }
+
+  /**
+   * The model asked to read the screen's UI Automation tree or to point at a
+   * control. Main owns both. Until the Windows reader (#31) and the overlay
+   * (#30) exist, refuse with a reason the model can say out loud.
+   */
+  private onScreenRequest(taskId: string, type: string, p: Record<string, unknown>): void {
+    const what = type === "read_screen" ? "Reading the screen's controls" : "Pointing on screen";
+    this.write("tool_result", taskId, {
+      call_id: p.call_id as string,
+      ok: false,
+      detail: `${what} is not available yet in this version of BitBot.`,
+    });
   }
 
   private onVoiceTurn(msg: Message): void {
@@ -619,6 +640,7 @@ const FALLBACK_ERROR_TEXT = "Something went wrong in the worker.";
 const ERROR_TEXT: Partial<Record<BridgeError["code"], string>> = {
   malformed_message: "The worker could not read a message from BitBot.",
   invalid_diagram: "BitBot proposed a diagram with a broken arrow, so it was not drawn.",
+  invalid_arguments: "BitBot tried to point at something it had not read from the screen.",
   unknown_tool: "BitBot asked for a tool it does not have.",
   internal: FALLBACK_ERROR_TEXT,
 };

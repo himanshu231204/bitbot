@@ -119,6 +119,70 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(h.of("t-u", "error")[0]["payload"]["code"], "unknown_tool")
         self.assertEqual(h.session.tool_results[0][:2], ("call-unknown", False))
 
+    async def test_read_screen_asks_main_and_returns_the_snapshot_to_the_model(self):
+        async with Harness() as h:
+            await h.worker.on_frame_image("f-9", b"\xff\xd8")
+            await h.send(request("t-s", "where is the file menu"))
+            read = await h.wait_for(lambda m: m["type"] == "read_screen")
+            await h.send(
+                protocol.make(
+                    "tool_result",
+                    "t-s",
+                    {
+                        "call_id": "call-read",
+                        "ok": True,
+                        "detail": "[e2] MenuItem",
+                        "snapshot_id": "s-1",
+                    },
+                )
+            )
+            await h.wait_for(lambda m: m["type"] == "complete")
+        self.assertEqual(read["task_id"], "t-s")
+        self.assertEqual(read["payload"], {"call_id": "call-read", "based_on_frame_id": "f-9"})
+        self.assertIn(("call-read", True, "[e2] MenuItem", "s-1"), h.session.tool_results)
+        self.assert_all_valid(h)
+
+    async def test_show_annotation_becomes_a_proposal_for_main(self):
+        async with Harness() as h:
+            await h.send(request("t-s", "where is the file menu"))
+            await h.wait_for(lambda m: m["type"] == "complete")
+        (point,) = h.of("t-s", "show_annotation")
+        self.assertEqual(
+            point["payload"],
+            {
+                "call_id": "call-point",
+                "based_on_frame_id": None,
+                "snapshot_id": "s-1",
+                "target": {"ref": "e2"},
+                "label": "File menu",
+            },
+        )
+        self.assert_all_valid(h)
+
+    async def test_annotation_with_a_bad_ref_is_refused_and_tells_the_model(self):
+        async with Harness() as h:
+            await h.send(request("t-b", "point at nothing"))
+            await h.wait_for(lambda m: m["type"] == "complete")
+        self.assertEqual(h.of("t-b", "show_annotation"), [])
+        self.assertEqual(h.of("t-b", "error")[0]["payload"]["code"], "invalid_arguments")
+        self.assertEqual(h.session.tool_results[0][:2], ("call-bad-ref", False))
+        self.assert_all_valid(h)
+
+    async def test_ref_with_a_trailing_newline_is_refused(self):
+        async with Harness() as h:
+            await h.send(request("t-n", "point with a newline"))
+            await h.wait_for(lambda m: m["type"] == "complete")
+        self.assertEqual(h.of("t-n", "show_annotation"), [])
+        self.assertEqual(h.of("t-n", "error")[0]["payload"]["code"], "invalid_arguments")
+
+    async def test_clear_annotations_goes_to_main(self):
+        async with Harness() as h:
+            await h.send(request("t-c", "clear the pointer"))
+            await h.wait_for(lambda m: m["type"] == "complete")
+        (clear,) = h.of("t-c", "clear_annotations")
+        self.assertEqual(clear["payload"], {"call_id": "call-clear"})
+        self.assert_all_valid(h)
+
     async def test_cancel_for_an_unknown_task_is_acknowledged_without_side_effects(self):
         async with Harness() as h:
             await h.send(protocol.make("cancel", "nope", {"reason": "stop"}))

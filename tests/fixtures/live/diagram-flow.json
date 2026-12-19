@@ -98,6 +98,50 @@
         { "kind": "audio", "pcm_bytes": 4800, "delay_ms": 100 },
         { "kind": "turn_complete" }
       ]
+    },
+    {
+      "match": ["where is the file menu"],
+      "events": [
+        { "kind": "tool_call", "name": "read_screen", "call_id": "call-read", "args": {} },
+        {
+          "kind": "tool_call",
+          "name": "show_annotation",
+          "call_id": "call-point",
+          "args": { "snapshot_id": "s-1", "ref": "e2", "label": "File menu" }
+        },
+        { "kind": "turn_complete", "delay_ms": 200 }
+      ]
+    },
+    {
+      "match": ["point at nothing"],
+      "events": [
+        {
+          "kind": "tool_call",
+          "name": "show_annotation",
+          "call_id": "call-bad-ref",
+          "args": { "snapshot_id": "s-1", "ref": "the play button", "label": "Play" }
+        },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["point with a newline"],
+      "events": [
+        {
+          "kind": "tool_call",
+          "name": "show_annotation",
+          "call_id": "call-newline-ref",
+          "args": { "snapshot_id": "s-1", "ref": "e12\n", "label": "Play" }
+        },
+        { "kind": "turn_complete" }
+      ]
+    },
+    {
+      "match": ["clear the pointer"],
+      "events": [
+        { "kind": "tool_call", "name": "clear_annotations", "call_id": "call-clear", "args": {} },
+        { "kind": "turn_complete" }
+      ]
     }
   ]
 }

@@ -354,6 +354,31 @@ test("a diagram with a dangling edge is refused: tool_result ok false, a recover
   await bridge.shutdown();
 });
 
+test("screen requests are answered by main: refused until the UI Automation reader exists, and bad arguments show a fixed line", async () => {
+  const { bridge, seen, until } = await started("screen");
+  bridge.sendText("where is the file menu");
+  await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 3);
+  const results = seen.sent.filter((m) => m.type === "tool_result");
+  assert.deepEqual(
+    results.map((m) => [m.task_id, m.payload.call_id, m.payload.ok]),
+    [
+      ["t-1", "call-read", false],
+      ["t-1", "call-point", false],
+      ["t-1", "call-clear", false],
+    ],
+  );
+  for (const m of results) assert.match(m.payload.detail, /not available yet/);
+  await until(() => seen.errors.length === 1);
+  assert.deepEqual(seen.errors, [
+    {
+      code: "invalid_arguments",
+      message: "BitBot tried to point at something it had not read from the screen.",
+      recoverable: true,
+    },
+  ]);
+  await bridge.shutdown();
+});
+
 test("a worker crash ends the session with a recoverable error and no restart loop", async () => {
   const { bridge, seen, until } = await started("crash");
   bridge.sendText("go");

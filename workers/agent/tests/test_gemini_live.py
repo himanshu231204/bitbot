@@ -364,6 +364,44 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             result = await self.session.draw_diagram([], [], tool_context("slow"))
             self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
 
+    async def test_read_screen_returns_main_answer_with_its_snapshot(self):
+        await self.session.start_turn(3, "where")
+        await self.session.send_frame_image("f-8", b"x")
+        call = asyncio.create_task(self.session.read_screen(tool_context("fc-r")))
+        (ask,) = await self.next_events(1)
+        self.assertEqual(
+            (ask.kind, ask.name, ask.call_id, ask.frame_id),
+            ("tool_call", "read_screen", "fc-r", "f-8"),
+        )
+        await self.session.send_tool_result("fc-r", True, "[e2] MenuItem", "s-4")
+        self.assertEqual(
+            await asyncio.wait_for(call, 1),
+            {"ok": True, "detail": "[e2] MenuItem", "snapshot_id": "s-4"},
+        )
+
+    async def test_read_screen_gives_up_sooner_than_other_tools(self):
+        await self.session.start_turn(1, "where")
+        with mock.patch.object(gemini_live, "READ_SCREEN_TIMEOUT_S", 0.02):
+            result = await self.session.read_screen(tool_context("slow-read"))
+        self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
+
+    async def test_show_annotation_and_clear_become_tool_calls(self):
+        await self.session.start_turn(2, "point")
+        point = asyncio.create_task(
+            self.session.show_annotation("s-4", "e2", "File menu", tool_context("fc-p"))
+        )
+        clear = asyncio.create_task(self.session.clear_annotations(tool_context("fc-c")))
+        first, second = await self.next_events(2)
+        self.assertEqual(
+            (first.name, first.args),
+            ("show_annotation", {"snapshot_id": "s-4", "ref": "e2", "label": "File menu"}),
+        )
+        self.assertEqual((second.name, second.args), ("clear_annotations", {}))
+        await self.session.send_tool_result("fc-p", True, "shown")
+        await self.session.send_tool_result("fc-c", True, "")
+        self.assertEqual((await point)["ok"], True)
+        self.assertEqual((await clear)["ok"], True)
+
 
 @unittest.skipIf(gemini_live is None, "google-adk is not installed")
 class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
@@ -398,9 +436,19 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         runner, user_id, session_id = await session._default_runner()
         agent = runner.agent
         self.assertEqual(agent.model, "test-model")
-        (tool,) = agent.tools
-        self.assertEqual(tool.name, "draw_diagram")
-        self.assertIs(tool.behavior, types.Behavior.NON_BLOCKING)
+        tools = {tool.name: tool for tool in agent.tools}
+        self.assertEqual(
+            set(tools), {"draw_diagram", "read_screen", "show_annotation", "clear_annotations"}
+        )
+        # ADK's live guide: a quick lookup blocks so the model waits for the
+        # tree; proposals run in the background so speech keeps flowing.
+        self.assertIs(tools["read_screen"].behavior, types.Behavior.BLOCKING)
+        for name in ("draw_diagram", "show_annotation", "clear_annotations"):
+            self.assertIs(tools[name].behavior, types.Behavior.NON_BLOCKING, name)
+        for tool in tools.values():
+            schema = tool._get_declaration().parameters_json_schema or {}
+            self.assertNotIn("tool_context", schema.get("properties", {}), tool.name)
+        tool = tools["draw_diagram"]
         schema = tool._get_declaration().parameters_json_schema
         self.assertEqual(schema["required"], ["nodes", "edges"])
         self.assertNotIn("tool_context", schema["properties"])
@@ -412,7 +460,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
     async def test_tool_arguments_from_the_model_convert_to_bitbot_diagrams(self):
         session = GeminiLiveSession("test-model")
         runner, _, _ = await session._default_runner()
-        (tool,) = runner.agent.tools
+        (tool,) = [t for t in runner.agent.tools if t.name == "draw_diagram"]
         args = tool._preprocess_args(
             {
                 "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
@@ -979,6 +1027,65 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(err["payload"]["code"], "session_failed")
                 self.assertFalse(err["payload"]["recoverable"])
                 self.assertEqual(len(r_perm[1].calls), 0)
+
+    async def test_read_screen_and_pointing_work_in_a_live_voice_turn(self):
+        runner = StubRunner()
+
+        async def factory():
+            return runner, "local-user", "s-1"
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session) as h:
+                await h.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "active"})
+                )
+                await h.worker.on_frame_image("f-1", b"\xff\xd8f1")
+                await runner.events.put(
+                    event(
+                        input_transcription=types.Transcription(
+                            text="Where is the File menu", finished=True
+                        )
+                    )
+                )
+                await h.wait_for(lambda m: m["type"] == "voice_turn")
+                await h.send(
+                    protocol.make("request", "t-1", {"input": {"kind": "voice", "turn_seq": 1}})
+                )
+
+                read = asyncio.create_task(session.read_screen(tool_context("fc-read", "s-1")))
+                self.addAsyncCleanup(cancel_task, read)
+                ask = await h.wait_for(lambda m: m["type"] == "read_screen")
+                self.assertEqual(ask["task_id"], "t-1")
+                self.assertEqual(ask["payload"]["call_id"], "fc-read")
+                await h.send(
+                    protocol.make(
+                        "tool_result",
+                        "t-1",
+                        {
+                            "call_id": "fc-read",
+                            "ok": True,
+                            "detail": "[e2] MenuItem",
+                            "snapshot_id": "s-9",
+                        },
+                    )
+                )
+                self.assertEqual(
+                    await asyncio.wait_for(read, 2),
+                    {"ok": True, "detail": "[e2] MenuItem", "snapshot_id": "s-9"},
+                )
+
+                point = asyncio.create_task(
+                    session.show_annotation("s-9", "e2", "File menu", tool_context("fc-pt", "s-1"))
+                )
+                self.addAsyncCleanup(cancel_task, point)
+                proposal = await h.wait_for(lambda m: m["type"] == "show_annotation")
+                self.assertEqual(proposal["task_id"], "t-1")
+                self.assertEqual(proposal["payload"]["target"], {"ref": "e2"})
+                self.assertEqual(proposal["payload"]["snapshot_id"], "s-9")
+                await h.send(protocol.make("tool_result", "t-1", {"call_id": "fc-pt", "ok": False}))
+                self.assertFalse((await asyncio.wait_for(point, 2))["ok"])
+                await runner.events.put(None)
 
     async def test_draw_diagram_rejects_none_session_id_when_stream_unavailable(self):
         runner = StubRunner()

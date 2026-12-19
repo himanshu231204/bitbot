@@ -90,4 +90,7 @@ def decode(line: str) -> dict[str, Any]:
     elif type_ == "tool_result":
         if not isinstance(payload.get("call_id"), str) or not isinstance(payload.get("ok"), bool):
             raise MalformedMessage("tool_result needs call_id and ok")
+        snapshot_id = payload.get("snapshot_id")
+        if snapshot_id is not None and not (isinstance(snapshot_id, str) and snapshot_id):
+            raise MalformedMessage("tool_result snapshot_id must be a non-empty string")
     return message

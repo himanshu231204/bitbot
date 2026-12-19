@@ -9,6 +9,7 @@ superseded or already completed.
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 import time
 from collections import OrderedDict
@@ -22,6 +23,62 @@ from .live import LiveEvent, LiveSession
 
 Emit = Callable[[dict[str, Any]], None]
 AudioOut = Callable[[str, bytes], bool]
+
+# Element refs come from a read_screen snapshot, for example "e12".
+ELEMENT_REF = re.compile(r"e[0-9]{1,5}")  # use fullmatch: "$" accepts a final newline
+MAX_LABEL = 60
+
+
+class _BadArguments(ValueError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def _diagram(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    diagram = args.get("diagram")
+    problems = diagram_problems(diagram)
+    if problems:
+        raise _BadArguments("invalid_diagram", "; ".join(problems))
+    return {"based_on_frame_id": frame_id, "diagram": diagram}
+
+
+def _read_screen(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    return {"based_on_frame_id": frame_id}
+
+
+def _show_annotation(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    snapshot_id, ref, label = args.get("snapshot_id"), args.get("ref"), args.get("label")
+    problems = []
+    if not isinstance(snapshot_id, str) or not snapshot_id:
+        problems.append("snapshot_id must name the read_screen snapshot")
+    if not isinstance(ref, str) or not ELEMENT_REF.fullmatch(ref):
+        problems.append(f"ref {ref!r} is not an element ref such as e12 from read_screen")
+    if not isinstance(label, str) or not label or len(label) > MAX_LABEL:
+        problems.append(f"label must be 1 to {MAX_LABEL} characters")
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {
+        "based_on_frame_id": frame_id,
+        "snapshot_id": snapshot_id,
+        "target": {"ref": ref},
+        "label": label,
+    }
+
+
+def _clear_annotations(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    return {}
+
+
+# Tools the model may call, the message each becomes, and how its arguments are
+# checked. Every one is only a request: Electron main decides and answers with
+# tool_result.
+_TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, Any]]]] = {
+    "draw_diagram": ("diagram_proposal", _diagram),
+    "read_screen": ("read_screen", _read_screen),
+    "show_annotation": ("show_annotation", _show_annotation),
+    "clear_annotations": ("clear_annotations", _clear_annotations),
+}
 
 MAX_FRAME_META = 16
 MAX_PENDING_VOICE_EVENTS = 256
@@ -195,7 +252,10 @@ class Worker:
         elif type_ == "tool_result":
             if task_id == self.active_task:
                 await self.session.send_tool_result(
-                    payload["call_id"], payload["ok"], payload.get("detail", "")
+                    payload["call_id"],
+                    payload["ok"],
+                    payload.get("detail", ""),
+                    payload.get("snapshot_id"),
                 )
         return True
 
@@ -539,27 +599,20 @@ class Worker:
         self.emit("timing", task_id, payload)
 
     def _on_tool_call(self, task_id: str, event: LiveEvent) -> None:
-        if event.name != "draw_diagram":
+        tool = _TOOLS.get(event.name)
+        if tool is None:
             self.error(task_id, "unknown_tool", f"the model called an unknown tool {event.name!r}")
             self._reply(event.call_id, False, "unknown tool")
             return
-        diagram = event.args.get("diagram")
-        problems = diagram_problems(diagram)
-        if problems:
-            self.error(task_id, "invalid_diagram", "; ".join(problems))
-            self._reply(event.call_id, False, "invalid diagram: " + "; ".join(problems))
+        message_type, build = tool
+        frame_id = event.frame_id if event.frame_id is not None else self.latest_frame_id
+        try:
+            payload = build(event.args, frame_id)
+        except _BadArguments as exc:
+            self.error(task_id, exc.code, str(exc))
+            self._reply(event.call_id, False, f"{exc.code.replace('_', ' ')}: {exc}")
             return
-        self.emit(
-            "diagram_proposal",
-            task_id,
-            {
-                "call_id": event.call_id,
-                "based_on_frame_id": event.frame_id
-                if event.frame_id is not None
-                else self.latest_frame_id,
-                "diagram": diagram,
-            },
-        )
+        self.emit(message_type, task_id, {"call_id": event.call_id, **payload})
 
     def _reply(self, call_id: str, ok: bool, detail: str) -> None:
         asyncio.get_running_loop().create_task(self.session.send_tool_result(call_id, ok, detail))
