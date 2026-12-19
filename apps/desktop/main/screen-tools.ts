@@ -7,10 +7,7 @@
  * the user did not consent to share.
  */
 
-import type { UiaReader } from "./ui-automation";
-
-/** The reader caps a snapshot at 80 elements (ui-automation.ts). */
-const MAX_ELEMENTS = 80;
+import { MAX_CONTROLS, type UiaReader } from "./ui-automation";
 
 export interface ScreenToolResult {
   ok: boolean;
@@ -53,7 +50,7 @@ export class ScreenTools {
     }));
     return {
       ok: true,
-      detail: JSON.stringify({ elements, truncated: elements.length >= MAX_ELEMENTS }),
+      detail: JSON.stringify({ elements, truncated: elements.length >= MAX_CONTROLS }),
       snapshotId: snapshot.id,
     };
   }

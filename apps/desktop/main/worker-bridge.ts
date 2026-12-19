@@ -14,6 +14,7 @@ import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:c
 import { createInterface } from "node:readline";
 
 import type { FrameMetadata } from "./desktop-capture";
+import type { ScreenToolResult } from "./screen-tools";
 import type { TimingLog, TimingRecordInput, TimingStage } from "./timing-log";
 import {
   MAX_TEXT_LENGTH,
@@ -76,11 +77,7 @@ export interface ScreenToolRequest {
   signal: AbortSignal;
 }
 
-export interface ScreenToolResult {
-  ok: boolean;
-  detail: string;
-  snapshotId?: string;
-}
+export type { ScreenToolResult };
 
 /** Main's screen-tools handler. Absent, the bridge refuses fail-closed as before. */
 export type ScreenToolsHandler = (req: ScreenToolRequest) => Promise<ScreenToolResult>;

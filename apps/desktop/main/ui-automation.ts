@@ -3,7 +3,8 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
-const MAX_CONTROLS = 80;
+/** Snapshot cap; screen-tools marks a full snapshot truncated. */
+export const MAX_CONTROLS = 80;
 const MAX_LABEL = 120;
 const MAX_HOST_CONTROLS = 400;
 const TYPES = new Set([
