@@ -169,6 +169,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("error", t, { code: "invalid_arguments", message: "ref 'x' is bad", recoverable: true });
       out("complete", t);
       break;
+    case "screen-read":
+      // Only read_screen, and no complete: the task stays active while main answers.
+      out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });
+      break;
     case "crash":
       process.exit(3);
   }

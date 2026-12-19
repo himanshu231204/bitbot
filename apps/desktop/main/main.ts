@@ -46,7 +46,14 @@ import { MediaClient } from "./media-client";
 import { MicSession } from "./mic";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
-import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
+import { ScreenTools } from "./screen-tools";
+import { UiaReader } from "./ui-automation";
+import {
+  MAX_TEXT_LENGTH,
+  WorkerBridge,
+  type Contracts,
+  type ScreenToolsHandler,
+} from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
 import {
   allowsPermission,
@@ -382,6 +389,7 @@ function createBridge(
   mic: MicSession,
   consent: () => Consent,
   timingLog: TimingLog,
+  screenTools: ScreenToolsHandler,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -543,6 +551,7 @@ function createBridge(
     contracts: validators,
     requireMedia: shareTarget !== null || GEMINI,
     canAcceptVoiceTurn: () => mic.state === "live",
+    screenTools,
     timing: timingLog,
     events: {
       state: (state) => {
@@ -591,6 +600,22 @@ function registerIpc(
   const shareTarget = screenShareTarget();
   const screenTo: ScreenDestination = shareTarget ?? MIC_TO;
   let screenStatus: ScreenStatus = { state: "off", to: screenTo };
+  // Screen tools (#31): read_screen is answered only while this session has
+  // screen consent, sharing is not paused, and a session is live.
+  const screenTools = new ScreenTools({
+    reader: new UiaReader(),
+    canRead: () =>
+      consent.screen &&
+      !screenPaused &&
+      (handle?.bridge.state === "listening" || handle?.bridge.state === "working"),
+  });
+  const screenToolsHandler: ScreenToolsHandler = (req) =>
+    req.type === "read_screen"
+      ? screenTools.readScreen(req.signal)
+      : Promise.resolve({
+          ok: false,
+          detail: "Pointing on screen is not available yet in this version of BitBot.",
+        });
   const setScreenState = (state: ScreenState) => {
     if (screenStatus.state === state && screenStatus.to === screenTo) return;
     screenStatus = { state, to: screenTo };
@@ -640,6 +665,7 @@ function registerIpc(
         mic,
         () => consent,
         timingLog,
+        screenToolsHandler,
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
@@ -655,6 +681,7 @@ function registerIpc(
     if (bar.isDestroyed()) return;
     consent = answer;
     screenPaused = false;
+    screenTools.invalidate();
     mic.begin(answer.mic);
     handle.bridge.start();
   };
@@ -672,7 +699,10 @@ function registerIpc(
     fromBar(event) ? screenStatus : { state: "off", to: screenTo },
   );
   ipcMain.handle(CHANNELS.setScreenPaused, (event, paused: unknown) => {
-    if (fromBar(event) && typeof paused === "boolean") handle?.setScreenPaused(paused);
+    if (fromBar(event) && typeof paused === "boolean") {
+      if (paused) screenTools.invalidate();
+      handle?.setScreenPaused(paused);
+    }
   });
   ipcMain.on(CHANNELS.playbackFlushed, (event) => {
     if (!bar.isDestroyed() && event.sender === bar.webContents) {
@@ -680,15 +710,23 @@ function registerIpc(
     }
   });
   ipcMain.handle(CHANNELS.endSession, async (event) => {
-    if (fromBar(event)) await handle?.bridge.shutdown();
+    if (fromBar(event)) {
+      screenTools.invalidate();
+      await handle?.bridge.shutdown();
+    }
   });
   ipcMain.handle(CHANNELS.stopTask, (event) => {
-    if (fromBar(event)) handle?.bridge.stopTask();
+    if (fromBar(event)) {
+      screenTools.invalidate();
+      handle?.bridge.stopTask();
+    }
   });
   ipcMain.handle(CHANNELS.sendText, (event, text: unknown): boolean => {
     if (!fromBar(event) || !handle) return false;
     if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return false;
-    return handle.bridge.sendText(text) !== null;
+    const taskId = handle.bridge.sendText(text);
+    if (taskId) screenTools.invalidate();
+    return taskId !== null;
   });
   ipcMain.handle(CHANNELS.micStatus, (event): MicStatus => ({
     state: fromBar(event) ? mic.state : "off",

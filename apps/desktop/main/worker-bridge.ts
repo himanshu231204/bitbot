@@ -68,6 +68,23 @@ export interface BridgeEvents {
   log(line: string): void;
 }
 
+/** A screen-tool proposal from the worker, validated against the active task. */
+export interface ScreenToolRequest {
+  taskId: string;
+  type: "read_screen" | "show_annotation" | "clear_annotations";
+  payload: Record<string, unknown>;
+  signal: AbortSignal;
+}
+
+export interface ScreenToolResult {
+  ok: boolean;
+  detail: string;
+  snapshotId?: string;
+}
+
+/** Main's screen-tools handler. Absent, the bridge refuses fail-closed as before. */
+export type ScreenToolsHandler = (req: ScreenToolRequest) => Promise<ScreenToolResult>;
+
 export interface BridgeOptions {
   command: string;
   args: string[];
@@ -78,6 +95,8 @@ export interface BridgeOptions {
   requireMedia?: boolean;
   /** Fail-closed gate for worker-proposed voice_turn messages. */
   canAcceptVoiceTurn?: () => boolean;
+  /** Injected screen-tools handler; absent = the fail-closed screen refusal. */
+  screenTools?: ScreenToolsHandler;
   /** Opt-in NDJSON timing logger for desktop and worker stages. */
   timing?: TimingLog;
   /** Monotonic millisecond clock override for tests. */
@@ -122,6 +141,8 @@ export class WorkerBridge {
   private lastStoppedTask: string | null = null;
   private nextTask = 1;
   private stopping = false;
+  /** Aborted whenever the active task is cleared, replaced, cancelled or shutdown. */
+  private screenAbort: AbortController | null = null;
   private exited: Promise<void> = Promise.resolve();
   private pendingShutdown: Promise<void> | null = null;
   /** Messages dropped in the current session because they failed validation or were stale. */
@@ -180,6 +201,7 @@ export class WorkerBridge {
     this.active = null;
     this.finished = null;
     this.lastStoppedTask = null;
+    this.abortScreenTask();
     Object.assign(this.dropped, { malformed: 0, invalid: 0, stale: 0 });
     this.setState("starting");
     const spawn = this.options.spawn ?? nodeSpawn;
@@ -239,6 +261,7 @@ export class WorkerBridge {
     this.lastStoppedTask = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
+    this.beginScreenTask();
     this.setState("working");
     const tsMs = this.now();
     if (this.write("request", taskId, { input: { kind: "text", text: trimmed } })) {
@@ -280,6 +303,7 @@ export class WorkerBridge {
     // and cancels it in the worker so its live stream cannot carry into the next task.
     const taskId = this.active ?? this.finished;
     const wasActive = this.active !== null;
+    this.abortScreenTask();
     this.finished = null;
     if (taskId) {
       this.lastStoppedTask = taskId;
@@ -328,6 +352,7 @@ export class WorkerBridge {
     this.active = null;
     this.finished = null;
     this.lastStoppedTask = null;
+    this.abortScreenTask();
     this.options.events.ending?.();
     this.options.events.flush?.();
     this.write("shutdown", null, {});
@@ -441,13 +466,15 @@ export class WorkerBridge {
       case "read_screen":
       case "show_annotation":
       case "clear_annotations":
-        return this.onScreenRequest(taskId, msg.type, p);
+        void this.onScreenRequest(taskId, msg.type, p);
+        return;
       case "interrupted":
         this.options.events.flush?.();
         return;
       case "complete":
         this.finished = taskId;
         this.active = null;
+        this.abortScreenTask();
         this.setState("listening");
         this.options.events.completed?.();
         return;
@@ -480,18 +507,62 @@ export class WorkerBridge {
     this.options.events.diagram?.({ taskId, basedOnFrameId, diagram });
   }
 
+  private screenRefusal(type: string): ScreenToolResult {
+    const what = type === "read_screen" ? "Reading the screen's controls" : "Pointing on screen";
+    return { ok: false, detail: `${what} is not available yet in this version of BitBot.` };
+  }
+
   /**
    * The model asked to read the screen's UI Automation tree or to point at a
-   * control. Main owns both. Until the Windows reader (#31) and the overlay
-   * (#30) exist, refuse with a reason the model can say out loud.
+   * control. Main owns both. With no handler injected, refuse fail-closed
+   * with a reason the model can say out loud; with one, await it under the
+   * active task's abort signal and write its result back — unless the task
+   * was stopped, replaced or completed while the handler was running.
    */
-  private onScreenRequest(taskId: string, type: string, p: Record<string, unknown>): void {
-    const what = type === "read_screen" ? "Reading the screen's controls" : "Pointing on screen";
-    this.write("tool_result", taskId, {
-      call_id: p.call_id as string,
-      ok: false,
-      detail: `${what} is not available yet in this version of BitBot.`,
-    });
+  private async onScreenRequest(
+    taskId: string,
+    type: string,
+    p: Record<string, unknown>,
+  ): Promise<void> {
+    const callId = p.call_id as string;
+    const handler = this.options.screenTools;
+    if (!handler) {
+      const refusal = this.screenRefusal(type);
+      this.write("tool_result", taskId, { call_id: callId, ok: false, detail: refusal.detail });
+      return;
+    }
+    const signal = this.screenSignal();
+    let result: ScreenToolResult;
+    try {
+      result = await handler({
+        taskId,
+        type: type as ScreenToolRequest["type"],
+        payload: p,
+        signal,
+      });
+    } catch {
+      result = this.screenRefusal(type);
+    }
+    // Stopped, superseded, completed or shut down while awaiting: write nothing.
+    if (this.active !== taskId || signal.aborted) return;
+    if (
+      !result ||
+      typeof result.ok !== "boolean" ||
+      typeof result.detail !== "string" ||
+      (result.snapshotId !== undefined &&
+        (typeof result.snapshotId !== "string" || result.snapshotId === ""))
+    ) {
+      result = this.screenRefusal(type);
+    }
+    const payload: Record<string, unknown> = {
+      call_id: callId,
+      ok: result.ok,
+      detail: result.detail,
+    };
+    if (typeof result.snapshotId === "string" && result.snapshotId !== "") {
+      payload.snapshot_id = result.snapshotId;
+    }
+    this.write("tool_result", taskId, payload);
   }
 
   private onVoiceTurn(msg: Message): void {
@@ -509,6 +580,7 @@ export class WorkerBridge {
     this.lastStoppedTask = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
+    this.beginScreenTask();
     this.setState("working");
     const tsMs = this.now();
     if (this.write("request", taskId, { input: { kind: "voice", turn_seq: turnSeq } })) {
@@ -572,6 +644,7 @@ export class WorkerBridge {
   }
 
   private fail(code: BridgeError["code"], message: string): void {
+    this.abortScreenTask();
     this.active = null;
     this.finished = null;
     this.lastStoppedTask = null;
@@ -615,6 +688,24 @@ export class WorkerBridge {
     if (sendImage && (stdin.writableNeedDrain || !sendImage())) return false;
     stdin.write(`${JSON.stringify(message)}\n`);
     return true;
+  }
+
+  /** Start a fresh screen signal for a new active task, aborting the old task's. */
+  private beginScreenTask(): void {
+    this.screenAbort?.abort();
+    this.screenAbort = new AbortController();
+  }
+
+  private abortScreenTask(): void {
+    this.screenAbort?.abort();
+    this.screenAbort = null;
+  }
+
+  private screenSignal(): AbortSignal {
+    if (!this.screenAbort || this.screenAbort.signal.aborted) {
+      this.screenAbort = new AbortController();
+    }
+    return this.screenAbort.signal;
   }
 
   private setState(state: BridgeState): void {

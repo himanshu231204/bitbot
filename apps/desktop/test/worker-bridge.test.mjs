@@ -379,6 +379,81 @@ test("screen requests are answered by main: refused until the UI Automation read
   await bridge.shutdown();
 });
 
+test("an injected screenTools handler answers read_screen: ok, detail and snapshot_id ride tool_result", async () => {
+  const requests = [];
+  const handler = async (req) => {
+    requests.push(req);
+    return { ok: true, detail: '{"elements":[],"truncated":false}', snapshotId: "snap-9" };
+  };
+  const { bridge, seen, until } = await started("screen-read", { screenTools: handler });
+  bridge.sendText("what is on screen");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.deepEqual(result, {
+    protocol_version: 0,
+    type: "tool_result",
+    task_id: "t-1",
+    payload: {
+      call_id: "call-read",
+      ok: true,
+      detail: '{"elements":[],"truncated":false}',
+      snapshot_id: "snap-9",
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].taskId, "t-1");
+  assert.equal(requests[0].type, "read_screen");
+  assert.deepEqual(requests[0].payload, { call_id: "call-read", based_on_frame_id: null });
+  assert.ok(requests[0].signal instanceof AbortSignal);
+  assert.equal(requests[0].signal.aborted, false);
+  await bridge.shutdown();
+});
+
+test("Stop aborts the in-flight screenTools signal and no late result is written", async () => {
+  let seenSignal = null;
+  let aborted = false;
+  const handler = (req) =>
+    new Promise((resolve) => {
+      seenSignal = req.signal;
+      req.signal.addEventListener(
+        "abort",
+        () => {
+          aborted = true;
+          resolve({ ok: false, detail: "aborted" });
+        },
+        { once: true },
+      );
+    });
+  const { bridge, seen } = await started("screen-read", { screenTools: handler });
+  bridge.sendText("what is on screen");
+  // The handler records no bridge event, so poll instead of using until().
+  for (let i = 0; i < 500 && seenSignal === null; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(seenSignal !== null, "handler was invoked");
+  bridge.stopTask();
+  for (let i = 0; i < 500 && !aborted; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(aborted, "handler signal aborted on Stop");
+  assert.equal(seenSignal.aborted, true);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(
+    !seen.sent.some((m) => m.type === "tool_result"),
+    "no tool_result for the stopped task",
+  );
+  await bridge.shutdown();
+});
+
+test("a screenTools handler that throws fails closed with the refusal", async () => {
+  const handler = async () => {
+    throw new Error("boom");
+  };
+  const { bridge, seen, until } = await started("screen-read", { screenTools: handler });
+  bridge.sendText("what is on screen");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.equal(result.payload.ok, false);
+  assert.match(result.payload.detail, /not available yet/);
+  await bridge.shutdown();
+});
+
 test("a worker crash ends the session with a recoverable error and no restart loop", async () => {
   const { bridge, seen, until } = await started("crash");
   bridge.sendText("go");
