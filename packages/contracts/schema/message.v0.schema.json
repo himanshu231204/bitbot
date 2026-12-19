@@ -29,7 +29,9 @@
         "error",
         "voice_turn",
         "media_status",
-        "timing"
+        "timing",
+        "open_app",
+        "edit_file"
       ]
     },
     "task_id": {
@@ -66,7 +68,9 @@
               "show_annotation",
               "clear_annotations",
               "complete",
-              "interrupted"
+              "interrupted",
+              "open_app",
+              "edit_file"
             ]
           }
         }
@@ -426,6 +430,39 @@
               "queue_depth": { "type": "integer", "minimum": 0 },
               "dropped_audio": { "type": "integer", "minimum": 0 },
               "dropped_frames": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "open_app" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["call_id", "app"],
+            "additionalProperties": false,
+            "properties": {
+              "call_id": { "type": "string", "minLength": 1 },
+              "app": { "type": "string", "minLength": 1, "maxLength": 60 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "edit_file" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["call_id", "path", "content"],
+            "additionalProperties": false,
+            "properties": {
+              "call_id": { "type": "string", "minLength": 1 },
+              "path": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^(?![A-Za-z]:)[^\\\\/].*$" },
+              "content": { "type": "string", "maxLength": 65536 }
             }
           }
         }

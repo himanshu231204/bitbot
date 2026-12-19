@@ -21,5 +21,11 @@
   { "why": "media_status with negative count", "message": { "protocol_version": 0, "type": "media_status", "task_id": null, "payload": { "event": "audio_dropped", "count": -1 } } },
   { "why": "media_status with extra field", "message": { "protocol_version": 0, "type": "media_status", "task_id": null, "payload": { "event": "reconnected", "count": 0, "extra": true } } },
   { "why": "timing with unknown stage", "message": { "protocol_version": 0, "type": "timing", "task_id": null, "payload": { "stage": "unknown_stage", "at_ms": 10 } } },
-  { "why": "voice request with turn_seq 0", "message": { "protocol_version": 0, "type": "request", "task_id": "t-3", "payload": { "input": { "kind": "voice", "turn_seq": 0 } } } }
+  { "why": "voice request with turn_seq 0", "message": { "protocol_version": 0, "type": "request", "task_id": "t-3", "payload": { "input": { "kind": "voice", "turn_seq": 0 } } } },
+  { "why": "open_app without a task", "message": { "protocol_version": 0, "type": "open_app", "task_id": null, "payload": { "call_id": "call-open", "app": "Notepad" } } },
+  { "why": "open_app name longer than 60 characters", "message": { "protocol_version": 0, "type": "open_app", "task_id": "t-1", "payload": { "call_id": "call-open", "app": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } } },
+  { "why": "open_app smuggles a path field", "message": { "protocol_version": 0, "type": "open_app", "task_id": "t-1", "payload": { "call_id": "call-open", "app": "Notepad", "path": "C:\\evil.exe" } } },
+  { "why": "edit_file with an absolute path", "message": { "protocol_version": 0, "type": "edit_file", "task_id": "t-1", "payload": { "call_id": "call-edit", "path": "C:\\Users\\notes.txt", "content": "hi\n" } } },
+  { "why": "edit_file with a leading slash path", "message": { "protocol_version": 0, "type": "edit_file", "task_id": "t-1", "payload": { "call_id": "call-edit", "path": "/etc/passwd", "content": "hi\n" } } }
 ]
+  

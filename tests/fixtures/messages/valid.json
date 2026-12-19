@@ -17,6 +17,8 @@
   { "protocol_version": 0, "type": "tool_result", "task_id": "t-1", "payload": { "call_id": "call-read", "ok": true, "detail": "[e1] Window \"Notepad\"\n[e2] MenuItem \"File\" (expand)", "snapshot_id": "s-1" } },
   { "protocol_version": 0, "type": "show_annotation", "task_id": "t-1", "payload": { "call_id": "call-point", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "target": { "ref": "e2" }, "label": "File menu" } },
   { "protocol_version": 0, "type": "clear_annotations", "task_id": "t-1", "payload": { "call_id": "call-clear" } },
+  { "protocol_version": 0, "type": "open_app", "task_id": "t-1", "payload": { "call_id": "call-open", "app": "Notepad" } },
+  { "protocol_version": 0, "type": "edit_file", "task_id": "t-1", "payload": { "call_id": "call-edit", "path": "notes.txt", "content": "Mic se model tak ka flow draw karo\n" } },
   { "protocol_version": 0, "type": "cancel", "task_id": "t-1", "payload": { "reason": "stop" } },
   { "protocol_version": 0, "type": "cancel_ack", "task_id": "t-1", "payload": { "reason": "stop" } },
   { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": {} },
