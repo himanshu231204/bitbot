@@ -14,11 +14,12 @@ from unittest import mock
 
 from bitbot_worker import protocol
 
-from .helpers import Harness, request
+from .helpers import VALIDATOR, Harness, request
 
 try:
     from bitbot_worker import gemini_live
     from bitbot_worker.gemini_live import GeminiLiveSession
+    from google.adk.agents.live_request_queue import LiveRequest
     from google.adk.events import Event
     from google.genai import types
 except ImportError:  # pragma: no cover - the live extra is not installed
@@ -419,6 +420,547 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
                 "edges": [{"from": "a", "to": "b"}],
             },
         )
+
+
+def make_frame_msg(frame_id: str, captured_at_ms: float) -> dict:
+    return protocol.make(
+        "frame",
+        None,
+        {
+            "frame_id": frame_id,
+            "captured_at_ms": captured_at_ms,
+            "displays": [
+                {
+                    "display_id": "d1",
+                    "bounds": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+                    "scale_factor": 1.25,
+                }
+            ],
+        },
+    )
+
+
+@unittest.skipIf(gemini_live is None, "google-adk is not installed")
+class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
+    def assert_all_valid(self, harness: Harness) -> None:
+        for message in harness.out:
+            errors = [e.message for e in VALIDATOR.iter_errors(message)]
+            self.assertEqual(errors, [], message)
+
+    async def test_concurrent_audio_frames_and_voice_turns_on_one_session(self):
+        runner = StubRunner()
+
+        async def factory():
+            return runner, "local-user", "s-1"
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "FRAME_INTERVAL_S", 0.02),
+        ):
+            async with Harness(session) as h:
+                await h.send(
+                    protocol.make(
+                        "media_state", None, {"mic": "live", "screen": "active", "timing": True}
+                    )
+                )
+                await h.worker.on_audio(b"\x00" * 3200)
+                await h.send(make_frame_msg("f-1", 1000.0))
+                await h.worker.on_frame_image("f-1", b"\xff\xd8f1")
+                self.assertEqual(session._latest_frame.frame_id, "f-1")
+                self.assertEqual(session._latest_frame.captured_at_ms, 1000.0)
+                self.assertEqual(session._latest_frame.displays[0]["display_id"], "d1")
+
+                # First spoken turn starts without any typed request or start_turn.
+                await runner.events.put(
+                    event(input_transcription=types.Transcription(text="Draw first", finished=True))
+                )
+                vt1 = await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 1
+                )
+                self.assertEqual(vt1["payload"]["reason"], "speech")
+                await h.send(
+                    protocol.make("request", "t-1", {"input": {"kind": "voice", "turn_seq": 1}})
+                )
+                await h.wait_for(
+                    lambda m: (
+                        m["type"] == "transcript"
+                        and m["task_id"] == "t-1"
+                        and m["payload"]["role"] == "user"
+                    )
+                )
+                await runner.events.put(audio_event(b"\x01" * 960))
+                call1 = asyncio.create_task(
+                    session.draw_diagram(
+                        [gemini_live.DiagramNode(id="a", label="A")],
+                        [],
+                        tool_context("fc-1", "s-1"),
+                    )
+                )
+                self.addAsyncCleanup(cancel_task, call1)
+                prop1 = await h.wait_for(
+                    lambda m: m["type"] == "diagram_proposal" and m["task_id"] == "t-1"
+                )
+                self.assertEqual(prop1["payload"]["based_on_frame_id"], "f-1")
+                await h.send(protocol.make("tool_result", "t-1", {"call_id": "fc-1", "ok": True}))
+                self.assertTrue((await asyncio.wait_for(call1, 2))["ok"])
+                await runner.events.put(
+                    event(
+                        output_transcription=types.Transcription(text="First done.", finished=True)
+                    )
+                )
+                await runner.events.put(event(turn_complete=True))
+                await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-1")
+
+                # Window changes: image arrives before metadata for f-2.
+                await asyncio.sleep(0.03)
+                await h.worker.on_frame_image("f-2", b"\xff\xd8f2")
+                await h.send(make_frame_msg("f-2", 2000.0))
+                self.assertEqual(session._latest_frame.frame_id, "f-2")
+                self.assertEqual(session._latest_frame.captured_at_ms, 2000.0)
+                self.assertEqual(session._latest_frame.displays[0]["scale_factor"], 1.25)
+
+                # Second spoken turn on the exact same session references f-2.
+                await runner.events.put(
+                    event(
+                        input_transcription=types.Transcription(text="Draw second", finished=True)
+                    )
+                )
+                vt2 = await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 2
+                )
+                self.assertEqual(vt2["payload"]["reason"], "speech")
+                await h.send(
+                    protocol.make("request", "t-2", {"input": {"kind": "voice", "turn_seq": 2}})
+                )
+                await h.wait_for(
+                    lambda m: (
+                        m["type"] == "transcript"
+                        and m["task_id"] == "t-2"
+                        and m["payload"]["role"] == "user"
+                    )
+                )
+                call2 = asyncio.create_task(
+                    session.draw_diagram(
+                        [gemini_live.DiagramNode(id="b", label="B")],
+                        [],
+                        tool_context("fc-2", "s-1"),
+                    )
+                )
+                self.addAsyncCleanup(cancel_task, call2)
+                prop2 = await h.wait_for(
+                    lambda m: m["type"] == "diagram_proposal" and m["task_id"] == "t-2"
+                )
+                self.assertEqual(prop2["payload"]["based_on_frame_id"], "f-2")
+                await h.send(protocol.make("tool_result", "t-2", {"call_id": "fc-2", "ok": True}))
+                self.assertTrue((await asyncio.wait_for(call2, 2))["ok"])
+                await runner.events.put(event(turn_complete=True))
+                await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-2")
+
+                # Barge-in during model response emits reason="barge_in".
+                await runner.events.put(
+                    event(input_transcription=types.Transcription(text="Explain", finished=True))
+                )
+                await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 3
+                )
+                await h.send(
+                    protocol.make("request", "t-3", {"input": {"kind": "voice", "turn_seq": 3}})
+                )
+                await runner.events.put(audio_event(b"\x02" * 480))
+                await runner.events.put(event(interrupted=True))
+                await h.wait_for(lambda m: m["type"] == "interrupted" and m["task_id"] == "t-3")
+                await runner.events.put(
+                    event(input_transcription=types.Transcription(text="Wait stop", finished=True))
+                )
+                vt4 = await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 4
+                )
+                self.assertEqual(vt4["payload"]["reason"], "barge_in")
+                await runner.events.put(None)
+
+        self.assertEqual(len(runner.calls), 1)
+        t1_stages = [m["payload"]["stage"] for m in h.of("t-1", "timing")]
+        for stage in (
+            "turn_start",
+            "speech_end",
+            "first_response",
+            "first_audio",
+            "first_tool_call",
+        ):
+            self.assertIn(stage, t1_stages)
+        self.assert_all_valid(h)
+
+    async def test_slow_provider_queue_bounds_audio_and_keeps_newest_frame(self):
+        runner = StubRunner()
+
+        async def factory():
+            return runner, "local-user", "s-1"
+
+        session = GeminiLiveSession(
+            "test-model",
+            runner_factory=factory,
+            max_audio_chunks=3,
+            max_provider_queue=4,
+        )
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "FRAME_INTERVAL_S", 0.02),
+        ):
+            await session.start()
+            try:
+                await session.set_media_state("live", "active", timing=True)
+                # Fill provider queue up to max_provider_queue.
+                for idx in range(4):
+                    session._queue._queue.put_nowait(
+                        LiveRequest(
+                            content=types.Content(role="user", parts=[types.Part(text=f"q-{idx}")])
+                        )
+                    )
+
+                for idx in range(6):
+                    await session.send_audio(bytes([idx]) * 160)
+
+                await session.send_frame(make_frame_msg("f-1", 100.0)["payload"])
+                await session.send_frame_image("f-1", b"\xff\xd8f1")
+                await session.send_frame(make_frame_msg("f-2", 200.0)["payload"])
+                await session.send_frame_image("f-2", b"\xff\xd8f2")
+                await session.send_frame_image("f-3", b"\xff\xd8f3")
+                await session.send_frame(make_frame_msg("f-3", 300.0)["payload"])
+
+                self.assertEqual(len(session._audio_queue), 3)
+                self.assertEqual([bytes(c)[0] for c in session._audio_queue], [3, 4, 5])
+
+                # Drain dummy items so sender task flushes bounded audio + newest frame f-3.
+                drained_dummies = queued(session)
+                self.assertEqual(len(drained_dummies), 4)
+                await asyncio.sleep(0.06)
+
+                sent = queued(session)
+                audio_blobs = [
+                    r.blob.data for r in sent if r.blob and r.blob.mime_type.startswith("audio/")
+                ]
+                frame_blobs = [
+                    r.blob.data for r in sent if r.blob and r.blob.mime_type == "image/jpeg"
+                ]
+                self.assertEqual([b[0] for b in audio_blobs], [3, 4, 5])
+                self.assertEqual(frame_blobs, [b"\xff\xd8f3"])
+                self.assertEqual(session.model_frame_id, "f-3")
+                self.assertEqual(session._latest_frame.captured_at_ms, 300.0)
+
+                await runner.events.put(None)
+                await session.close()
+                emitted = [item async for item in session.events()]
+                statuses = [(e.status_event, e.reason) for e in emitted if e.kind == "media_status"]
+                self.assertIn(("audio_dropped", "backpressure"), statuses)
+                self.assertIn(("discontinuity", "backpressure"), statuses)
+                self.assertIn(("frame_dropped", "backpressure"), statuses)
+            finally:
+                await runner.events.put(None)
+                await session.close()
+
+    async def test_mute_purges_queued_audio_and_sends_audio_stream_end_while_screen_continues(self):
+        runner = StubRunner()
+
+        async def factory():
+            return runner, "local-user", "s-1"
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with (
+            mock.patch.dict(os.environ, FAKE_KEY),
+            mock.patch.object(gemini_live, "FRAME_INTERVAL_S", 0.02),
+        ):
+            await session.start()
+            try:
+                await session.set_media_state("live", "active")
+                await session.send_audio(b"\x01" * 320)
+                await session.send_audio(b"\x02" * 320)
+                await session.send_frame_image("f-1", b"\xff\xd8f1")
+                # Also simulate a chunk sitting in _audio_queue.
+                session._audio_queue.append(b"\x03" * 320)
+
+                await session.set_media_state("muted", "active")
+                self.assertEqual(len(session._audio_queue), 0)
+
+                # Subsequent audio is ignored while muted, but subsequent frames still send.
+                await session.send_audio(b"\x04" * 320)
+                await asyncio.sleep(0.03)
+                await session.send_frame_image("f-2", b"\xff\xd8f2")
+
+                sent = queued(session)
+                audio_blobs = [r for r in sent if r.blob and r.blob.mime_type.startswith("audio/")]
+                frame_blobs = [
+                    r.blob.data for r in sent if r.blob and r.blob.mime_type == "image/jpeg"
+                ]
+                stream_ends = [r for r in sent if r.audio_stream_end]
+                self.assertEqual(audio_blobs, [])
+                self.assertEqual(len(stream_ends), 1)
+                self.assertEqual(frame_blobs, [b"\xff\xd8f1", b"\xff\xd8f2"])
+
+                await runner.events.put(None)
+                await session.close()
+                emitted = [e async for e in session.events()]
+                discontinuities = [
+                    e
+                    for e in emitted
+                    if e.kind == "media_status" and e.status_event == "discontinuity"
+                ]
+                self.assertTrue(any(e.reason == "mute" and e.count == 3 for e in discontinuities))
+            finally:
+                await runner.events.put(None)
+                await session.close()
+
+    async def test_pause_sharing_clears_latest_frame_and_cancels_flush_while_mic_continues(self):
+        runner = StubRunner()
+
+        async def factory():
+            return runner, "local-user", "s-1"
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            await session.start()
+            try:
+                await session.set_media_state("live", "active")
+                await session.send_frame_image("f-1", b"\xff\xd8f1")
+                await session.send_frame_image("f-2", b"\xff\xd8f2")
+                flush_task = session._frame_flush
+                self.assertIsNotNone(flush_task)
+                assert flush_task is not None
+                self.assertFalse(flush_task.done())
+                self.assertIsNotNone(session._latest_frame)
+
+                await session.set_media_state("live", "paused")
+                self.assertIsNone(session._latest_frame)
+                self.assertIsNone(session.model_frame_id)
+                self.assertTrue(flush_task.cancelled())
+                self.assertIsNone(session._frame_flush)
+
+                # Ignored while paused, while audio continues flowing.
+                await session.send_frame(make_frame_msg("f-stale", 500.0)["payload"])
+                await session.send_frame_image("f-stale", b"\xff\xd8stale")
+                self.assertIsNone(session._latest_frame)
+                await session.send_audio(b"\x05" * 320)
+
+                sent = queued(session)
+                self.assertEqual(
+                    [r.blob.mime_type for r in sent],
+                    ["audio/pcm;rate=16000"],
+                )
+            finally:
+                await runner.events.put(None)
+                await session.close()
+
+    async def test_stop_rearms_stream_when_live_media_is_active(self):
+        runners = [StubRunner(deliver_on_cancel=True), StubRunner(), StubRunner()]
+        sessions = iter(zip(runners, ("s-1", "s-2", "s-3"), strict=True))
+
+        async def factory():
+            runner, session_id = next(sessions)
+            return runner, "local-user", session_id
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session) as h:
+                await h.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "active"})
+                )
+                await h.worker.on_frame_image("f-1", b"\xff\xd8f1")
+                await runners[0].events.put(
+                    event(input_transcription=types.Transcription(text="Turn a", finished=True))
+                )
+                await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 1
+                )
+                await h.send(
+                    protocol.make("request", "a", {"input": {"kind": "voice", "turn_seq": 1}})
+                )
+                await h.wait_for(lambda m: m["type"] == "transcript" and m["task_id"] == "a")
+                # Queue pre-Stop audio and pending tool call, then Stop.
+                await h.worker.on_audio(b"\x09" * 320)
+                old_call = asyncio.create_task(
+                    session.draw_diagram([], [], tool_context("fc-old", "s-1"))
+                )
+                await h.wait_for(lambda m: m["type"] == "diagram_proposal" and m["task_id"] == "a")
+
+                await h.send(protocol.make("cancel", "a", {"reason": "stop"}))
+                self.assertEqual(len(h.of("a", "cancel_ack")), 1)
+                self.assertFalse((await asyncio.wait_for(old_call, 2))["ok"])
+
+                # Late event from old stream is dropped and old stream closes.
+                await runners[0].events.put(
+                    event(output_transcription=types.Transcription(text="Late", finished=True))
+                )
+                await asyncio.wait_for(runners[0].closed.wait(), timeout=2)
+                self.assertEqual(
+                    [m for m in h.of("a", "transcript") if m["payload"]["role"] == "model"],
+                    [],
+                )
+
+                # New listening stream opens immediately with pre-Stop audio purged and latest frame primed.
+                self.assertEqual(len(runners[1].calls), 1)
+                primed = queued(session)
+                self.assertEqual(len(primed), 1)
+                self.assertEqual(primed[0].blob.mime_type, "image/jpeg")
+                self.assertEqual(primed[0].blob.data, b"\xff\xd8f1")
+
+                # Next spoken input works on re-armed stream without typing.
+                await runners[1].events.put(
+                    event(input_transcription=types.Transcription(text="After stop", finished=True))
+                )
+                vt2 = await h.wait_for(
+                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 2
+                )
+                await h.send(
+                    protocol.make("request", "b", {"input": {"kind": "voice", "turn_seq": 2}})
+                )
+                await runners[1].events.put(event(turn_complete=True))
+                await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "b")
+
+                # When screen is paused on Stop, re-armed stream does not prime any frame.
+                await h.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "paused"})
+                )
+                await h.send(protocol.make("cancel", "b", {"reason": "stop"}))
+                await asyncio.wait_for(runners[1].closed.wait(), timeout=2)
+                self.assertEqual(len(runners[2].calls), 1)
+                self.assertEqual(queued(session), [])
+                await runners[2].events.put(None)
+
+        self.assertEqual(vt2["payload"]["reason"], "speech")
+        self.assert_all_valid(h)
+
+    async def test_reconnect_on_go_away_and_stream_drop_honors_consent_and_discards_buffered_media(
+        self,
+    ):
+        # 1) GoAway with resumption handle + paused screen + pending tool call + buffered audio
+        runners = [StubRunner(), StubRunner()]
+        sessions = iter(zip(runners, ("s-1", "s-2"), strict=True))
+
+        async def factory1():
+            runner, session_id = next(sessions)
+            return runner, "local-user", session_id
+
+        session = GeminiLiveSession("test-model", runner_factory=factory1)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session) as h:
+                await h.send(
+                    protocol.make(
+                        "media_state", None, {"mic": "live", "screen": "paused", "timing": True}
+                    )
+                )
+                await h.send(request("t-1", "Keep going"))
+                await h.wait_for(lambda m: m["type"] == "transcript" and m["task_id"] == "t-1")
+                pending_call = asyncio.create_task(
+                    session.draw_diagram([], [], tool_context("fc-go", "s-1"))
+                )
+                await h.wait_for(
+                    lambda m: m["type"] == "diagram_proposal" and m["task_id"] == "t-1"
+                )
+
+                # Buffer pre-disconnect audio on old queue before go_away.
+                await session.send_audio(b"\x07" * 320)
+                await runners[0].events.put(
+                    event(
+                        live_session_resumption_update=types.LiveServerSessionResumptionUpdate(
+                            new_handle="h-1", resumable=True
+                        )
+                    )
+                )
+                await runners[0].events.put(event(go_away=types.LiveServerGoAway(time_left="5s")))
+                await h.wait_for(
+                    lambda m: m["type"] == "media_status" and m["payload"]["event"] == "reconnected"
+                )
+                self.assertFalse((await asyncio.wait_for(pending_call, 2))["ok"])
+                self.assertEqual(len(runners[1].calls), 1)
+                self.assertEqual(runners[1].calls[0]["run_config"].session_resumption.handle, "h-1")
+                # Pre-disconnect buffered audio is never replayed, and paused screen stays paused.
+                self.assertEqual(queued(session), [])
+                await session.send_frame_image("f-ignored", b"\xff\xd8nope")
+                self.assertEqual(queued(session), [])
+                await runners[1].events.put(event(turn_complete=True))
+                await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-1")
+                await runners[1].events.put(None)
+
+        statuses = [m["payload"] for m in h.of(None, "media_status")]
+        self.assertIn({"event": "discontinuity", "count": 1, "reason": "reconnect"}, statuses)
+        self.assertIn({"event": "reconnecting", "count": 1, "reason": "go_away"}, statuses)
+        self.assertIn({"event": "reconnected", "count": 0}, statuses)
+        timing_stages = [m["payload"]["stage"] for m in h.of(None, "timing")]
+        self.assertIn("reconnect_start", timing_stages)
+        self.assertIn("reconnect_done", timing_stages)
+        self.assert_all_valid(h)
+
+        # 2) Recoverable ConnectionError with screen="active" discards pre-disconnect audio & frame
+        r_drop = [StubRunner(), StubRunner()]
+        s_drop = iter(zip(r_drop, ("d-1", "d-2"), strict=True))
+
+        async def factory2():
+            runner, session_id = next(s_drop)
+            return runner, "local-user", session_id
+
+        session2 = GeminiLiveSession("test-model", runner_factory=factory2, max_reconnects=2)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session2) as h2:
+                await h2.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "active"})
+                )
+                await session2.send_frame_image("f-pre", b"\xff\xd8pre")
+                await session2.send_audio(b"\x08" * 320)
+                await r_drop[0].events.put(ConnectionError("socket reset"))
+                await h2.wait_for(
+                    lambda m: m["type"] == "media_status" and m["payload"]["event"] == "reconnected"
+                )
+                self.assertEqual(queued(session2), [])
+                self.assertIsNone(session2._latest_frame)
+                await r_drop[1].events.put(None)
+
+        statuses2 = [m["payload"] for m in h2.of(None, "media_status")]
+        self.assertIn({"event": "discontinuity", "count": 2, "reason": "reconnect"}, statuses2)
+        self.assertIn({"event": "reconnecting", "count": 1, "reason": "stream_error"}, statuses2)
+        self.assertIn({"event": "reconnected", "count": 0}, statuses2)
+
+        # 3) Exhausting max_reconnects surfaces session_failed cleanly
+        r_exhaust = [StubRunner(), StubRunner(), StubRunner()]
+        s_exhaust = iter(zip(r_exhaust, ("e-1", "e-2", "e-3"), strict=True))
+
+        async def factory3():
+            runner, session_id = next(s_exhaust)
+            return runner, "local-user", session_id
+
+        session3 = GeminiLiveSession("test-model", runner_factory=factory3, max_reconnects=1)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session3) as h3:
+                await h3.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "active"})
+                )
+                await r_exhaust[0].events.put(ConnectionError("drop-1"))
+                await h3.wait_for(
+                    lambda m: m["type"] == "media_status" and m["payload"]["event"] == "reconnected"
+                )
+                await r_exhaust[1].events.put(ConnectionError("drop-2"))
+                err = await h3.wait_for(lambda m: m["type"] == "error")
+                self.assertEqual(err["payload"]["code"], "session_failed")
+                self.assertFalse(err["payload"]["recoverable"])
+
+        # 4) PermissionError surfaces session_failed immediately without retrying
+        r_perm = [StubRunner(), StubRunner()]
+        s_perm = iter(zip(r_perm, ("p-1", "p-2"), strict=True))
+
+        async def factory4():
+            runner, session_id = next(s_perm)
+            return runner, "local-user", session_id
+
+        session4 = GeminiLiveSession("test-model", runner_factory=factory4, max_reconnects=3)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session4) as h4:
+                await h4.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "active"})
+                )
+                await r_perm[0].events.put(PermissionError("bad key"))
+                err = await h4.wait_for(lambda m: m["type"] == "error")
+                self.assertEqual(err["payload"]["code"], "session_failed")
+                self.assertFalse(err["payload"]["recoverable"])
+                self.assertEqual(len(r_perm[1].calls), 0)
 
 
 if __name__ == "__main__":
