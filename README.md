@@ -29,6 +29,7 @@ BitBot is an open-source, voice-first assistant for Windows. You talk while you 
 - **Electron main** (`apps/desktop`) runs the bar, captures the desktop at up to 1 frame per second and the mic at 16 kHz, and checks every message from the worker against the active task.
 - **The Python worker** (`workers/agent`) runs Google ADK. It talks to Gemini Live, or to a scripted fake session so tests need no API key.
 - **Shared contracts** (`packages/contracts`) are versioned JSON Schemas that both sides validate, so a change to a message is a change to the schema first.
+- **Memory** is optional and off by default. BitBot keeps the conversation across Stop while the app runs, and with "Remember conversations" on it saves short text notes in a local SQLite file that only Electron main opens. Memory text is sent to Google for embeddings only while that setting is on. See [docs/memory.md](docs/memory.md).
 - **Planned:** a click-through overlay that points and draws on screen, actions in Windows apps and the browser, and connectors such as Gmail and Buffer through MCP.
 
 The design decisions behind this (the Skydive comparison, the live loop, framework choice, interruption and privacy rules) are in [docs/design.md](docs/design.md).
@@ -78,6 +79,7 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture details, Windows notes, API keys and debugging |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branches, commits, reviews and how pull requests work |
 | [docs/design.md](docs/design.md) | Product and architecture decisions, and the first milestone's handoff |
+| [docs/memory.md](docs/memory.md) | What BitBot remembers, where it is stored and what is sent to Google |
 | [docs/skydive-parity.md](docs/skydive-parity.md) | The long plan: what Skydive does and how BitBot matches it on Windows |
 | [docs/m1](docs/m1/README.md) | First-milestone docs: UI spec, media channel and test plan |
 

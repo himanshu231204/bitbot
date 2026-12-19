@@ -80,6 +80,16 @@ class LiveSession(Protocol):
         snapshot_id is set for read_screen: the snapshot whose refs detail lists.
         """
 
+    async def set_memory_context(self, enabled: bool, items: list[dict[str, str]]) -> None:
+        """Apply main's memory setting and the saved memories to show the model.
+
+        items are dicts with kind ("recap" or "preference") and text. Main
+        owns the data; this only changes what the model is told.
+        """
+
+    async def forget_memory(self) -> None:
+        """Drop short-term memory: the conversation kept across Stop."""
+
     async def interrupt(self, turn: int) -> None:
         """Stop work for this turn as quickly as possible."""
 

@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Mic, MicOff, MonitorOff, Pause, Play, Power, Send, Square } from "lucide-react";
+import {
+  Brain,
+  Mic,
+  MicOff,
+  MonitorOff,
+  Pause,
+  Play,
+  Power,
+  Send,
+  Square,
+  Trash2,
+} from "lucide-react";
 import {
   MAX_TEXT_LENGTH,
   type BitBotApi,
   type BridgeState,
   type DiagramEvent,
   type MediaNotice,
+  type MemoryStatus,
   type MicStatus,
   type ScreenStatus,
   type TranscriptEvent,
@@ -32,6 +44,12 @@ const STATUS: Record<BridgeState, string> = {
   working: "Working…",
   error: "Session stopped",
 };
+
+function memoryLine(memory: MemoryStatus): string {
+  const saved = `${memory.count} ${memory.count === 1 ? "memory" : "memories"} saved`;
+  if (!memory.enabled) return memory.count > 0 ? `Memory is off · ${saved}` : "Memory is off";
+  return memory.count > 0 ? saved : "No memories saved yet";
+}
 
 function formatMediaNotice(notice: MediaNotice): string {
   const count = Number.isFinite(notice.count) && notice.count >= 0 ? Math.trunc(notice.count) : 0;
@@ -73,6 +91,7 @@ export function Bar() {
   const [about, setAbout] = useState("");
   const [bridgeOk, setBridgeOk] = useState(true);
   const [mic, setMic] = useState<MicStatus>({ state: "off", to: "local" });
+  const [memory, setMemory] = useState<MemoryStatus>({ enabled: false, count: 0 });
   // True while queued speech is still playing, which can outlast the task.
   const [speaking, setSpeaking] = useState(false);
   // Read by the audio callback, so Mute takes effect before React re-renders.
@@ -124,6 +143,10 @@ export function Bar() {
       }),
       window.bitbot.onError((e) => setNotice(e.message)),
     ];
+    window.bitbot
+      .memoryStatus()
+      .then(setMemory)
+      .catch(() => {});
     // After a page reload the worker may still be running; ask main where it stands.
     window.bitbot
       .sessionState()
@@ -256,6 +279,25 @@ export function Bar() {
       );
   };
 
+  // Main asks the user to confirm both of these in its own dialog, so the
+  // status it returns is the truth: it is unchanged if the user said no.
+  const toggleMemory = () => {
+    window.bitbot
+      .setMemoryEnabled(!memory.enabled)
+      .then(setMemory)
+      .catch(() => setNotice("The memory setting could not be changed."));
+  };
+  const forgetMemory = () => {
+    const before = memory.count;
+    window.bitbot
+      .forgetMemory()
+      .then((after) => {
+        setMemory(after);
+        if (before > 0 && after.count === 0) setNotice("Forgot all saved memories.");
+      })
+      .catch(() => setNotice("The saved memories could not be forgotten."));
+  };
+
   const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
 
   const toggleSession = () => {
@@ -362,6 +404,36 @@ export function Bar() {
         >
           <Square /> Stop
         </Button>
+      </div>
+
+      <div id="memory" className="flex flex-wrap items-center gap-2 text-sm">
+        <Button
+          id="memory-toggle"
+          size="sm"
+          variant="outline"
+          aria-pressed={memory.enabled}
+          title={
+            memory.enabled
+              ? "Stop saving new memories. Saved ones stay until you forget them."
+              : "Save short text notes about your tasks on this computer"
+          }
+          onClick={toggleMemory}
+        >
+          <Brain /> Remember conversations
+        </Button>
+        <Button
+          id="memory-forget"
+          size="sm"
+          variant="outline"
+          disabled={memory.count === 0}
+          title="Delete every saved memory"
+          onClick={forgetMemory}
+        >
+          <Trash2 /> Forget everything
+        </Button>
+        <p id="memory-status" role="status" className="text-muted-foreground">
+          {memoryLine(memory)}
+        </p>
       </div>
 
       <form id="ask" autoComplete="off" className="flex gap-2" onSubmit={submit}>

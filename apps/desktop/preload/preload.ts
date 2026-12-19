@@ -12,6 +12,7 @@ import type {
   BitBotApi,
   BridgeState,
   MediaNotice,
+  MemoryStatus,
   MicFailure,
   MicStatus,
   ScreenStatus,
@@ -32,6 +33,9 @@ const MIC_STATUS = "bitbot:mic-status";
 const SET_MUTED = "bitbot:set-muted";
 const MIC_AUDIO = "bitbot:mic-audio";
 const MIC_FAILED = "bitbot:mic-failed";
+const MEMORY_STATUS = "bitbot:memory-status";
+const SET_MEMORY_ENABLED = "bitbot:set-memory-enabled";
+const FORGET_MEMORY = "bitbot:forget-memory";
 
 const STATE = "bitbot:state";
 const SCREEN = "bitbot:screen";
@@ -66,6 +70,10 @@ const api: BitBotApi = {
   setMuted: (muted) => ipcRenderer.invoke(SET_MUTED, muted) as Promise<void>,
   sendMicAudio: (chunk: ArrayBuffer) => ipcRenderer.send(MIC_AUDIO, chunk),
   micFailed: (reason: MicFailure) => ipcRenderer.invoke(MIC_FAILED, reason) as Promise<void>,
+  memoryStatus: () => ipcRenderer.invoke(MEMORY_STATUS) as Promise<MemoryStatus>,
+  setMemoryEnabled: (enabled) =>
+    ipcRenderer.invoke(SET_MEMORY_ENABLED, enabled) as Promise<MemoryStatus>,
+  forgetMemory: () => ipcRenderer.invoke(FORGET_MEMORY) as Promise<MemoryStatus>,
   onMicStatus: (cb) => on(MIC, cb),
   onState: (cb) => on(STATE, cb),
   onScreenStatus: (cb) => on<ScreenStatus>(SCREEN, cb),

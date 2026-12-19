@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Memory (#92). The Gemini conversation is kept across Stop and reconnects while the app runs. With the new **Remember conversations** setting (off by default, confirmed in a dialog from main), Electron main saves short text recaps and preferences in a local SQLite file with FTS5 keyword and sqlite-vec vector search, and **Forget everything** deletes them. The model can call `recall_memory` and `remember_preference`. New contract messages `memory_context`, `memory_forget`, `recall_memory` and `memory_recap`. Memory text is sent to Google for embeddings only while the setting is on. See [docs/memory.md](docs/memory.md).
+
 ## [0.3.0] - 2026-12-20
 
 A developer preview. It runs from source (Node.js and Python); there is no installer, no signed build and no bundled worker yet (#53, #54, #55). The default fake session needs no API key. Gemini Live is opt-in with `BITBOT_SESSION=gemini_live` and your own `GEMINI_API_KEY`, and it has not yet been run against the real service on Windows hardware (#18), so treat it as experimental. Two-monitor capture is checked only with simulated displays (#70). The screen reading and pointing tools are in the worker, but the app refuses those requests until the Windows UI Automation reader (#31) and overlay (#30) land.
