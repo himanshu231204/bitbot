@@ -76,6 +76,7 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 | Read | For |
 | --- | --- |
 | [QUICKSTART.md](QUICKSTART.md) | Running the code and tests in a few minutes |
+| [docs/windows-setup.md](docs/windows-setup.md) | Step-by-step Windows 11 setup |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture details, Windows notes, API keys and debugging |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branches, commits, reviews and how pull requests work |
 | [docs/design.md](docs/design.md) | Product and architecture decisions, and the first milestone's handoff |

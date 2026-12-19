@@ -29,5 +29,16 @@
   { "why": "recall_memory without a task", "message": { "protocol_version": 0, "type": "recall_memory", "task_id": null, "payload": { "call_id": "c", "query": "x" } } },
   { "why": "memory_recap with nothing to remember", "message": { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": {} } },
   { "why": "memory_recap summary too long", "message": { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } } },
-  { "why": "memory_recap with an extra field", "message": { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "summary": "ok", "audio": "AAAA" } } }
+  { "why": "memory_recap with an extra field", "message": { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "summary": "ok", "audio": "AAAA" } } },
+  { "why": "speech with empty text", "message": { "protocol_version": 0, "type": "speech", "task_id": "t-1", "payload": { "text": "" } } },
+  { "why": "speech without text", "message": { "protocol_version": 0, "type": "speech", "task_id": "t-1", "payload": {} } },
+  { "why": "tool_result without ok", "message": { "protocol_version": 0, "type": "tool_result", "task_id": "t-1", "payload": { "call_id": "call-1" } } },
+  { "why": "tool_result with empty call_id", "message": { "protocol_version": 0, "type": "tool_result", "task_id": "t-1", "payload": { "call_id": "", "ok": true } } },
+  { "why": "transcript with unknown role", "message": { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "system", "text": "hi", "final": true } } },
+  { "why": "transcript without final", "message": { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "user", "text": "hi" } } },
+  { "why": "transcript without a task", "message": { "protocol_version": 0, "type": "transcript", "task_id": null, "payload": { "role": "user", "text": "hi", "final": true } } },
+  { "why": "cancel with unknown reason", "message": { "protocol_version": 0, "type": "cancel", "task_id": "t-1", "payload": { "reason": "timeout" } } },
+  { "why": "cancel_ack with extra field", "message": { "protocol_version": 0, "type": "cancel_ack", "task_id": "t-1", "payload": { "reason": "stop", "extra": true } } },
+  { "why": "shutdown bound to a task", "message": { "protocol_version": 0, "type": "shutdown", "task_id": "t-1", "payload": {} } },
+  { "why": "shutdown with a payload", "message": { "protocol_version": 0, "type": "shutdown", "task_id": null, "payload": { "force": true } } }
 ]
