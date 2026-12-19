@@ -10,10 +10,14 @@ A small, always-available window (560 × 220 by default). Left to right:
 | --- | --- | --- |
 | Logo and title | — | Static |
 | Status line | `#status` | One short sentence. `role="status"`, `aria-live="polite"` |
+| Screen status | `#screen-status` | Independent `role="status"` indicator: `"Sharing all displays with Gemini"` / `"Sharing all displays with the local test worker"`, `"Screen sharing paused"`, or `"Screen off"` |
+| Mic status | `#mic-status` | Independent `role="status"` indicator: `"Mic live · Gemini"` / `"Mic live · the local test worker"`, `"Mic muted"`, or `"Mic off"` |
 | Start / End session | `#session` | Starts the worker and live capture; ends both |
-| Mute | `#mute` | Stops sending mic audio. Screen sharing keeps running. `aria-pressed` reflects the state. In a session without the mic it reads "Mic off" and is disabled |
-| Stop | `#stop` | Cancels the current task, keeps the session open. Enabled only while a task is running |
-| Text box | `#ask-text` | Type a request instead of speaking. Enter sends. Works while BitBot is speaking |
+| Pause / Resume sharing | `#share` | Toggles screen capture without muting the mic or blocking typed input. Reads `"Pause sharing"` when active, `"Resume sharing"` when paused (`aria-pressed="true"`), or `"Screen off"` (disabled) when off |
+| Mute | `#mute` | Stops sending mic audio and drains queued audio. Screen sharing keeps running. `aria-pressed` reflects the state. In a session without the mic it reads `"Mic off"` and is disabled |
+| Stop | `#stop` | Cancels the current task, keeps the session open. Enabled while a task is running or speech is playing |
+| Text box | `#ask-text` | Type a request instead of speaking. Enter sends. Works while BitBot is speaking or screen sharing is paused |
+| Notice line | `#notice` | `role="alert"` for errors and safe fixed-string media notices (reconnect state, dropped chunk/frame counts, discontinuity resets). Never renders raw model or payload text |
 | Footer | `#about` | Version, Electron version, platform |
 
 ### Status line states
@@ -30,9 +34,9 @@ A small, always-available window (560 × 220 by default). Left to right:
 
 Rules:
 
-- The sharing indicator is visible whenever screen frames or mic audio leave the machine. It never hides while capture runs. It says whether the mic is sending or muted.
+- Screen and mic sharing status are shown in separate indicators (`#screen-status` and `#mic-status`) so Pause sharing, Mute, and mic failures stay unambiguous. Neither hides while capture runs.
 - Before the first session the bar shows once, in plain words, that the screen and microphone go to Google during a session and that listening time is billed. The user must confirm.
-- Error text never includes stack traces, API keys, file paths with the user name, or raw model output.
+- Error and media notice text uses fixed sentences with sanitized counts only: it never includes stack traces, API keys, file paths with the user name, or raw model/media output.
 
 ## The canvas
 

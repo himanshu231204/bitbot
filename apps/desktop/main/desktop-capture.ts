@@ -77,8 +77,9 @@ export async function captureDesktop(desktop: DesktopSource): Promise<Snapshot |
   return { displays, jpeg: desktop.encode(bitmap, width, height) };
 }
 
-interface DesktopCaptureOptions {
+export interface DesktopCaptureOptions {
   capture(): Promise<Snapshot | null>;
+  captureRecorded?(metadata: FrameMetadata): void;
   send(metadata: FrameMetadata, jpeg: Buffer): boolean;
   failed(): void;
   now?: () => number;
@@ -101,13 +102,16 @@ export class DesktopCapture {
 
   /** Force the next eligible frame even if the desktop pixels have not changed. */
   refresh(): void {
+    if (this.state === "stopped") return;
     this.refreshPending = true;
   }
 
   stop(): void {
     this.state = "stopped";
     clearTimeout(this.timer);
+    this.timer = undefined;
     this.lastSent = undefined;
+    this.refreshPending = false;
   }
 
   private async sample(): Promise<void> {
@@ -131,10 +135,14 @@ export class DesktopCapture {
             captured_at_ms: capturedAt,
             displays: frame.displays,
           };
+          this.options.captureRecorded?.(metadata);
+          if (this.state !== "running") return;
           if (this.options.send(metadata, frame.jpeg)) {
+            if (this.state !== "running") return;
             this.lastSent = hash;
             nextCapture = now() + FRAME_INTERVAL_MS;
           } else if (force) {
+            if (this.state !== "running") return;
             this.refreshPending = true;
           }
         }

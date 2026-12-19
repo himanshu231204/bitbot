@@ -58,6 +58,9 @@ M1 surface:
 | `sendMicAudio(chunk)`: one 3,200-byte chunk, dropped unless the mic is live | renderer → main | done (#12) |
 | `micFailed(reason)`: the renderer could not capture, or the mic stopped | renderer → main | done (#12) |
 | `onMicStatus(cb)` | main → renderer | done (#12) |
+| `screenStatus()`, `setScreenPaused(paused)`, `onScreenStatus(cb)`: separate screen sharing state and Pause / Resume control | renderer ↔ main | done (#80) |
+| `onMediaNotice(cb)`: fixed-enum drop, discontinuity, and reconnect notices (`audio_dropped`, `frame_dropped`, `discontinuity`, `reconnecting`, `reconnected`) | main → renderer | done (#80) |
+| `playbackFlushed()`: fire-and-forget ack after `playback.flush()` clears queued speech | renderer → main | done (#80) |
 | `onSpeechAudio(cb)`: a checked 24 kHz PCM chunk or a playback flush | main → renderer | done (#13) |
 | `diagramEdited(diagram)` | renderer → main | #15 |
 
@@ -67,7 +70,7 @@ Main answers these only for the bar's own page. Errors reach the renderer as a f
 
 Main keeps one active task ID. Every worker message carries a `task_id`. Main drops any message whose task is not the active one, **before** it reaches the renderer or the media player. This is the zero-stale-actions rule.
 
-The task ID check is necessary but not enough on its own, because ADK `run_live` events carry no BitBot task ID. On Stop or supersede (including Stop while the just-completed task's buffered speech is still playing), the worker retires that turn's Gemini Live stream, drops late events, queued reader errors and `draw_diagram` calls from it, and opens a fresh conversation primed with the latest captured frame on the next request ([#21](https://github.com/himanshu231204/bitbot/issues/21)). Fake-session and ADK-harness tests verify this isolation; audible cut-off, frame handoff and multi-turn Stop behaviour against real Gemini Live on Windows hardware remain to be verified.
+The task ID check is necessary but not enough on its own, because ADK `run_live` events carry no BitBot task ID. On Stop or supersede (including Stop while the just-completed task's buffered speech is still playing), the worker retires that turn's Gemini Live stream, drops late events, queued reader errors and `draw_diagram` calls from it, and opens a fresh conversation primed with the latest captured frame on the next request ([#21](https://github.com/himanshu231204/bitbot/issues/21)). During a continuous live session ([#80](https://github.com/himanshu231204/bitbot/issues/80)), spoken turns arrive from the worker as `voice_turn` proposals; Electron main validates them against the active session and live mic state before minting a `task_id` and sending `request` with `turn_seq`, and rejects them while muted or stopping. On Stop with live media still active, the worker re-arms listening cleanly. Fake-session and ADK-harness tests verify this isolation; audible cut-off, frame handoff, spoken turn-taking, reconnect behaviour and multi-turn Stop against real Gemini Live on Windows 11 hardware remain to be verified.
 
 ```mermaid
 stateDiagram-v2
@@ -83,7 +86,8 @@ stateDiagram-v2
     Error --> Idle: user dismisses
 ```
 
-- Stop marks the task invalid locally first, flushes playback, and sends `cancel` (for the active task, or for the just-completed task whose speech may still be playing). It does not wait for `cancel_ack`.
+- Stop marks the task invalid locally first, flushes playback, and sends `cancel` (for the active task, or for the just-completed task whose speech may still be playing). It does not wait for `cancel_ack`. The renderer sends `playbackFlushed()` once `playback.flush()` clears queued speech so main can record `playback_silenced` in the opt-in timing log and clear `lastStoppedTask`.
+- Main forwards live `media_state` updates (`mic`: `off`/`live`/`muted`, `screen`: `off`/`active`/`paused`) to the worker whenever mic or screen sharing changes, and pauses screen capture immediately without muting the mic or closing the session.
 - A `diagram_proposal` is checked against the diagram schema and the active task. Main answers with `tool_result` (`ok: false` and a reason when it rejects it), and only then sends the diagram to the renderer.
 - `AUDIO_OUT` records on the media channel are tagged with a task ID and dropped the same way, with one difference: speech from the task that just completed still plays until Stop, a newer request or the end of the session, because its last chunks can arrive on the media socket after `complete` arrives on stdout. Speech from a stopped or replaced task never plays. `WorkerBridge.canPlay(taskId)` answers this for the media client.
 - Stop, a newer request, an active task's `interrupted` message, session failure, shutdown and media channel close all make `WorkerBridge` or main emit a playback `flush`. Main forwards checked chunks and flushes in order to the renderer, where the AudioWorklet's jitter buffer drops queued audio and waits for a fresh 100 ms prefill before playing again.
@@ -98,6 +102,10 @@ stateDiagram-v2
 | `BITBOT_FAKE_SCRIPT` | `tests/fixtures/live/diagram-flow.json` |
 | `BITBOT_PYTHON` | `python` on Windows, `python3` elsewhere |
 | `BITBOT_WORKER_DIR` | `workers/agent` in this checkout |
+| `BITBOT_TIMING_LOG` | Unset (off). Set to a file path to write an opt-in NDJSON monotonic timing log with strict field allowlisting (no audio, frames, transcripts, usernames or keys) |
+| `BITBOT_TIMING_NETWORK` | `unknown`. Optional network label written into timing log metadata (e.g. `wifi`, `ethernet`) |
+
+Summarize a timing log with `node scripts/timing-summary.mjs <path-to-timing.jsonl>`, which reports per-stage `n`, `p50`, and `p95` strictly within each monotonic clock domain (desktop vs worker), omits incomplete spans rather than treating them as `0 ms`, and compares local capture FPS vs provider send FPS alongside max queue depth and drop counts. No real Gemini Live latency figures have been measured yet; automated tests use synthetic inputs and offline fake/stub sessions only.
 
 The packaged app does not bundle the worker yet, so `npm run make` builds an app that can't start a session on another machine.
 
