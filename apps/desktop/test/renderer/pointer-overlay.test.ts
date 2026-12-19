@@ -143,4 +143,23 @@ describe("real static pointer renderer", () => {
       "hidden",
     );
   });
+  it("starts a new pointer near its own target, not at the cleared one", () => {
+    load();
+    onPaint(show(1));
+    tick(10);
+    tick(26);
+    tick(400);
+    expect(document.querySelector("#pointer-tip")?.getAttribute("transform")).toBe(
+      "translate(100 60)",
+    );
+    onPaint({ kind: "clear", generation: 2, commandId: "clear-2" });
+    const next = show(3);
+    next.placement!.tip = { x: 200, y: 30 };
+    next.placement!.ring = { x: 190, y: 20, width: 20, height: 20 };
+    onPaint(next);
+    tick(500);
+    expect(document.querySelector("#pointer-tip")?.getAttribute("transform")).toBe(
+      "translate(176 54)",
+    );
+  });
 });

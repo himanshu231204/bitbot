@@ -30,6 +30,7 @@ const flush = async () => {
 };
 
 function harness({ protection = true, deferReady = false, failLoad = false } = {}) {
+  const unavailable = [];
   const windows = [];
   const ipc = new EventEmitter();
   let sequence = 0;
@@ -119,7 +120,12 @@ function harness({ protection = true, deferReady = false, failLoad = false } = {
     windows.push(w);
     return w;
   }
-  const overlay = new PointerOverlay({ createWindow, ipc, clock });
+  const overlay = new PointerOverlay({
+    createWindow,
+    ipc,
+    clock,
+    onUnavailable: (id) => unavailable.push(id),
+  });
   overlay.rebuild([left, right], 0);
   function ack(w, cmd, frame = w.webContents.mainFrame) {
     ipc.emit(
@@ -144,6 +150,7 @@ function harness({ protection = true, deferReady = false, failLoad = false } = {
     expire,
     ipc,
     timers,
+    unavailable,
     advance(ms) {
       now = ms;
     },
@@ -206,7 +213,7 @@ test("no_unprotected_or_unready_show", async () => {
     waiting.windows.some((w) => w.visible),
     false,
   );
-  waiting.expire(500);
+  waiting.expire(2000);
   assert.deepEqual(await pending, { ok: false, reason: "timeout" });
   waiting.windows[0].ready();
   await flush();
@@ -396,7 +403,7 @@ test("navigation started outside the initial trusted load invalidates a visible 
 test("native content bounds mismatch fails closed before showing or acknowledging paint", async () => {
   const h = harness({ deferReady: true });
   const pending = show(h);
-  h.windows[0].contentBounds.x++;
+  h.windows[0].contentBounds.x += 2;
   h.windows[0].ready();
   await flush();
   h.expire(500);
@@ -407,7 +414,7 @@ test("native content bounds mismatch fails closed before showing or acknowledgin
   const second = harness();
   const p = show(second);
   await flush();
-  second.windows[0].contentBounds.width--;
+  second.windows[0].contentBounds.width -= 2;
   second.ack(second.windows[0], command());
   assert.deepEqual(await p, { ok: false, reason: "unavailable" });
   assert.equal(second.windows[0].visible, false);
@@ -417,10 +424,10 @@ test("native content bounds mismatch fails closed before showing or acknowledgin
 test("deadline is monotonic even when timeout callback has not yet run", async () => {
   const h = harness({ deferReady: true });
   const p = show(h);
-  h.advance(501);
+  h.advance(2001);
   h.windows[0].ready();
   await flush();
-  h.expire(501);
+  h.expire(2001);
   assert.deepEqual(await p, { ok: false, reason: "timeout" });
   assert.equal(paints(h.windows[0]).length, 0);
   h.overlay.dispose();
@@ -432,4 +439,42 @@ test("deadline is monotonic even when timeout callback has not yet run", async (
   assert.deepEqual(await p2, { ok: false, reason: "timeout" });
   assert.equal(late.windows[0].visible, false);
   late.overlay.dispose();
+});
+
+test("cold_start: the paint deadline starts once the window is ready", async () => {
+  const h = harness({ deferReady: true });
+  const cmd = command();
+  const pending = show(h, cmd);
+  h.expire(700);
+  await flush();
+  h.windows[0].ready();
+  await flush();
+  assert.equal(paints(h.windows[0]).length, 1);
+  h.ack(h.windows[0], cmd);
+  assert.deepEqual(await pending, { ok: true });
+  h.overlay.dispose();
+});
+test("mixed_dpi: a 1 DIP native rounding difference is tolerated", async () => {
+  const h = harness();
+  const cmd = command();
+  const pending = show(h, cmd);
+  h.windows[0].contentBounds.x -= 1;
+  h.windows[0].contentBounds.width += 1;
+  await flush();
+  h.ack(h.windows[0], cmd);
+  assert.deepEqual(await pending, { ok: true });
+  h.overlay.dispose();
+});
+test("failed_entry reports the display so the owner can rebuild", async () => {
+  const h = harness();
+  const p = show(h);
+  await flush();
+  h.windows[0].webContents.emit("render-process-gone");
+  assert.deepEqual(await p, { ok: false, reason: "unavailable" });
+  await flush();
+  assert.deepEqual(h.unavailable, ["left"]);
+  h.overlay.rebuild([left, right], 5);
+  h.overlay.dispose();
+  await flush();
+  assert.deepEqual(h.unavailable, ["left"]);
 });
