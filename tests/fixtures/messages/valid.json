@@ -24,5 +24,11 @@
   { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": {} },
   { "protocol_version": 0, "type": "interrupted", "task_id": "t-1", "payload": {} },
   { "protocol_version": 0, "type": "error", "task_id": null, "payload": { "code": "malformed_message", "message": "not JSON", "recoverable": true } },
-  { "protocol_version": 0, "type": "shutdown", "task_id": null, "payload": {} }
+  { "protocol_version": 0, "type": "shutdown", "task_id": null, "payload": {} },
+  { "protocol_version": 0, "type": "memory_context", "task_id": null, "payload": { "enabled": true, "items": [ { "kind": "preference", "text": "Uses Brave as the browser." }, { "kind": "recap", "text": "Drew the mic to model flow diagram." } ] } },
+  { "protocol_version": 0, "type": "memory_context", "task_id": null, "payload": { "enabled": false, "items": [] } },
+  { "protocol_version": 0, "type": "memory_forget", "task_id": null, "payload": {} },
+  { "protocol_version": 0, "type": "recall_memory", "task_id": "t-1", "payload": { "call_id": "call-1", "query": "kal wala diagram" } },
+  { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "summary": "Asked for the mic to model flow; drew a 3 box diagram." } },
+  { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "preferences": [ "Uses Brave" ] } }
 ]

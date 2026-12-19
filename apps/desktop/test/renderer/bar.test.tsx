@@ -37,6 +37,9 @@ type BitBot = {
   setMuted: ReturnType<typeof vi.fn>;
   sendMicAudio: ReturnType<typeof vi.fn>;
   micFailed: ReturnType<typeof vi.fn>;
+  memoryStatus: ReturnType<typeof vi.fn>;
+  setMemoryEnabled: ReturnType<typeof vi.fn>;
+  forgetMemory: ReturnType<typeof vi.fn>;
   onMicStatus: ReturnType<typeof vi.fn>;
   onState: ReturnType<typeof vi.fn>;
   onScreenStatus: ReturnType<typeof vi.fn>;
@@ -79,6 +82,11 @@ function makeBitbot(): BitBot {
     setMuted: vi.fn().mockResolvedValue(undefined),
     sendMicAudio: vi.fn(),
     micFailed: vi.fn().mockResolvedValue(undefined),
+    memoryStatus: vi.fn().mockResolvedValue({ enabled: false, count: 0 }),
+    setMemoryEnabled: vi
+      .fn()
+      .mockImplementation(async (enabled: boolean) => ({ enabled, count: 0 })),
+    forgetMemory: vi.fn().mockResolvedValue({ enabled: true, count: 0 }),
     onMicStatus: vi.fn((cb) => {
       onMicStatusCb = cb;
       return vi.fn();
@@ -495,6 +503,74 @@ test("Canvas: cleared when a new session starts", () => {
   expect(screen.getByRole("region", { name: "Diagram" })).toBeInTheDocument();
   actState("starting");
   expect(screen.queryByRole("region", { name: "Diagram" })).not.toBeInTheDocument();
+});
+
+test("Remember conversations starts off, and says nothing is saved", async () => {
+  render(<Bar />);
+  const toggle = await screen.findByRole("button", { name: /Remember conversations/ });
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: /Forget everything/ })).toBeDisabled();
+  expect(screen.getByText(/Memory is off/)).toBeInTheDocument();
+});
+
+test("turning Remember conversations on asks main and shows the result", async () => {
+  render(<Bar />);
+  const toggle = await screen.findByRole("button", { name: /Remember conversations/ });
+  fireEvent.click(toggle);
+  await act(async () => {});
+  expect(bitbot.setMemoryEnabled).toHaveBeenCalledWith(true);
+  expect(screen.getByRole("button", { name: /Remember conversations/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+test("if the user says no in main's dialog the toggle stays off", async () => {
+  bitbot.setMemoryEnabled.mockResolvedValue({ enabled: false, count: 0 });
+  render(<Bar />);
+  fireEvent.click(await screen.findByRole("button", { name: /Remember conversations/ }));
+  await act(async () => {});
+  expect(screen.getByRole("button", { name: /Remember conversations/ })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+});
+
+test("shows how many memories are saved and lets the user forget them", async () => {
+  bitbot.memoryStatus.mockResolvedValue({ enabled: true, count: 3 });
+  render(<Bar />);
+  expect(await screen.findByText(/3 memories saved/)).toBeInTheDocument();
+  const forget = screen.getByRole("button", { name: /Forget everything/ });
+  expect(forget).toBeEnabled();
+  fireEvent.click(forget);
+  await act(async () => {});
+  expect(bitbot.forgetMemory).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(/No memories saved/)).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(/forgot/i);
+});
+
+test("Forget everything leaves the count alone when the user cancels", async () => {
+  bitbot.memoryStatus.mockResolvedValue({ enabled: true, count: 3 });
+  bitbot.forgetMemory.mockResolvedValue({ enabled: true, count: 3 });
+  render(<Bar />);
+  fireEvent.click(await screen.findByRole("button", { name: /Forget everything/ }));
+  await act(async () => {});
+  expect(screen.getByText(/3 memories saved/)).toBeInTheDocument();
+  expect(screen.getByRole("alert")).not.toHaveTextContent(/forgot/i);
+});
+
+test("a failing memory call is reported, not thrown", async () => {
+  bitbot.setMemoryEnabled.mockRejectedValue(new Error("nope"));
+  render(<Bar />);
+  fireEvent.click(await screen.findByRole("button", { name: /Remember conversations/ }));
+  await act(async () => {});
+  expect(screen.getByRole("alert")).toHaveTextContent(/memory setting/i);
+});
+
+test("the memory row never sends text anywhere itself", async () => {
+  render(<Bar />);
+  await screen.findByRole("button", { name: /Remember conversations/ });
+  expect(bitbot.sendText).not.toHaveBeenCalled();
 });
 
 const cost = (over: Record<string, unknown> = {}) => ({

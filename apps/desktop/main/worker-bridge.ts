@@ -52,6 +52,23 @@ export interface MediaInfo {
   token: string;
 }
 
+/**
+ * Long-term memory, answered by main (issue #92). The bridge only asks; the
+ * service decides what is saved and found. Absent means memory is off.
+ */
+export interface MemoryHooks {
+  /** What the worker is told when a session starts. */
+  context(): MemoryContext;
+  recall(query: string): Promise<{ ok: boolean; detail: string }>;
+  /** The worker's proposal after a task. Resolves once main has decided. */
+  saveRecap(proposal: { summary?: string; preferences?: string[] }): Promise<unknown>;
+}
+
+export interface MemoryContext {
+  enabled: boolean;
+  items: { kind: "recap" | "preference"; text: string }[];
+}
+
 export interface BridgeEvents {
   state(state: BridgeState): void;
   transcript(event: TranscriptEvent): void;
@@ -85,6 +102,8 @@ export interface BridgeOptions {
   requireMedia?: boolean;
   /** Fail-closed gate for worker-proposed voice_turn messages. */
   canAcceptVoiceTurn?: () => boolean;
+  /** Long-term memory. Without it the bridge tells the worker that memory is off. */
+  memory?: MemoryHooks;
   /** Opt-in NDJSON timing logger for desktop and worker stages. */
   timing?: TimingLog;
   /** Monotonic millisecond clock override for tests. */
@@ -111,6 +130,8 @@ const FROM_WORKER = new Set([
   "read_screen",
   "show_annotation",
   "clear_annotations",
+  "recall_memory",
+  "memory_recap",
   "complete",
   "interrupted",
   "error",
@@ -427,6 +448,7 @@ export class WorkerBridge {
         }
         if (media) this.options.events.media?.(media);
         this.setState("listening");
+        this.sendMemoryContext();
         return;
       }
       case "cancel_ack":
@@ -445,6 +467,8 @@ export class WorkerBridge {
         return;
       case "error":
         return this.onError(msg);
+      case "memory_recap":
+        return this.onMemoryRecap(msg);
     }
     if (msg.task_id === null || msg.task_id !== this.active)
       return this.drop(msg, "not the active task");
@@ -467,6 +491,8 @@ export class WorkerBridge {
       case "show_annotation":
       case "clear_annotations":
         return this.onScreenRequest(taskId, msg.type, p);
+      case "recall_memory":
+        return this.onRecallMemory(taskId, p);
       case "interrupted":
         this.options.events.flush?.();
         return;
@@ -517,6 +543,76 @@ export class WorkerBridge {
       ok: false,
       detail: `${what} is not available yet in this version of BitBot.`,
     });
+  }
+
+  /**
+   * The model asked main to search saved memories. Answer with tool_result;
+   * the answer is dropped if the task was stopped or replaced meanwhile.
+   */
+  private onRecallMemory(taskId: string, p: Record<string, unknown>): void {
+    const callId = p.call_id as string;
+    const memory = this.options.memory;
+    if (!memory) {
+      this.write("tool_result", taskId, {
+        call_id: callId,
+        ok: false,
+        detail: "Memory is turned off, so nothing is saved or recalled.",
+      });
+      return;
+    }
+    void memory.recall(p.query as string).then(
+      (result) => this.answerRecall(taskId, callId, result),
+      () =>
+        this.answerRecall(taskId, callId, {
+          ok: false,
+          detail: "Memory could not be searched right now.",
+        }),
+    );
+  }
+
+  private answerRecall(
+    taskId: string,
+    callId: string,
+    result: { ok: boolean; detail: string },
+  ): void {
+    if (this.stopping || taskId !== this.active) return;
+    this.write("tool_result", taskId, { call_id: callId, ok: result.ok, detail: result.detail });
+  }
+
+  /**
+   * The worker proposes a memory for a task. A finished task still counts
+   * (its recap follows its complete message) until Stop or the next request.
+   * Main's memory service decides whether anything is saved.
+   */
+  private onMemoryRecap(msg: Message): void {
+    if (msg.task_id === null || (msg.task_id !== this.active && msg.task_id !== this.finished))
+      return this.drop(msg, "memory_recap for a task that is not current");
+    const memory = this.options.memory;
+    if (!memory) return;
+    const payload: { summary?: string; preferences?: string[] } = {};
+    if (typeof msg.payload.summary === "string") payload.summary = msg.payload.summary;
+    if (Array.isArray(msg.payload.preferences))
+      payload.preferences = msg.payload.preferences as string[];
+    memory.saveRecap(payload).catch(() => this.log("memory: could not save a recap"));
+  }
+
+  /**
+   * Tell the worker whether memory is on and which saved memories to show the
+   * model. Sent once the session is ready, and again when the user changes
+   * the setting during a session.
+   */
+  sendMemoryContext(): boolean {
+    if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
+      return false;
+    const context = this.options.memory?.context() ?? { enabled: false, items: [] };
+    return this.write("memory_context", null, { enabled: context.enabled, items: context.items });
+  }
+
+  /** The user chose Forget everything: the worker drops its short-term memory too. */
+  sendMemoryForget(): boolean {
+    if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
+      return false;
+    return this.write("memory_forget", null, {});
   }
 
   private onVoiceTurn(msg: Message): void {

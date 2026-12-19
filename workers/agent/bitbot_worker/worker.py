@@ -24,6 +24,12 @@ from .live import LiveEvent, LiveSession
 Emit = Callable[[dict[str, Any]], None]
 AudioOut = Callable[[str, bytes], bool]
 
+MAX_RECALL_QUERY = 300
+MAX_PREFERENCE = 200
+# A recap names what was asked and what BitBot said, kept short on purpose.
+RECAP_USER_CHARS = 200
+RECAP_MODEL_CHARS = 250
+
 # Element refs come from a read_screen snapshot, for example "e12".
 ELEMENT_REF = re.compile(r"e[0-9]{1,5}")  # use fullmatch: "$" accepts a final newline
 MAX_LABEL = 60
@@ -70,6 +76,60 @@ def _clear_annotations(args: dict[str, Any], frame_id: str | None) -> dict[str, 
     return {}
 
 
+def _recall_memory(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    query = args.get("query")
+    if not isinstance(query, str) or not query.strip() or len(query) > MAX_RECALL_QUERY:
+        raise _BadArguments(
+            "invalid_arguments", f"query must be 1 to {MAX_RECALL_QUERY} characters of text"
+        )
+    return {"query": query.strip()}
+
+
+def _one_line(text: str, limit: int) -> str:
+    """Collapse whitespace, then cut to limit characters with an ellipsis."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+
+
+@dataclass
+class _TaskNotes:
+    """What one task said and did, for the recap the worker proposes at its end.
+
+    Transcript events carry the text so far; a final one closes a segment.
+    Held in worker memory only until the recap is sent or the task is stopped.
+    """
+
+    parts: dict[str, list[str]] = field(default_factory=lambda: {"user": [], "model": []})
+    partial: dict[str, str] = field(default_factory=lambda: {"user": "", "model": ""})
+    diagrams: int = 0
+
+    def add(self, role: str, text: str, final: bool) -> None:
+        if role not in self.parts:
+            return
+        if final:
+            if text:
+                self.parts[role].append(text)
+            self.partial[role] = ""
+        else:
+            self.partial[role] = text
+
+    def said(self, role: str) -> str:
+        segments = [*self.parts[role], self.partial[role]]
+        return " ".join(" ".join(s.split()) for s in segments if s.strip())
+
+    def recap(self) -> str | None:
+        user = _one_line(self.said("user"), RECAP_USER_CHARS)
+        model = _one_line(self.said("model"), RECAP_MODEL_CHARS)
+        pieces = []
+        if user:
+            pieces.append(f'Asked: "{user}".')
+        if model:
+            pieces.append(f'BitBot said: "{model}".')
+        if self.diagrams:
+            pieces.append("Drew a diagram." if self.diagrams == 1 else "Drew diagrams.")
+        return " ".join(pieces) or None
+
+
 # Tools the model may call, the message each becomes, and how its arguments are
 # checked. Every one is only a request: Electron main decides and answers with
 # tool_result.
@@ -78,6 +138,7 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "read_screen": ("read_screen", _read_screen),
     "show_annotation": ("show_annotation", _show_annotation),
     "clear_annotations": ("clear_annotations", _clear_annotations),
+    "recall_memory": ("recall_memory", _recall_memory),
 }
 
 MAX_FRAME_META = 16
@@ -170,6 +231,11 @@ class Worker:
         self._active_voice_seq: int | None = None
         self._active_turn_start_sent = False
         self._retired_voice_seqs: OrderedDict[int, None] = OrderedDict()
+        # Long-term memory belongs to Electron main. This only records whether
+        # the user turned it on, and what each task said, to propose a recap.
+        self._memory_enabled = False
+        self._notes: dict[str, _TaskNotes] = {}
+        self._no_recap: set[str] = set()
 
     def emit(self, type_: str, task_id: str | None, payload: dict[str, Any] | None = None) -> None:
         self._emit(protocol.make(type_, task_id, payload))
@@ -245,6 +311,10 @@ class Worker:
             ):
                 self.latest_frame_id = self._newest_meta_frame_id()
             await self.session.send_frame(payload)
+        elif type_ == "memory_context":
+            await self._on_memory_context(payload)
+        elif type_ == "memory_forget":
+            await self._on_memory_forget()
         elif type_ == "request":
             await self._start(task_id, payload["input"])
         elif type_ == "cancel":
@@ -272,6 +342,57 @@ class Worker:
         if mic != "live":
             self._drop_pending_voice_turns()
         await self.session.set_media_state(mic, screen, timing)
+
+    async def _on_memory_context(self, payload: dict[str, Any]) -> None:
+        self._memory_enabled = payload["enabled"]
+        if not self._memory_enabled:
+            self._notes.clear()
+        apply = getattr(self.session, "set_memory_context", None)
+        if callable(apply):
+            await apply(self._memory_enabled, payload["items"])
+
+    async def _on_memory_forget(self) -> None:
+        # The user chose Forget everything: drop notes, and do not recap a task
+        # that was already running, because it began before the user forgot.
+        self._notes.clear()
+        if self.active_task:
+            self._no_recap.add(self.active_task)
+        forget = getattr(self.session, "forget_memory", None)
+        if callable(forget):
+            await forget()
+
+    def _note(self, task_id: str, role: str, text: str, final: bool) -> None:
+        if self._memory_enabled and task_id not in self._no_recap:
+            self._notes.setdefault(task_id, _TaskNotes()).add(role, text, final)
+
+    def _propose_recap(self, task_id: str) -> None:
+        notes = self._notes.pop(task_id, None)
+        if notes is None or not self._memory_enabled or task_id in self._no_recap:
+            return
+        summary = notes.recap()
+        if summary:
+            self.emit("memory_recap", task_id, {"summary": summary})
+
+    def _remember_preference(self, task_id: str, event: LiveEvent) -> None:
+        preference = event.args.get("preference")
+        if not self._memory_enabled:
+            self._reply(event.call_id, False, "Memory is turned off, so nothing was saved.")
+            return
+        if (
+            not isinstance(preference, str)
+            or not preference.strip()
+            or len(preference) > MAX_PREFERENCE
+        ):
+            message = f"preference must be 1 to {MAX_PREFERENCE} characters of text"
+            self.error(task_id, "invalid_arguments", message)
+            self._reply(event.call_id, False, f"invalid arguments: {message}")
+            return
+        self.emit("memory_recap", task_id, {"preferences": [preference.strip()]})
+        self._reply(
+            event.call_id,
+            True,
+            "Noted. BitBot's desktop decides whether it is saved; do not promise it.",
+        )
 
     def _clear_frame_cache(self) -> None:
         self.latest_frame_id = None
@@ -364,6 +485,7 @@ class Worker:
         self._active_voice_seq = None
         text = source["text"] if source["kind"] == "text" else None
         if text is not None:
+            self._note(task_id, "user", text, True)
             self.emit("transcript", task_id, {"role": "user", "text": text, "final": True})
         if self._timing_enabled:
             self._active_turn_start_sent = True
@@ -402,6 +524,7 @@ class Worker:
             self._active_voice_seq = None
             self._completed_task = None
             self._finished.add(task_id)
+            self._notes.pop(task_id, None)
             await self.session.interrupt(self._task_turn[task_id])
         elif self.active_task is None and task_id == self._completed_task:
             # Stop can arrive after turn_complete while buffered speech is still
@@ -534,10 +657,12 @@ class Worker:
 
     def _dispatch_task_event(self, task_id: str, event: LiveEvent) -> None:
         if event.kind == "input_transcript":
+            self._note(task_id, "user", event.text, event.final)
             self.emit(
                 "transcript", task_id, {"role": "user", "text": event.text, "final": event.final}
             )
         elif event.kind == "output_transcript":
+            self._note(task_id, "model", event.text, event.final)
             self.emit(
                 "transcript", task_id, {"role": "model", "text": event.text, "final": event.final}
             )
@@ -564,6 +689,7 @@ class Worker:
             self._finished.add(task_id)
             self._completed_task = task_id
             self.emit("complete", task_id)
+            self._propose_recap(task_id)
 
     def _emit_timing_event(self, task_id: str | None, event: LiveEvent) -> None:
         if event.stage not in _TIMING_STAGES or event.at_ms < 0:
@@ -613,6 +739,9 @@ class Worker:
         self.emit("timing", task_id, payload)
 
     def _on_tool_call(self, task_id: str, event: LiveEvent) -> None:
+        if event.name == "remember_preference":
+            self._remember_preference(task_id, event)
+            return
         tool = _TOOLS.get(event.name)
         if tool is None:
             self.error(task_id, "unknown_tool", f"the model called an unknown tool {event.name!r}")
@@ -627,6 +756,8 @@ class Worker:
             self._reply(event.call_id, False, f"{exc.code.replace('_', ' ')}: {exc}")
             return
         self.emit(message_type, task_id, {"call_id": event.call_id, **payload})
+        if message_type == "diagram_proposal" and self._memory_enabled:
+            self._notes.setdefault(task_id, _TaskNotes()).diagrams += 1
 
     def _reply(self, call_id: str, ok: bool, detail: str) -> None:
         asyncio.get_running_loop().create_task(self.session.send_tool_result(call_id, ok, detail))
