@@ -1,6 +1,6 @@
 {
   "name": "@bitbot/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "productName": "BitBot",
   "description": "BitBot Electron desktop app (main, preload, renderer, overlay)",
@@ -17,7 +17,7 @@
     "smoke": "npm run build && node test/smoke.mjs"
   },
   "dependencies": {
-    "@bitbot/contracts": "0.2.0",
+    "@bitbot/contracts": "0.3.0",
     "@xyflow/react": "13.1.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",

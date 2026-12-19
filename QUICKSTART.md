@@ -84,7 +84,19 @@ Get-Content ../../tests/fixtures/quickstart/hello.ndjson | python -m bitbot_work
 
 You should see six JSON lines: `ready`, two `transcript` lines, a `diagram_proposal` (Mic → Gemini Live → Model), a `speech` line and `complete`.
 
-## 5. Next steps
+## 5. Try Gemini Live (optional, experimental)
+
+The desktop app uses the fake session unless you opt in. You need your own Gemini API key; never commit it.
+
+```powershell
+$env:BITBOT_SESSION = "gemini_live"
+$env:GEMINI_API_KEY = "<your key>"
+npm start -w @bitbot/desktop
+```
+
+This path has not yet been verified end to end on Windows hardware (#18), so expect rough edges.
+
+## 6. Next steps
 
 - Read [DEVELOPMENT.md](DEVELOPMENT.md) for the architecture, the Gemini Live setup and troubleshooting.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
