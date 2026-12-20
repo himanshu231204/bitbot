@@ -33,10 +33,10 @@ The app starts the worker from `workers/agent` in this checkout, so install its 
 
 | Folder      | Holds                                                                                                                             |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `main/`     | Main process: windows, security, IPC handlers. Later: worker bridge, task state, capture                                          |
+| `main/`     | Main process: windows, security, IPC handlers, worker bridge, task state, capture, memory and desktop actions                      |
 | `preload/`  | The `window.bitbot` API. CommonJS, may only require `electron`                                                                    |
 | `renderer/` | Bar UI in React, built by Vite with Tailwind and shadcn/ui components ([UI stack](../../docs/m1/ui-stack.md))                     |
-| `overlay/`  | M2 pointer and drawing overlay                                                                                                    |
+| `overlay/`  | Desktop drawing, guide pointer and agent cursor                                                                                   |
 | `shared/`   | Channel names and types used by all three                                                                                         |
 | `scripts/`  | Build helpers                                                                                                                     |
 | `test/`     | `node:test` tests and the Electron smoke test (`test/`), plus Vitest renderer tests for the bar and transcript (`test/renderer/`) |
