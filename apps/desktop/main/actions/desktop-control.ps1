@@ -25,6 +25,7 @@ public static class BitBotDesktop {
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int w, int h, bool repaint);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -113,6 +114,25 @@ public static class BitBotDesktop {
     [void][BitBotDesktop]::SetProcessDpiAwarenessContext([IntPtr](-4))
     $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.UTF8Encoding]::new($false))
     $req = $reader.ReadToEnd() | ConvertFrom-Json
+    if ($req.kind -ceq 'focus') {
+        # After approval: bring back only the observed window, unchanged, then confirm it is in front.
+        $t = $req.target
+        if ($t.windowId -cnotmatch '^[1-9]\d{0,19}$') { throw 'Target' }
+        $want = [IntPtr][long]$t.windowId
+        [uint32]$wantPid = 0
+        [void][BitBotDesktop]::GetWindowThreadProcessId($want, [ref]$wantPid)
+        $r = New-Object BitBotDesktop+RECT
+        if ($wantPid -eq 0 -or $wantPid -ne $t.processId -or -not [BitBotDesktop]::NormalToken($wantPid) -or
+            -not [BitBotDesktop]::GetWindowRect($want, [ref]$r) -or $r.Left -ne $t.bounds.x -or $r.Top -ne $t.bounds.y -or
+            ($r.Right - $r.Left) -ne $t.bounds.width -or ($r.Bottom - $r.Top) -ne $t.bounds.height -or
+            (Get-Process -Id $wantPid -ErrorAction Stop).ProcessName -cne $t.processName) { throw 'Target changed' }
+        foreach ($key in @(1,2,4,16,17,18,91,92)) { if (([BitBotDesktop]::GetAsyncKeyState($key) -band 0x8000) -ne 0) { throw 'User input' } }
+        if ([BitBotDesktop]::GetForegroundWindow() -ne $want) { [void][BitBotDesktop]::SetForegroundWindow($want) }
+        for ($i = 0; $i -lt 20 -and [BitBotDesktop]::GetForegroundWindow() -ne $want; $i++) { Start-Sleep -Milliseconds 25 }
+        if ([BitBotDesktop]::GetForegroundWindow() -ne $want) { throw 'Not restored' }
+        '{"ok":true}'
+        return
+    }
     $hwnd = [BitBotDesktop]::GetForegroundWindow()
     if ($hwnd -eq [IntPtr]::Zero) { throw 'No foreground' }
     [uint32]$owner = 0

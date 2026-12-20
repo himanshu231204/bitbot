@@ -42,6 +42,7 @@ export type DesktopAction =
   | { kind: "window"; operation: "maximize" | "minimize" | "restore" | "switch" }
   | { kind: "window"; operation: "resize"; width: number; height: number }
   | ({ kind: "range"; value: number } & Point);
+/** Limit from frame to approval, and a separate one from approval to dispatch. */
 const maxAge = 15_000;
 const coord = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 1000;
@@ -152,6 +153,8 @@ export class DesktopControl {
       allowed: () => boolean;
       displays: () => FrameDisplay[];
       context: (signal: AbortSignal) => Promise<Foreground | null>;
+      /** Brings the observed window back to the foreground and reports whether it is. */
+      restore: (target: Foreground, signal: AbortSignal) => Promise<boolean>;
       check: (
         target: Foreground,
         action: DesktopAction,
@@ -267,13 +270,22 @@ export class DesktopControl {
       if (!fresh() || !current || !same(target, current)) return refused();
       const proof = await this.deps.check(target, action, points, scoped);
       if (!proof || !fresh()) return refused();
-      if (!(await this.deps.confirm(target, action, points, scoped, proof)) || !fresh())
-        return refused();
+      const approved = await this.deps.confirm(target, action, points, scoped, proof);
+      // The wait for the person does not use up the frame's budget: everything
+      // after approval is checked afresh against the live window and target.
+      const approvedAt = this.now();
+      const settled = () =>
+        live() &&
+        this.now() - approvedAt <= maxAge &&
+        observation.topology === topologyKey(this.deps.displays());
+      if (!approved || !settled()) return refused();
+      // The approval dialog takes the foreground; hand it back to the same window.
+      if (!(await this.deps.restore(target, scoped)) || !settled()) return refused();
       const after = await this.deps.context(scoped);
-      if (!after || !same(target, after) || !fresh()) return refused();
+      if (!after || !same(target, after) || !settled()) return refused();
       const afterProof = await this.deps.check(target, action, points, scoped);
-      if (afterProof !== proof || !fresh()) return refused();
-      const remaining = maxAge - (this.now() - observation.at);
+      if (afterProof !== proof || !settled()) return refused();
+      const remaining = maxAge - (this.now() - approvedAt);
       if (remaining <= 0) return refused();
       const dispatchSignal = AbortSignal.any([scoped, AbortSignal.timeout(Math.ceil(remaining))]);
       const accepted = await this.deps.dispatch(target, action, points, dispatchSignal, proof);
@@ -283,7 +295,9 @@ export class DesktopControl {
             detail:
               "Desktop operation dispatched; its effect is not independently verified. Look at a fresh screen frame before another action.",
           }
-        : refused("Desktop operation outcome unknown or stopped. Do not retry automatically.");
+        : refused(
+            "Desktop operation stopped, refused or timed out; it may already have taken effect. Look at a fresh screen frame. Do not retry automatically.",
+          );
     } catch {
       return refused();
     } finally {
@@ -348,6 +362,13 @@ export async function windowsDesktopContext(signal: AbortSignal): Promise<Foregr
     return null;
   return r;
 }
+export async function windowsDesktopFocus(
+  target: Foreground,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const r = (await host({ kind: "focus", target }, signal)) as { ok?: boolean } | null;
+  return r?.ok === true;
+}
 export async function windowsDesktopCheck(
   target: Foreground,
   action: DesktopAction,
@@ -393,8 +414,14 @@ export async function windowsDesktopDispatch(
         (await windowsDesktopCheck(target, action, points, signal)) === proof && !signal.aborted
       );
   }
-  const r = (await host({ kind: "native", target, action, points, proof }, signal)) as {
+  // The deadline and Stop apply up to here. A host that has started may already
+  // have sent input, so it is not killed part way; its own guards run last.
+  if (signal.aborted) return false;
+  const r = (await host(
+    { kind: "native", target, action, points, proof },
+    new AbortController().signal,
+  )) as {
     ok?: boolean;
   } | null;
-  return !signal.aborted && r?.ok === true;
+  return r?.ok === true;
 }

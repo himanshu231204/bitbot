@@ -86,6 +86,7 @@ import {
   DesktopControl,
   windowsDesktopContext,
   windowsDesktopCheck,
+  windowsDesktopFocus,
   windowsDesktopDispatch,
 } from "./actions/desktop-control";
 import { PointerOverlay } from "./overlay/pointer-overlay";
@@ -916,6 +917,7 @@ function createBridge(
             !screenActions?.isBusy,
           displays: frameDisplays,
           context: windowsDesktopContext,
+          restore: windowsDesktopFocus,
           check: windowsDesktopCheck,
           dispatch: windowsDesktopDispatch,
           confirm: async (target, action, points, signal, proof) => {
@@ -1148,12 +1150,15 @@ function registerIpc(
     bar.setMinimumSize(minimum.width, minimum.height);
     bar.setBounds(barBounds(area, view, current));
   });
-  ipcMain.handle(CHANNELS.appInfo, (): AppInfo => ({
-    name: app.getName(),
-    version: app.getVersion(),
-    electron: process.versions.electron ?? "",
-    platform: process.platform,
-  }));
+  ipcMain.handle(
+    CHANNELS.appInfo,
+    (): AppInfo => ({
+      name: app.getName(),
+      version: app.getVersion(),
+      electron: process.versions.electron ?? "",
+      platform: process.platform,
+    }),
+  );
   const startSession = async () => {
     if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
     if (GEMINI && !hasApiKey()) {
@@ -1278,10 +1283,13 @@ function registerIpc(
     mic.begin(answer.mic);
     handle.bridge.start();
   };
-  ipcMain.handle(CHANNELS.apiKeyStatus, (event): ApiKeyStatus => ({
-    required: GEMINI,
-    configured: fromBar(event) && hasApiKey(),
-  }));
+  ipcMain.handle(
+    CHANNELS.apiKeyStatus,
+    (event): ApiKeyStatus => ({
+      required: GEMINI,
+      configured: fromBar(event) && hasApiKey(),
+    }),
+  );
   ipcMain.handle(CHANNELS.setApiKey, (event, key: unknown): SetApiKeyResult => {
     if (!fromBar(event) || !keyStore)
       return { ok: false, reason: "BitBot could not save the key." };
@@ -1298,14 +1306,16 @@ function registerIpc(
     });
     await starting;
   });
-  ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
-    fromBar(event) && handle ? handle.bridge.state : "idle",
+  ipcMain.handle(
+    CHANNELS.sessionState,
+    (event): BridgeState => (fromBar(event) && handle ? handle.bridge.state : "idle"),
   );
   ipcMain.handle(CHANNELS.costStatus, (event): CostStatus | null =>
     fromBar(event) && handle ? handle.cost.status : null,
   );
-  ipcMain.handle(CHANNELS.screenStatus, (event): ScreenStatus =>
-    fromBar(event) ? screenStatus : { state: "off", to: screenTo },
+  ipcMain.handle(
+    CHANNELS.screenStatus,
+    (event): ScreenStatus => (fromBar(event) ? screenStatus : { state: "off", to: screenTo }),
   );
   ipcMain.handle(CHANNELS.setScreenPaused, (event, paused: unknown) => {
     if (fromBar(event) && typeof paused === "boolean") handle?.setScreenPaused(paused);
@@ -1333,18 +1343,22 @@ function registerIpc(
     if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return false;
     return handle.bridge.sendText(text) !== null;
   });
-  ipcMain.handle(CHANNELS.micStatus, (event): MicStatus => ({
-    state: fromBar(event) ? mic.state : "off",
-    to: MIC_TO,
-  }));
+  ipcMain.handle(
+    CHANNELS.micStatus,
+    (event): MicStatus => ({
+      state: fromBar(event) ? mic.state : "off",
+      to: MIC_TO,
+    }),
+  );
   ipcMain.handle(CHANNELS.setMuted, (event, muted: unknown) => {
     if (!fromBar(event) || typeof muted !== "boolean") return;
     mic.setMuted(muted);
     if (muted) handle?.clearAudioQueue();
     handle?.sendMediaState();
   });
-  ipcMain.handle(CHANNELS.memoryStatus, (event): MemoryStatus =>
-    fromBar(event) ? memory.status() : { enabled: false, count: 0 },
+  ipcMain.handle(
+    CHANNELS.memoryStatus,
+    (event): MemoryStatus => (fromBar(event) ? memory.status() : { enabled: false, count: 0 }),
   );
   ipcMain.handle(
     CHANNELS.setMemoryEnabled,
