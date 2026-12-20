@@ -619,8 +619,8 @@ test("point refuses stale, paused, missing-pointer or changed controls", async (
 });
 
 /** ScreenActions with a pointer that records its paint signal and clears. */
-function pointerSetup({ readDelayMs = 0 } = {}) {
-  const screen = { value: window([button("Turn on")]) };
+function pointerSetup({ readDelayMs = 0, focusedInput } = {}) {
+  const screen = { value: window([button("Turn on")], focusedInput ? { focusedInput } : {}) };
   const reader = new UiaReader(async () => {
     if (readDelayMs) await new Promise((r) => setTimeout(r, readDelayMs));
     return screen.value;
@@ -643,6 +643,7 @@ function pointerSetup({ readDelayMs = 0 } = {}) {
         screen.value = window([button("Turn off")]);
         return { ok: true, method: "invoke" };
       },
+      input: async () => ({ ok: true }),
     },
     pointer,
     enabled: () => true,
@@ -691,6 +692,29 @@ test("pointing and then clicking at once lets both finish", async () => {
   const clicked = actions.click("t-1", proposal(read.snapshot_id), signal());
   assert.equal((await pointed).ok, true);
   assert.equal((await clicked).outcome, "verified");
+  actions.cancel();
+});
+
+test("pointing and then typing at once lets both finish", async () => {
+  const { actions, point } = pointerSetup({
+    readDelayMs: 20,
+    focusedInput: { runtimeId: "9.1", eligible: true },
+  });
+  const read = await actions.read("t-1", signal());
+  const pointed = point(read.snapshot_id, signal());
+  const typed = actions.input(
+    "t-1",
+    {
+      call_id: "c-i",
+      based_on_frame_id: null,
+      snapshot_id: read.snapshot_id,
+      input: { kind: "type_text", text: "hi" },
+    },
+    signal(),
+  );
+  assert.equal((await pointed).ok, true);
+  const typedResult = await typed;
+  assert.equal(typedResult.outcome, "not_verified", typedResult.detail);
   actions.cancel();
 });
 

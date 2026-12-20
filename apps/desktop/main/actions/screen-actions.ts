@@ -165,8 +165,8 @@ export class ScreenActions {
   /** Only the newest read may set or clear the snapshot. */
   private readGeneration = 0;
   /**
-   * The reader drops a resolve that a newer one overtakes, so point and click
-   * take turns: a point followed at once by a click must not fail either.
+   * The reader drops a resolve that a newer one overtakes, so point, click and
+   * input take turns: a point followed at once by a click or input must not fail.
    */
   private resolveQueue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
@@ -189,6 +189,15 @@ export class ScreenActions {
     this.gate = new AbortController();
     this.options.reader.invalidate();
     if (!options.keepPointer) this.clearPointer();
+  }
+
+  /** Input re-reads focus through the same queue, so it cannot cancel a point or a click. */
+  private resolveInputTarget(snapshotId: string, signal: AbortSignal) {
+    const run = this.resolveQueue.then(() =>
+      signal.aborted ? null : this.options.reader.resolveInputTarget(snapshotId, signal),
+    );
+    this.resolveQueue = run.catch(() => null);
+    return run;
   }
 
   private resolveTarget(snapshotId: string, ref: string, signal: AbortSignal) {
@@ -426,7 +435,7 @@ export class ScreenActions {
     let dispatchStarted = false;
     this.mark("action_proposed", taskId);
     try {
-      const target = await this.options.reader.resolveInputTarget(snapshot.id, signal);
+      const target = await this.resolveInputTarget(snapshot.id, signal);
       if (signal.aborted) return stopped;
       if (!target || !this.options.enabled() || !this.options.canClick())
         return blocked("The focused editor changed or native input is no longer allowed.");
