@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - First verified click (#78), off by default. With `BITBOT_DESKTOP_ACTIONS=1` on Windows and screen-sharing consent, a `click_element` proposal from the worker is checked in Electron main against the active task, a read at most 10 seconds old and a fresh read of the same window and control, then the real mouse moves to the control and presses it. The answer is `verified` only when the expected control name newly appears. New contract message `click_element` and `tool_result.outcome`. No worker the app starts proposes clicks yet: the Python worker does not offer the tool, so it is exercised by the bridge tests and the Windows smoke (`npm run smoke -w @bitbot/desktop`). Pausing screen sharing stops a read or click already under way; the Gemini tool, takeover (#38) and the richer policy (#36) come later. Windows checks run in CI only on GitHub's runner.
 - BitBot agent cursor for the guide pointer: a brand-green arrow with a "BitBot" tag that glides between targets on the same display along a curve at Deliberate, Balanced or Fast speed, pulses once on arrival and respects reduced motion. Drawing only; it never clicks or moves the mouse.
 
+### Changed
+
+- Agent instructions: `AGENTS.md` now lists the commands, the architecture, the rules CI enforces and the git rules, for Claude Code, Codex and other coding agents (#120).
+
 ## [0.3.0] - 2026-12-20
 
 A developer preview. It runs from source (Node.js and Python); there is no installer, no signed build and no bundled worker yet (#53, #54, #55). The default fake session needs no API key. Gemini Live is opt-in with `BITBOT_SESSION=gemini_live` and your own `GEMINI_API_KEY`, and it has not yet been run against the real service on Windows hardware (#18), so treat it as experimental. Two-monitor capture is checked only with simulated displays (#70). The screen reading and pointing tools are in the worker, but the app refuses those requests until the Windows UI Automation reader (#31) and overlay (#30) land.
