@@ -13,7 +13,7 @@ module.exports = {
     // can only load the sqlite-vec library (vec0.dll) from a real file.
     asar: {
       unpack: "**/dist/main/actions/*.ps1",
-      unpackDir: "**/node_modules/sqlite-vec-*",
+      unpackDir: "**/node_modules/{sqlite-vec-*,robotjs}",
     },
     // Ship the compiled app only: no TypeScript sources, tests or docs.
     ignore: [

@@ -268,6 +268,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
             self.browser_navigate,
             self.browser_read_page,
             self.browser_action,
+            self.desktop_action,
         }
         tools = []
         for method in (
@@ -280,6 +281,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
             self.browser_navigate,
             self.browser_read_page,
             self.browser_action,
+            self.desktop_action,
             self.draw_on_screen,
             self.recall_memory,
             self.remember_preference,

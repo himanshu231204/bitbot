@@ -148,7 +148,13 @@ export interface BridgeEvents {
 /** A screen-tool proposal from the worker, validated against the active task. */
 export interface ScreenToolRequest {
   taskId: string;
-  type: "open_app" | "edit_file" | "browser_navigate" | "browser_read_page" | "browser_action";
+  type:
+    | "open_app"
+    | "edit_file"
+    | "browser_navigate"
+    | "browser_read_page"
+    | "browser_action"
+    | "desktop_action";
   payload: Record<string, unknown>;
   signal: AbortSignal;
   /** True while this request's task is still the bridge's active task. */
@@ -212,6 +218,7 @@ const FROM_WORKER = new Set([
   "browser_navigate",
   "browser_read_page",
   "browser_action",
+  "desktop_action",
   "draw_on_screen",
   "recall_memory",
   "memory_recap",
@@ -606,6 +613,7 @@ export class WorkerBridge {
       case "browser_navigate":
       case "browser_read_page":
       case "browser_action":
+      case "desktop_action":
         void this.onBrowserAction(taskId, msg.type, p);
         return;
       case "open_app":
@@ -831,7 +839,7 @@ export class WorkerBridge {
     const signal = this.screenSignal(taskId);
     const call_id = payload.call_id as string;
     const handler = this.options.screenTools;
-    let result: ScreenToolResult = { ok: false, detail: "Browser tools are unavailable." };
+    let result: ScreenToolResult = { ok: false, detail: "Interactive tools are unavailable." };
     try {
       if (handler && !signal.aborted && this.active === taskId) {
         result = await handler({
@@ -843,7 +851,7 @@ export class WorkerBridge {
         });
       }
     } catch {
-      result = { ok: false, detail: "Browser operation failed." };
+      result = { ok: false, detail: "Interactive tool operation failed." };
     }
     if (!signal.aborted)
       this.answerScreen(taskId, {

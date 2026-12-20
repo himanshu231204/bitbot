@@ -190,6 +190,36 @@ class BrowserToolTests(unittest.TestCase):
             _TOOLS["browser_read_page"][1]({"script": "anything"}, None)
 
 
+class GeneralDesktopControlTests(unittest.TestCase):
+    def test_desktop_action_contract(self):
+        kind, build = _TOOLS["desktop_action"]
+        for action, snapshot in (
+            ({"kind": "observe"}, ""),
+            ({"kind": "click", "x": 12, "y": 999}, "s"),
+            ({"kind": "window", "operation": "resize", "width": 800, "height": 600}, "s"),
+            ({"kind": "range", "x": 20, "y": 30, "value": 50}, "s"),
+        ):
+            args = {"snapshot_id": snapshot, "action": action}
+            if snapshot:
+                args["frame_id"] = "observed-f"
+            payload = build(args, "f-1")
+            self.assertEqual(payload["based_on_frame_id"], "observed-f" if snapshot else "f-1")
+            self.assertEqual(
+                list(
+                    VALIDATOR.iter_errors(protocol.make(kind, "t-1", {"call_id": "c", **payload}))
+                ),
+                [],
+            )
+        for action in (
+            {"kind": "click", "x": 1000, "y": 12},
+            {"kind": "key", "key": "ctrl+alt+delete"},
+            {"kind": "type", "text": "a\n"},
+            {"kind": "click", "x": True, "y": 2},
+        ):
+            with self.assertRaises(_BadArguments):
+                build({"snapshot_id": "s", "action": action, "frame_id": "f-1"}, "f-1")
+
+
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
     def assert_all_valid(self, harness: Harness) -> None:
         for message in harness.out:

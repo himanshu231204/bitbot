@@ -36,6 +36,54 @@ class DesktopInput(BaseModel):
     pages: int | None = None
 
 
+class DesktopAction(BaseModel):
+    """One frame-bound desktop operation; only fields required for its kind."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal[
+        "observe",
+        "click",
+        "right_click",
+        "double_click",
+        "move",
+        "drag",
+        "scroll",
+        "type",
+        "key",
+        "window",
+        "range",
+    ]
+    x: int | None = None
+    y: int | None = None
+    to_x: int | None = None
+    to_y: int | None = None
+    direction: Literal["up", "down"] | None = None
+    steps: int | None = None
+    text: str | None = None
+    key: (
+        Literal[
+            "tab",
+            "shift+tab",
+            "left",
+            "right",
+            "up",
+            "down",
+            "home",
+            "end",
+            "escape",
+            "ctrl+a",
+            "ctrl+z",
+            "ctrl+y",
+            "ctrl+s",
+        ]
+        | None
+    ) = None
+    operation: Literal["maximize", "minimize", "restore", "switch", "resize"] | None = None
+    width: int | None = None
+    height: int | None = None
+    value: float | None = None
+
+
 class BrowserAction(BaseModel):
     """One bounded browser action; choose fields for its kind."""
 

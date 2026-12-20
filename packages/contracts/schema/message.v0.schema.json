@@ -29,6 +29,7 @@
         "browser_navigate",
         "browser_read_page",
         "browser_action",
+        "desktop_action",
         "draw_on_screen",
         "complete",
         "interrupted",
@@ -93,6 +94,7 @@
               "browser_navigate",
               "browser_read_page",
               "browser_action",
+              "desktop_action",
               "draw_on_screen",
               "recall_memory",
               "memory_recap",
@@ -702,6 +704,325 @@
               "dropped_audio": { "type": "integer", "minimum": 0 },
               "dropped_frames": { "type": "integer", "minimum": 0 }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "desktop_action"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["call_id", "based_on_frame_id", "snapshot_id", "action"],
+            "additionalProperties": false,
+            "properties": {
+              "call_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "based_on_frame_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "snapshot_id": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "action": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["kind"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "observe"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "x", "y"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "click"
+                      },
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "x", "y"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "right_click"
+                      },
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "x", "y"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "double_click"
+                      },
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "x", "y"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "move"
+                      },
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "x", "y", "to_x", "to_y"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "drag"
+                      },
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "to_x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "to_y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "x", "y", "direction", "steps"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "scroll"
+                      },
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "direction": {
+                        "enum": ["up", "down"]
+                      },
+                      "steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "text"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "type"
+                      },
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ud800-\\udfff]+(?![\\s\\S])"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "key"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "key"
+                      },
+                      "key": {
+                        "enum": [
+                          "tab",
+                          "shift+tab",
+                          "left",
+                          "right",
+                          "up",
+                          "down",
+                          "home",
+                          "end",
+                          "escape",
+                          "ctrl+a",
+                          "ctrl+z",
+                          "ctrl+y",
+                          "ctrl+s"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "operation"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "window"
+                      },
+                      "operation": {
+                        "enum": ["maximize", "minimize", "restore", "switch"]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "operation", "width", "height"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "window"
+                      },
+                      "operation": {
+                        "const": "resize"
+                      },
+                      "width": {
+                        "type": "integer",
+                        "minimum": 200,
+                        "maximum": 2048
+                      },
+                      "height": {
+                        "type": "integer",
+                        "minimum": 200,
+                        "maximum": 2048
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "x", "y", "value"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "range"
+                      },
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999
+                      },
+                      "value": {
+                        "type": "number",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "action": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "observe"
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "snapshot_id": {
+                      "const": ""
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "snapshot_id": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            ]
           }
         }
       }
