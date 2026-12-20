@@ -25,6 +25,7 @@ function setup(options = {}) {
     allowed: () => true,
     displays: () => [display],
     context: async () => observed,
+    restore: async () => true,
     check: async () => "stable",
     confirm: async () => true,
     dispatch: async (...a) => {
@@ -175,12 +176,13 @@ test("snapshot only permits its exact frame, not a later frame", async () => {
   );
   assert.equal(calls.length, 0);
 });
-test("frame age includes time before observation and after approval", async () => {
+test("a proposal for a frame past its age limit is refused before approval", async () => {
   let now = 0;
+  let asked = false;
   const { control, calls } = setup({
     now: () => now,
     confirm: async () => {
-      now = 15001;
+      asked = true;
       return true;
     },
   });
@@ -188,9 +190,108 @@ test("frame age includes time before observation and after approval", async () =
   now = 10000;
   const r = await control.invoke("t1", "f1", "", { kind: "observe" }, sig);
   assert.ok(r.snapshot_id);
+  now = 15001;
+  assert.equal(
+    (await control.invoke("t1", "f1", r.snapshot_id, { kind: "click", x: 20, y: 20 }, sig)).ok,
+    false,
+  );
+  assert.equal(asked, false);
+  assert.equal(calls.length, 0);
+});
+test("the wait for approval does not use up the frame budget", async () => {
+  let now = 0;
+  const { control, calls } = setup({
+    now: () => now,
+    confirm: async () => {
+      now = 24000;
+      return true;
+    },
+  });
+  const sig = controller();
+  now = 10000;
+  const r = await control.invoke("t1", "f1", "", { kind: "observe" }, sig);
+  const result = await control.invoke(
+    "t1",
+    "f1",
+    r.snapshot_id,
+    { kind: "click", x: 20, y: 20 },
+    sig,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+});
+test("steps after approval have their own age limit", async () => {
+  let now = 0;
+  const { control, calls } = setup({
+    now: () => now,
+    confirm: async () => {
+      now = 5000;
+      return true;
+    },
+    restore: async () => {
+      now = 20001;
+      return true;
+    },
+  });
+  const sig = controller();
+  const r = await control.invoke("t1", "f1", "", { kind: "observe" }, sig);
   assert.equal(
     (await control.invoke("t1", "f1", r.snapshot_id, { kind: "click", x: 20, y: 20 }, sig)).ok,
     false,
   );
   assert.equal(calls.length, 0);
+});
+test("approval that cannot hand the foreground back never dispatches", async () => {
+  const restored = [];
+  const { control, calls } = setup({
+    restore: async (target) => {
+      restored.push(target.windowId);
+      return false;
+    },
+  });
+  const sig = controller();
+  const r = await control.invoke("t1", "f1", "", { kind: "observe" }, sig);
+  assert.equal(
+    (await control.invoke("t1", "f1", r.snapshot_id, { kind: "click", x: 20, y: 20 }, sig)).ok,
+    false,
+  );
+  assert.deepEqual(restored, ["21"]);
+  assert.equal(calls.length, 0);
+});
+test("a dispatch stopped part way says it may already have taken effect", async () => {
+  let control;
+  ({ control } = setup({
+    dispatch: async () => {
+      control.clear();
+      return true;
+    },
+  }));
+  const sig = controller();
+  const r = await control.invoke("t1", "f1", "", { kind: "observe" }, sig);
+  const result = await control.invoke(
+    "t1",
+    "f1",
+    r.snapshot_id,
+    { kind: "click", x: 20, y: 20 },
+    sig,
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /may already have taken effect/);
+});
+test("the native host restores only the observed window", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ps = readFileSync(new URL("../main/actions/desktop-control.ps1", import.meta.url), "utf8");
+  assert.match(ps, /\$req\.kind -ceq 'focus'/);
+  assert.match(ps, /SetForegroundWindow\(\$want\)/);
+});
+test("dispatch gets a Stop signal apart from its deadline", async () => {
+  const { control, calls } = setup();
+  const sig = controller();
+  const r = await control.invoke("t1", "f1", "", { kind: "observe" }, sig);
+  await control.invoke("t1", "f1", r.snapshot_id, { kind: "click", x: 20, y: 20 }, sig);
+  const [, , , deadline, , stop] = calls[0];
+  assert.notEqual(stop, deadline);
+  assert.equal(stop.aborted, false);
+  control.clear();
+  assert.equal(stop.aborted, true);
 });

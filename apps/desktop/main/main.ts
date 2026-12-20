@@ -86,6 +86,7 @@ import {
   DesktopControl,
   windowsDesktopContext,
   windowsDesktopCheck,
+  windowsDesktopFocus,
   windowsDesktopDispatch,
 } from "./actions/desktop-control";
 import { PointerOverlay } from "./overlay/pointer-overlay";
@@ -916,6 +917,7 @@ function createBridge(
             !screenActions?.isBusy,
           displays: frameDisplays,
           context: windowsDesktopContext,
+          restore: windowsDesktopFocus,
           check: windowsDesktopCheck,
           dispatch: windowsDesktopDispatch,
           confirm: async (target, action, points, signal, proof) => {
