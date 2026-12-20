@@ -57,9 +57,9 @@ function diagnose() {
     ["as BitBot runs it", powershellArgs(reader), powershellEnv()],
     ["with the inherited environment", powershellArgs(reader), process.env],
     [
-      "without -NonInteractive",
-      powershellArgs(reader).filter((a) => a !== "-NonInteractive"),
-      powershellEnv(),
+      "with BitBot's environment and the inherited PATH",
+      powershellArgs(reader),
+      { ...powershellEnv(), Path: process.env.Path ?? process.env.PATH },
     ],
   ];
   for (const [label, args, env] of variants) {

@@ -7,7 +7,7 @@ type Env = Record<string, string | undefined>;
  * load its own modules. Everything else, provider keys and PATH included,
  * stays out of the helper.
  */
-const KEEP = [
+export const KEEP = [
   "SystemDrive",
   "TEMP",
   "TMP",
@@ -17,6 +17,21 @@ const KEEP = [
   "ProgramData",
   "ProgramFiles",
   "ProgramFiles(x86)",
+  "ProgramW6432",
+  "CommonProgramFiles",
+  "CommonProgramFiles(x86)",
+  "CommonProgramW6432",
+  "ALLUSERSPROFILE",
+  "PUBLIC",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "COMPUTERNAME",
+  "USERNAME",
+  "USERDOMAIN",
+  "OS",
+  "ComSpec",
+  "PATHEXT",
+  "NUMBER_OF_PROCESSORS",
   "PROCESSOR_ARCHITECTURE",
 ] as const;
 
@@ -46,6 +61,14 @@ export function powershellEnv(source: Env = process.env): Record<string, string>
     const value = source[name];
     if (value) env[name] = value;
   }
+  // A fixed system PATH, never the inherited one: without one, Windows
+  // PowerShell took about 19 s to start on GitHub's Windows runner.
+  env.Path = [
+    path.win32.join(root, "System32"),
+    root,
+    path.win32.join(root, "System32", "Wbem"),
+    path.win32.join(root, "System32", "WindowsPowerShell", "v1.0"),
+  ].join(";");
   env.PSModulePath = path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "Modules");
   return env;
 }

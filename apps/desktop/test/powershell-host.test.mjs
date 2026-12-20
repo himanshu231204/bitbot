@@ -43,6 +43,7 @@ test("the helper environment keeps only standard Windows locations", () => {
     ProgramFiles: "C:\\Program Files",
     "ProgramFiles(x86)": "C:\\Program Files (x86)",
     PROCESSOR_ARCHITECTURE: "AMD64",
+    Path: "C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
     PSModulePath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
   });
 });
@@ -56,9 +57,25 @@ test("no provider key or inherited module path reaches a helper", () => {
   assert.equal(values.includes("C:\\evil"), false);
 });
 
+test("standard identity and location variables pass, nothing else does", () => {
+  const env = powershellEnv({
+    SystemRoot: "C:\\Windows",
+    COMPUTERNAME: "PC",
+    USERNAME: "a",
+    ComSpec: "C:\\Windows\\system32\\cmd.exe",
+    OPENAI_API_KEY: "secret",
+    HTTPS_PROXY: "http://proxy",
+  });
+  assert.equal(env.COMPUTERNAME, "PC");
+  assert.equal(env.USERNAME, "a");
+  assert.equal(env.ComSpec, "C:\\Windows\\system32\\cmd.exe");
+  assert.equal("OPENAI_API_KEY" in env, false);
+  assert.equal("HTTPS_PROXY" in env, false);
+});
+
 test("missing variables are left out, not passed as undefined", () => {
   const env = powershellEnv({ SystemRoot: "C:\\Windows" });
-  assert.deepEqual(Object.keys(env).sort(), ["PSModulePath", "SystemRoot", "WINDIR"]);
+  assert.deepEqual(Object.keys(env).sort(), ["PSModulePath", "Path", "SystemRoot", "WINDIR"]);
 });
 
 test("the executable is the inbox Windows PowerShell under SystemRoot only", () => {
