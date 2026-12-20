@@ -278,14 +278,20 @@ test("a dispatch stopped part way says it may already have taken effect", async 
   assert.equal(result.ok, false);
   assert.match(result.detail, /may already have taken effect/);
 });
-test("the native host restores only the observed window and is not killed once dispatching", async () => {
+test("the native host restores only the observed window", async () => {
   const { readFileSync } = await import("node:fs");
   const ps = readFileSync(new URL("../main/actions/desktop-control.ps1", import.meta.url), "utf8");
   assert.match(ps, /\$req\.kind -ceq 'focus'/);
   assert.match(ps, /SetForegroundWindow\(\$want\)/);
-  const ts = readFileSync(new URL("../main/actions/desktop-control.ts", import.meta.url), "utf8");
-  assert.match(
-    ts,
-    /kind: "native", target, action, points, proof \},\s*new AbortController\(\)\.signal/,
-  );
+});
+test("dispatch gets a Stop signal apart from its deadline", async () => {
+  const { control, calls } = setup();
+  const sig = controller();
+  const r = await control.invoke("t1", "f1", "", { kind: "observe" }, sig);
+  await control.invoke("t1", "f1", r.snapshot_id, { kind: "click", x: 20, y: 20 }, sig);
+  const [, , , deadline, , stop] = calls[0];
+  assert.notEqual(stop, deadline);
+  assert.equal(stop.aborted, false);
+  control.clear();
+  assert.equal(stop.aborted, true);
 });

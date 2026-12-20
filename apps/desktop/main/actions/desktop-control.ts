@@ -168,12 +168,14 @@ export class DesktopControl {
         signal: AbortSignal,
         proof: string,
       ) => Promise<boolean>;
+      /** `signal` adds the dispatch deadline to `stop`; a started host is killed only on `stop`. */
       dispatch: (
         target: Foreground,
         action: DesktopAction,
         points: Point[],
         signal: AbortSignal,
         proof: string,
+        stop: AbortSignal,
       ) => Promise<boolean>;
       now?: () => number;
     },
@@ -288,7 +290,14 @@ export class DesktopControl {
       const remaining = maxAge - (this.now() - approvedAt);
       if (remaining <= 0) return refused();
       const dispatchSignal = AbortSignal.any([scoped, AbortSignal.timeout(Math.ceil(remaining))]);
-      const accepted = await this.deps.dispatch(target, action, points, dispatchSignal, proof);
+      const accepted = await this.deps.dispatch(
+        target,
+        action,
+        points,
+        dispatchSignal,
+        proof,
+        scoped,
+      );
       return accepted && live() && !dispatchSignal.aborted
         ? {
             ok: true,
@@ -389,6 +398,7 @@ export async function windowsDesktopDispatch(
   points: Point[],
   signal: AbortSignal,
   proof: string,
+  stop: AbortSignal = signal,
 ): Promise<boolean> {
   if (
     signal.aborted ||
@@ -414,14 +424,11 @@ export async function windowsDesktopDispatch(
         (await windowsDesktopCheck(target, action, points, signal)) === proof && !signal.aborted
       );
   }
-  // The deadline and Stop apply up to here. A host that has started may already
-  // have sent input, so it is not killed part way; its own guards run last.
+  // The deadline applies up to here. A host that has started may already have
+  // sent input, so only Stop (or lost consent) kills it from now on.
   if (signal.aborted) return false;
-  const r = (await host(
-    { kind: "native", target, action, points, proof },
-    new AbortController().signal,
-  )) as {
+  const r = (await host({ kind: "native", target, action, points, proof }, stop)) as {
     ok?: boolean;
   } | null;
-  return r?.ok === true;
+  return !stop.aborted && r?.ok === true;
 }
