@@ -179,7 +179,7 @@ export class AppLauncher implements AppLauncherLike {
         windowsHide: false,
         stdio: "ignore",
         cwd: path.dirname(app.targetPath),
-        env: cleanedEnv(),
+        env: launchEnv(),
       });
     } catch {
       return { launched: false, verified: false };
@@ -204,14 +204,50 @@ function imageBaseName(image: string): string {
   return path.basename(image);
 }
 
-/** Parent environment minus provider keys and BITBOT_* variables. */
-function cleanedEnv(): Record<string, string> {
+/**
+ * Standard Windows variables an ordinary desktop app expects. Everything else
+ * in BitBot's environment (provider keys, tokens, proxy and Node settings)
+ * stays out of the apps it opens. Matched case-insensitively, as Windows does.
+ */
+const LAUNCH_ENV = new Set(
+  [
+    "ALLUSERSPROFILE",
+    "APPDATA",
+    "CommonProgramFiles",
+    "CommonProgramFiles(x86)",
+    "CommonProgramW6432",
+    "COMPUTERNAME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "Path",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL",
+    "PROCESSOR_REVISION",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "PUBLIC",
+    "SystemDrive",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "USERDOMAIN",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+  ].map((name) => name.toLowerCase()),
+);
+
+export function launchEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    if (key === "GEMINI_API_KEY" || key === "GOOGLE_API_KEY") continue;
-    if (key.startsWith("BITBOT_")) continue;
-    env[key] = value;
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && LAUNCH_ENV.has(key.toLowerCase())) env[key] = value;
   }
   return env;
 }

@@ -178,6 +178,50 @@ test("launch spawns the resolved path with empty argv, target dir cwd, detached 
   }
 });
 
+test("a launched app gets only standard Windows variables, never keys or proxy settings", async () => {
+  const saved = { ...process.env };
+  Object.assign(process.env, {
+    SystemRoot: "C:\\Windows",
+    USERPROFILE: "C:\\Users\\a",
+    APPDATA: "C:\\Users\\a\\AppData\\Roaming",
+    LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local",
+    Path: "C:\\Windows\\System32;C:\\Tools",
+    NVIDIA_API_KEY: "secret-nvidia",
+    OPENAI_API_KEY: "secret-openai",
+    AWS_SECRET_ACCESS_KEY: "secret-aws",
+    HTTPS_PROXY: "http://proxy:3128",
+    NODE_OPTIONS: "--require evil.js",
+  });
+  try {
+    const spawnCalls = [];
+    const launcher = launcherWith(
+      [app("Notepad", "C:\\Windows\\System32\\notepad.exe")],
+      spawnCalls,
+      ["notepad.exe"],
+    );
+    const { app: notepad } = await launcher.resolve("Notepad");
+    await launcher.launch(notepad);
+    const env = spawnCalls[0].options.env;
+    for (const key of [
+      "NVIDIA_API_KEY",
+      "OPENAI_API_KEY",
+      "AWS_SECRET_ACCESS_KEY",
+      "HTTPS_PROXY",
+      "NODE_OPTIONS",
+    ]) {
+      assert.equal(env[key], undefined, `${key} must not reach the app`);
+    }
+    assert.equal(env.SystemRoot, "C:\\Windows");
+    assert.equal(env.USERPROFILE, "C:\\Users\\a");
+    assert.equal(env.APPDATA, "C:\\Users\\a\\AppData\\Roaming");
+    assert.equal(env.LOCALAPPDATA, "C:\\Users\\a\\AppData\\Local");
+    assert.equal(env.Path, "C:\\Windows\\System32;C:\\Tools");
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
+});
+
 test("already-running singleton verifies with exactly one spawn", async () => {
   const spawnCalls = [];
   const launcher = launcherWith(
