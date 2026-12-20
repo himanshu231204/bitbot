@@ -33,6 +33,9 @@ export const KEEP = [
   "PATHEXT",
   "NUMBER_OF_PROCESSORS",
   "PROCESSOR_ARCHITECTURE",
+  // Where PowerShell keeps its module cache. Without it each start rebuilds
+  // the cache, which took about 19 s on GitHub's Windows runner.
+  "PSModuleAnalysisCachePath",
 ] as const;
 
 function systemRootOf(source: Env): string | null {

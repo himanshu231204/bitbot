@@ -62,12 +62,14 @@ test("standard identity and location variables pass, nothing else does", () => {
     SystemRoot: "C:\\Windows",
     COMPUTERNAME: "PC",
     USERNAME: "a",
+    PSModuleAnalysisCachePath: "C:\\cache\\ModuleAnalysisCache",
     ComSpec: "C:\\Windows\\system32\\cmd.exe",
     OPENAI_API_KEY: "secret",
     HTTPS_PROXY: "http://proxy",
   });
   assert.equal(env.COMPUTERNAME, "PC");
   assert.equal(env.USERNAME, "a");
+  assert.equal(env.PSModuleAnalysisCachePath, "C:\\cache\\ModuleAnalysisCache");
   assert.equal(env.ComSpec, "C:\\Windows\\system32\\cmd.exe");
   assert.equal("OPENAI_API_KEY" in env, false);
   assert.equal("HTTPS_PROXY" in env, false);

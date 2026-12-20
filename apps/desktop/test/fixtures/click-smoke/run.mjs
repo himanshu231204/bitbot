@@ -50,65 +50,16 @@ function diagnose() {
   const front = `Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;using System.Text;public static class F{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);}'; $h=[F]::GetForegroundWindow(); $b=New-Object System.Text.StringBuilder 256; [void][F]::GetWindowText($h,$b,256); [uint32]$p=0; [void][F]::GetWindowThreadProcessId($h,[ref]$p); "front=$h title=$($b.ToString()) pid=$p"; Get-Process powershell -ErrorAction SilentlyContinue | ForEach-Object { "ps $($_.Id) $($_.MainWindowTitle)" }`;
   log(`foreground: ${run(["-NoLogo", "-NoProfile", "-Command", front])}`);
   // The reader exactly as BitBot starts it: fixed arguments, minimal environment.
-  // The reader as BitBot starts it, then one change at a time, to see which
-  // part of the launch makes it fail.
-  const reader = path.join(dist, "uia-snapshot.ps1");
-  const variants = [
-    ["as BitBot runs it", powershellArgs(reader), powershellEnv()],
-    ["with the inherited environment", powershellArgs(reader), process.env],
-    [
-      "with BitBot's environment and the inherited PATH",
-      powershellArgs(reader),
-      { ...powershellEnv(), Path: process.env.Path ?? process.env.PATH },
-    ],
-  ];
-  for (const [label, args, env] of variants) {
-    const started = Date.now();
-    const r = spawnSync(powershell(), args, { encoding: "utf8", timeout: 6000, env, input: "" });
-    log(
-      `reader ${label}: ${Date.now() - started} ms status=${r.status} signal=${r.signal} error=${r.error?.code ?? ""} stdout=${(r.stdout ?? "").slice(0, 300)} stderr=${(r.stderr ?? "").slice(0, 600)}`,
-    );
-  }
-  // Which inherited variables does PowerShell need? Start from BitBot's
-  // environment plus every inherited variable it leaves out, then drop each
-  // extra that is not needed to stay fast. What is left is the minimal set.
-  const base = powershellEnv();
-  const fast = (env) => {
-    const started = Date.now();
-    const r = spawnSync(powershell(), powershellArgs(reader), {
-      encoding: "utf8",
-      timeout: 4000,
-      env,
-      input: "",
-    });
-    return r.status === 0 && Date.now() - started < 3000;
-  };
-  const lower = new Set(Object.keys(base).map((k) => k.toLowerCase()));
-  let extra = Object.keys(process.env).filter((k) => !lower.has(k.toLowerCase()));
-  const withExtra = (names) => {
-    const env = { ...base };
-    for (const n of names) env[n] = process.env[n];
-    return env;
-  };
-  if (!fast(withExtra(extra))) {
-    log(`BitBot's environment plus every inherited variable is still slow`);
-  } else {
-    for (const name of [...extra]) {
-      const without = extra.filter((n) => n !== name);
-      if (fast(withExtra(without))) extra = without;
-    }
-    log(`variables PowerShell needs beyond BitBot's: ${extra.join(", ") || "none"}`);
-  }
-  const pinned = { ...process.env, PSModulePath: powershellEnv().PSModulePath };
+  // The reader exactly as BitBot starts it.
   const started = Date.now();
-  const p = spawnSync(powershell(), powershellArgs(reader), {
+  const r = spawnSync(powershell(), powershellArgs(path.join(dist, "uia-snapshot.ps1")), {
     encoding: "utf8",
     timeout: 20_000,
-    env: pinned,
+    env: powershellEnv(),
     input: "",
   });
   log(
-    `reader with the inherited environment and BitBot's PSModulePath: ${Date.now() - started} ms status=${p.status}`,
+    `reader as BitBot runs it: ${Date.now() - started} ms status=${r.status} error=${r.error?.code ?? ""} stdout=${(r.stdout ?? "").slice(0, 300)} stderr=${(r.stderr ?? "").slice(0, 600)}`,
   );
   log(
     `policy: ${run(["-NoLogo", "-NoProfile", "-Command", "Get-ExecutionPolicy -List | Out-String"])}`,

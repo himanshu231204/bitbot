@@ -145,7 +145,7 @@ if (process.platform === "win32") {
   const clickRunner = fileURLToPath(new URL("./fixtures/click-smoke/run.mjs", import.meta.url));
   const click = spawnSync(process.execPath, [clickRunner], {
     encoding: "utf8",
-    timeout: 400_000,
+    timeout: 120_000,
   });
   const clickLine = (click.stdout ?? "")
     .split(/\r?\n/)
