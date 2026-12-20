@@ -114,6 +114,8 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 
 ## Repository layout
 
+See [docs/repository-layout.md](docs/repository-layout.md) for the full tree and where new code goes.
+
 | Path | Start here for |
 | --- | --- |
 | [apps/desktop](./apps/desktop/README.md) | Electron UI, trusted controller and Windows packaging |

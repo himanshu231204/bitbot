@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Documented the repository layout and where new code goes ([docs/repository-layout.md](docs/repository-layout.md)).
 - Stop BitBot from any app while a task runs or its answer is still being spoken (#98). `Ctrl+Alt+Shift+X` is a global shortcut, and on Windows two Escape presses within a second, in any app, also stop. Both use the bar's Stop path, so speech, drawings and pending screen actions stop the same way. The shortcut and the Escape watch exist only while a task runs and until its queued speech has played. The Escape watch (`escape-watch.ps1`) is a low-level keyboard hook that reports only physical Escape presses, ignores injected input and passes every key on unchanged. Windows hardware verification is pending.
 - Compact floating BitBot voice bar (#81 UI slice): original bundled mascot, separate mic/screen indicators, Start/End, Mute, Pause and Stop remain visible; expand for typing, transcript, memory, key setup and canvas. Fixed bounded view sizing and Ctrl+Shift+Space reveal/focus (idle-only shortcut hiding). Live pointer and Windows hardware acceptance remain pending.
 - Gemini Live can propose verified clicks on Windows controls from a `read_screen` snapshot with `BITBOT_DESKTOP_ACTIONS=1`, active screen sharing and explicit click consent for the session.
