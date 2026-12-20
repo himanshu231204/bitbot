@@ -156,6 +156,36 @@ class DesktopInputTests(unittest.TestCase):
             tool_args._desktop_input({"input": {"kind": "press_key", "key": "Tab"}}, "f")
 
 
+class BrowserToolTests(unittest.TestCase):
+    def test_browser_contract_and_validation(self):
+        for name, args in (
+            ("browser_navigate", {"url": "https://example.com/"}),
+            ("browser_read_page", {}),
+            ("browser_action", {"snapshot_id": "s-1", "action": {"kind": "click", "ref": "e1"}}),
+        ):
+            kind, build = _TOOLS[name]
+            self.assertEqual(kind, name)
+            payload = build(args, None)
+            self.assertEqual(
+                list(
+                    VALIDATOR.iter_errors(protocol.make(kind, "t-1", {"call_id": "c", **payload}))
+                ),
+                [],
+            )
+        _, build = _TOOLS["browser_navigate"]
+        for url in (
+            "file:///tmp/test",
+            "javascript:alert(1)",
+            "https://user:pass@example.com/",
+            "https://",
+            "https://example.com/\n",
+        ):
+            with self.subTest(url=url), self.assertRaises(_BadArguments):
+                build({"url": url}, None)
+        with self.assertRaises(_BadArguments):
+            _TOOLS["browser_read_page"][1]({"script": "anything"}, None)
+
+
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
     def assert_all_valid(self, harness: Harness) -> None:
         for message in harness.out:

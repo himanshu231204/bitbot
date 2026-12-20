@@ -69,6 +69,7 @@ import { askActions } from "./actions/actions-consent";
 import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./actions/app-launcher";
 import { FileEditor } from "./actions/file-editor";
 import { ScreenTools } from "./actions/screen-tools";
+import { BrowserTools, launchBrowser } from "./actions/browser-tools";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./capture/desktop-capture";
 import { DesktopDrawing } from "./overlay/desktop-drawing";
 import { DesktopOverlay } from "./overlay/desktop-overlay";
@@ -680,6 +681,7 @@ function createBridge(
   memory: MemoryService,
   limitUsd: number | null,
   screenTools: ScreenToolsHandler,
+  closeBrowser: () => void,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -756,6 +758,7 @@ function createBridge(
     setScreenState(nextState);
   };
   const closeMedia = () => {
+    closeBrowser();
     mic.disconnect();
     flushSpeech();
     screenActions?.cancel();
@@ -775,6 +778,7 @@ function createBridge(
     if (paused) {
       if (getScreenState() === "off") return;
       setScreenPausedFlag(true);
+      closeBrowser();
       // A read or click already under way stops, and no earlier read can be used.
       screenActions?.cancel();
       stopDesktopCapture("paused");
@@ -995,6 +999,7 @@ function registerIpc(
   // The actions grant (#31) lasts for one session and is never saved.
   let actionsConsent = false;
   let clickConsent = false;
+  let browserConsent = false;
   let workspaceRoot: string | null = null;
   let screenPaused = false;
   const shareTarget = screenShareTarget();
@@ -1025,8 +1030,29 @@ function registerIpc(
     launcher,
     editor,
   });
+  const browserTools = new BrowserTools({
+    allowed: () => browserConsent && screenStatus.state === "active" && !screenPaused,
+    launch: launchBrowser,
+    confirm: async (action, signal, description) => {
+      const closeOn = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+      const { response } = await dialog.showMessageBox(bar, {
+        type: "question",
+        message: "Allow this browser action?",
+        detail: description + "\n" + JSON.stringify(action),
+        buttons: ["Cancel", "Allow once"],
+        defaultId: 0,
+        cancelId: 0,
+        signal: closeOn,
+      });
+      return response === 1 && !closeOn.aborted && !bar.isDestroyed();
+    },
+  });
   const screenToolsHandler: ScreenToolsHandler = (req) => {
     const p = req.payload;
+    if (req.type === "browser_navigate") return browserTools.navigate(p.url, req.signal);
+    if (req.type === "browser_read_page") return browserTools.read(req.signal);
+    if (req.type === "browser_action")
+      return browserTools.action(p.action, req.signal, p.snapshot_id);
     if (req.type === "open_app") {
       return screenTools.openApp(
         typeof p.app === "string" ? p.app : "",
@@ -1135,6 +1161,9 @@ function registerIpc(
         memory,
         limitUsd,
         screenToolsHandler,
+        () => {
+          void browserTools.close();
+        },
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
@@ -1162,6 +1191,17 @@ function registerIpc(
       answer.screen &&
       grant.actionsConsent &&
       (await confirm(desktopClickPrompt()));
+    if (bar.isDestroyed()) return;
+    browserConsent =
+      process.env.BITBOT_BROWSER_TOOLS === "1" &&
+      answer.screen &&
+      grant.actionsConsent &&
+      (await confirm({
+        message: "Allow BitBot's separate browser for this session?",
+        detail:
+          "BitBot may navigate to web pages, read visible page content and propose clicks, text entry, scrolling and tab actions in a new isolated browser. Each interactive action requires approval. Your personal browser profile is not connected.",
+        buttons: ["Keep browser tools off", "Allow isolated browser"],
+      }));
     if (bar.isDestroyed()) return;
     actionsConsent = grant.actionsConsent;
     workspaceRoot = grant.workspaceRoot;
@@ -1214,6 +1254,8 @@ function registerIpc(
     if (!fromBar(event)) return;
     actionsConsent = false;
     clickConsent = false;
+    browserConsent = false;
+    void browserTools.close();
     workspaceRoot = null;
     await handle?.bridge.shutdown();
   });
