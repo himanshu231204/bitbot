@@ -373,3 +373,114 @@ test("openApp refuses beyond the per-session launch cap", async () => {
   assert.match(refused.detail, /cap|limit|session/);
   assert.equal(launcher.calls.launch, 10);
 });
+
+// ---- editFile busy guard (#31 Stage 3) ----
+
+function busyEditor(result) {
+  const calls = [];
+  let holdRelease;
+  const hold = new Promise((r) => {
+    holdRelease = r;
+  });
+  let startRelease;
+  const started = new Promise((r) => {
+    startRelease = r;
+  });
+  const editor = {
+    calls,
+    editFile: async (relPath, content) => {
+      calls.push({ relPath, content });
+      startRelease();
+      await hold;
+      return result;
+    },
+  };
+  return { editor, release: holdRelease, started };
+}
+
+test("editFile refuses while another action is in flight, then the first completes", async () => {
+  const { editor, release, started } = busyEditor({ ok: true, detail: "5 bytes, 1 lines" });
+  const tools = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    canRead: () => true,
+    canActions: () => true,
+    editor,
+  });
+  const first = tools.editFile("notes.txt", "hello", () => true);
+  await started; // first editFile is awaiting confirmation: busy = true
+  const second = tools.editFile("notes.txt", "world", () => true);
+  const r2 = await second;
+  assert.equal(r2.ok, false);
+  assert.match(r2.detail, /busy/i);
+  assert.equal(editor.calls.length, 1, "the second call never reached the editor");
+  release();
+  const r1 = await first;
+  assert.equal(r1.ok, true);
+  assert.equal(editor.calls.length, 1);
+});
+
+test("openApp refuses busy while editFile is in flight", async () => {
+  const { editor, release, started } = busyEditor({ ok: true, detail: "5 bytes, 1 lines" });
+  const launcher = fakeLauncher(
+    { kind: "one", app: { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" } },
+    true,
+  );
+  const tools = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    canRead: () => true,
+    canActions: () => true,
+    launcher,
+    editor,
+  });
+  const first = tools.editFile("notes.txt", "hello", () => true);
+  await started;
+  const refused = await tools.openApp("Notepad");
+  assert.equal(refused.ok, false);
+  assert.match(refused.detail, /busy/i);
+  assert.equal(launcher.calls.launch, 0, "no launch while an edit is pending");
+  release();
+  await first;
+});
+
+test("editFile refuses busy while openApp is in flight", async () => {
+  const { editor, release, started } = busyEditor({ ok: true, detail: "5 bytes, 1 lines" });
+  const launcher = fakeLauncher(
+    { kind: "one", app: { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" } },
+    true,
+  );
+  let launchHoldRelease;
+  const launchHold = new Promise((r) => {
+    launchHoldRelease = r;
+  });
+  let resolveStartRelease;
+  const resolveStarted = new Promise((r) => {
+    resolveStartRelease = r;
+  });
+  const holdLauncher = {
+    ...launcher,
+    resolve: async (name) => {
+      resolveStartRelease();
+      return launcher.resolve(name);
+    },
+    launch: async (app) => {
+      launcher.calls.launch++;
+      await launchHold;
+      return { verified: true };
+    },
+  };
+  const tools = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    canRead: () => true,
+    canActions: () => true,
+    launcher: holdLauncher,
+    editor,
+  });
+  const first = tools.openApp("Notepad");
+  await resolveStarted; // openApp has resolved and is launching: busy = true
+  const refused = await tools.editFile("notes.txt", "hello", () => true);
+  assert.equal(refused.ok, false);
+  assert.match(refused.detail, /busy/i);
+  launchHoldRelease();
+  const r1 = await first;
+  assert.equal(r1.ok, true);
+});

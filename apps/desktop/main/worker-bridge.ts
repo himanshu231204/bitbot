@@ -72,9 +72,11 @@ export interface BridgeEvents {
 /** A screen-tool proposal from the worker, validated against the active task. */
 export interface ScreenToolRequest {
   taskId: string;
-  type: "read_screen" | "show_annotation" | "clear_annotations" | "open_app";
+  type: "read_screen" | "show_annotation" | "clear_annotations" | "open_app" | "edit_file";
   payload: Record<string, unknown>;
   signal: AbortSignal;
+  /** True while this request's task is still the bridge's active task. */
+  isCurrentTask: () => boolean;
 }
 
 export type { ScreenToolResult };
@@ -538,6 +540,7 @@ export class WorkerBridge {
         type: type as ScreenToolRequest["type"],
         payload: p,
         signal,
+        isCurrentTask: () => this.active === taskId,
       });
     } catch {
       result = this.screenRefusal(type);

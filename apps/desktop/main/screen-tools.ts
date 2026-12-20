@@ -12,6 +12,7 @@ import type { OverlayLike } from "./overlay";
 import type { TimingLog } from "./timing-log";
 import { MAX_CONTROLS, type UiaReader } from "./ui-automation";
 import type { AppLauncherLike } from "./app-launcher";
+import type { FileEditor } from "./file-editor";
 
 export interface ScreenToolResult {
   ok: boolean;
@@ -34,9 +35,15 @@ const OPEN_VERIFIED = (name: string) => `opened ${name} and verified it is in fr
 const OPEN_UNVERIFIED = (name: string) => `opened ${name} but could not verify it is in front`;
 const MAX_LABEL = 80;
 const OPEN_APP_CAP = 10;
+const EDIT_NOT_ALLOWED = "BitBot is not allowed to edit files in this session.";
+const EDIT_NO_EDITOR = "BitBot cannot edit files in this session.";
+const EDIT_BUSY =
+  "Busy right now: an action is already in progress, so wait for it to finish, then try again.";
 
 export class ScreenTools {
   private launchCount = 0;
+  /** One action at a time: true while openApp or editFile is in flight. */
+  private busy = false;
 
   constructor(
     private readonly deps: {
@@ -47,6 +54,7 @@ export class ScreenTools {
       now?: () => number;
       canActions?: () => boolean;
       launcher?: AppLauncherLike;
+      editor?: FileEditor;
     },
   ) {}
 
@@ -157,18 +165,47 @@ export class ScreenTools {
    */
   async openApp(appName: string): Promise<ScreenToolResult> {
     if (!this.deps.canActions?.()) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
+    if (this.busy) return { ok: false, detail: EDIT_BUSY };
     const launcher = this.deps.launcher;
     if (!launcher) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
-    const resolution = await launcher.resolve(appName);
-    if (resolution.kind !== "one") {
-      if (resolution.kind === "none") return { ok: false, detail: APP_NOT_FOUND(appName) };
-      return { ok: false, detail: APP_AMBIGUOUS(appName) };
+    this.busy = true;
+    try {
+      const resolution = await launcher.resolve(appName);
+      if (resolution.kind !== "one") {
+        if (resolution.kind === "none") return { ok: false, detail: APP_NOT_FOUND(appName) };
+        return { ok: false, detail: APP_AMBIGUOUS(appName) };
+      }
+      if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
+      const { verified } = await launcher.launch(resolution.app);
+      this.launchCount++;
+      if (verified) return { ok: true, detail: OPEN_VERIFIED(resolution.app.name) };
+      return { ok: true, detail: OPEN_UNVERIFIED(resolution.app.name) };
+    } finally {
+      this.busy = false;
     }
-    if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
-    const { verified } = await launcher.launch(resolution.app);
-    this.launchCount++;
-    if (verified) return { ok: true, detail: OPEN_VERIFIED(resolution.app.name) };
-    return { ok: true, detail: OPEN_UNVERIFIED(resolution.app.name) };
+  }
+
+  /**
+   * Edit one workspace file under the actions consent. While any action
+   * (`openApp`/`editFile`) is in flight, further calls return `ok:false`
+   * "busy" immediately; the guard is released in `finally` so the first
+   * action still completes.
+   */
+  async editFile(
+    relPath: string,
+    content: string,
+    isCurrentTask: () => boolean,
+  ): Promise<ScreenToolResult> {
+    if (!this.deps.canActions?.()) return { ok: false, detail: EDIT_NOT_ALLOWED };
+    const editor = this.deps.editor;
+    if (!editor) return { ok: false, detail: EDIT_NO_EDITOR };
+    if (this.busy) return { ok: false, detail: EDIT_BUSY };
+    this.busy = true;
+    try {
+      return await editor.editFile(relPath, content, isCurrentTask);
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** Reset the per-session action launch budget; main calls this when a session begins. */

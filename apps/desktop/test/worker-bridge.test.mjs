@@ -409,6 +409,22 @@ test("an injected screenTools handler answers read_screen: ok, detail and snapsh
   await bridge.shutdown();
 });
 
+test("the screenTools handler receives an isCurrentTask closure tracking the active task", async () => {
+  const requests = [];
+  const handler = async (req) => {
+    requests.push(req);
+    return { ok: true, detail: '{"elements":[],"truncated":false}', snapshotId: "snap-9" };
+  };
+  const { bridge, until } = await started("screen-read", { screenTools: handler });
+  bridge.sendText("what is on screen");
+  await until(() => requests.length === 1);
+  assert.equal(typeof requests[0].isCurrentTask, "function");
+  assert.equal(requests[0].isCurrentTask(), true, "isCurrentTask is true while the task is active");
+  bridge.stopTask();
+  assert.equal(requests[0].isCurrentTask(), false, "isCurrentTask is false after Stop");
+  await bridge.shutdown();
+});
+
 test("Stop aborts the in-flight screenTools signal and no late result is written", async () => {
   let seenSignal = null;
   let aborted = false;

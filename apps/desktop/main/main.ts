@@ -48,6 +48,7 @@ import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
 import { Overlay } from "./overlay";
 import { ScreenTools } from "./screen-tools";
+import { FileEditor } from "./file-editor";
 import { UiaReader, appShortcutsScriptPath, foregroundProcessScriptPath } from "./ui-automation";
 import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./app-launcher";
 import {
@@ -453,7 +454,12 @@ const BUILTIN_APPS: InstalledApp[] = [
   { name: "Paint", targetPath: path.join(sys32, "mspaint.exe") },
   { name: "Explorer", targetPath: path.join(sys32, "explorer.exe") },
   { name: "VS Code", targetPath: path.join("C:\\Program Files\\Microsoft VS Code\\Code.exe") },
-  { name: "Brave", targetPath: path.join("C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe") },
+  {
+    name: "Brave",
+    targetPath: path.join(
+      "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+    ),
+  },
 ].filter((app) => existsSync(app.targetPath));
 
 async function listInstalledApps(): Promise<InstalledApp[]> {
@@ -465,6 +471,28 @@ async function listInstalledApps(): Promise<InstalledApp[]> {
 async function foregroundImageName(): Promise<string | null> {
   const output = await runHostText(foregroundProcessScriptPath());
   return typeof output === "string" && output.trim() !== "" ? output : null;
+}
+
+/**
+ * Native confirmation for an `edit_file` proposal: names the file (basename
+ * only) and the size of the change. `["Discard", "Apply edits"]`, default
+ * Discard (button index 0). Returns true only on "Apply edits".
+ */
+async function confirmEditFile(
+  bar: BrowserWindow,
+  summary: { basename: string; oldLines: number; newLines: number },
+): Promise<boolean> {
+  const { response } = await dialog.showMessageBox(bar, {
+    type: "question",
+    message: `Edit "${summary.basename}"?`,
+    detail:
+      `Old: ${summary.oldLines} line(s), new: ${summary.newLines} line(s).` +
+      ` Apply edits to write the replacement, or Discard to leave the file untouched.`,
+    buttons: ["Discard", "Apply edits"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return response === 1;
 }
 
 interface BridgeHandle {
@@ -826,6 +854,11 @@ function registerIpc(
     foregroundImage: foregroundImageName,
     timeoutMs: 5000,
   });
+  const editor = new FileEditor({
+    workspaceRoot: () => workspaceRoot,
+    confirm: (summary) => confirmEditFile(bar, summary),
+    isCurrentTask: () => handle?.bridge.activeTask !== null,
+  });
   const screenTools = new ScreenTools({
     reader: new UiaReader(),
     overlay,
@@ -837,6 +870,7 @@ function registerIpc(
       (handle?.bridge.state === "listening" || handle?.bridge.state === "working"),
     canActions: () => actionsConsent,
     launcher,
+    editor,
   });
   const screenToolsHandler: ScreenToolsHandler = (req) => {
     if (req.type === "read_screen") return screenTools.readScreen(req.signal);
@@ -844,6 +878,14 @@ function registerIpc(
     if (req.type === "open_app") {
       const p = req.payload;
       return screenTools.openApp(typeof p.app === "string" ? p.app : "");
+    }
+    if (req.type === "edit_file") {
+      const p = req.payload;
+      return screenTools.editFile(
+        typeof p.path === "string" ? p.path : "",
+        typeof p.content === "string" ? p.content : "",
+        req.isCurrentTask,
+      );
     }
     // Non-strings become "" here and are refused by showAnnotation's own checks.
     const p = req.payload;
