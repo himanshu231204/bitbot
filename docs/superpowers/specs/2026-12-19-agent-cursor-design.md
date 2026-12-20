@@ -1,6 +1,6 @@
 # BitBot agent cursor (look and move)
 
-Status: approved 2026-12-19. Builds on the pointer overlay foundation (#114, #117), part of #30.
+Status: approved 2026-12-19; updated 2026-12-21 to use the tag-free dark classic arrow cursor. Builds on the pointer overlay foundation (#114, #117), part of #30.
 
 ## Intent
 
@@ -42,7 +42,7 @@ The user wants BitBot's guide pointer to feel like a real cursor, the way Skydiv
 
 - **Paint command:** add `speed: "deliberate" | "balanced" | "fast"` to the show command. Main validates it and defaults to `"balanced"` if it is missing.
 - **Manager (main):** a show that supersedes a settled, visible show on the same display updates the window in place. It does not hide the window or send a clear, and it keeps opacity at 1, so the renderer may travel. Every other supersede, and every clear, abort, timeout or failure, hides the window and clears it as today.
-- **Renderer:** a new arrow glyph, roughly 12×19 DIP with a dark outline, and a pill tag reading "BitBot" just below and to the right of it. Travel follows a quadratic curve whose control point sits about 15% of the distance off the straight line, with ease-in-out. Duration scales with distance and is clamped per speed: Deliberate 350–900 ms, Balanced 200–550 ms, Fast 120–300 ms. On arrival the ring pulses once: its stroke grows and fades over about 300 ms. Reduced motion places the cursor at the target with no pulse.
+- **Renderer:** a standard dark arrow glyph (~13×21 DIP, near-black `#0b0d12` with a crisp white outer rim and soft drop shadow) with no tag beside it. Travel follows a quadratic curve whose control point sits about 15% of the distance off the straight line, with ease-in-out. Duration scales with distance and is clamped per speed: Deliberate 350–900 ms, Balanced 200–550 ms, Fast 120–300 ms. On arrival the ring pulses once: its stroke grows and fades over about 300 ms. Reduced motion places the cursor at the target with no pulse.
 - **Fresh entry:** with no visible previous cursor, it enters from 24 px down-left of the target, as today.
 
 ## Left to the builder

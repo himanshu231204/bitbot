@@ -20,10 +20,11 @@ body {
   stroke-width: 3;
 }
 #pointer-tip path {
-  fill: #6ef0b4;
-  stroke: #08110e;
-  stroke-width: 1.5;
+  fill: #0b0d12;
+  stroke: #ffffff;
+  stroke-width: 2.6;
   stroke-linejoin: round;
+  paint-order: stroke fill;
 }
 #label-bg {
   fill: #08110e;
@@ -42,29 +43,9 @@ body {
   stroke: #6ef0b4;
   stroke-width: 2;
 }
-#pointer-tag rect {
-  fill: #6ef0b4;
-  stroke: #08110e;
-  stroke-width: 1;
-}
-#pointer-tag text {
-  font:
-    700 9px system-ui,
-    sans-serif;
-  fill: #08110e;
-  text-anchor: middle;
-  dominant-baseline: middle;
-}
 @media (forced-colors: active) {
   #pointer-pulse {
     stroke: Highlight;
-  }
-  #pointer-tag rect {
-    fill: Canvas;
-    stroke: Highlight;
-  }
-  #pointer-tag text {
-    fill: CanvasText;
   }
   #pointer-ring,
   #label-bg {
@@ -74,6 +55,7 @@ body {
   #pointer-tip path {
     fill: Highlight;
     stroke: CanvasText;
+    filter: none;
   }
   #pointer-label {
     fill: CanvasText;

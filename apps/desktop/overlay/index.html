@@ -13,6 +13,11 @@
   </head>
   <body>
     <svg id="pointer-canvas" xmlns="http://www.w3.org/2000/svg" aria-label="BitBot guide">
+      <defs>
+        <filter id="pointer-shadow" x="-40%" y="-40%" width="180%" height="180%">
+          <feDropShadow dx="0" dy="1.4" stdDeviation="1.4" flood-color="#000" flood-opacity="0.4" />
+        </filter>
+      </defs>
       <g id="pointer-annotation" visibility="hidden">
         <g id="label">
           <rect id="label-bg" rx="6" />
@@ -21,11 +26,10 @@
         <rect id="pointer-ring" rx="8" />
         <rect id="pointer-pulse" rx="10" visibility="hidden" />
         <g id="pointer-tip">
-          <path d="M 0 0 L 0 17 L 4.5 13 L 7.5 19 L 10 18 L 7 12.5 L 12 12.5 Z" />
-          <g id="pointer-tag">
-            <rect x="11" y="18" width="40" height="15" rx="7.5" />
-            <text x="31" y="25.5">BitBot</text>
-          </g>
+          <path
+            filter="url(#pointer-shadow)"
+            d="M 0 0 L 0 18.2 L 4.4 14.0 L 7.5 20.6 L 9.9 19.5 L 6.8 13.0 L 12.6 13.0 Z"
+          />
         </g>
       </g>
     </svg>

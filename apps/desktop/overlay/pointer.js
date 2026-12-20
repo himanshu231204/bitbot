@@ -9,8 +9,6 @@
   const label = document.getElementById("pointer-label");
   const labelBg = document.getElementById("label-bg");
   const pulse = document.getElementById("pointer-pulse");
-  // The "BitBot" tag rides with the tip; the label keeps clear of it.
-  const tagBox = { x: 11, y: 18, width: 40, height: 15 };
   const ENTRY_MS = 180;
   const PULSE_MS = 300;
   // [min ms, max ms, px per ms]
@@ -157,28 +155,12 @@
           { x: clamp(target.x + 14, width - boxWidth), y: bounds.y + bounds.height + 8 },
           { x: clamp(target.x + 14, width - boxWidth), y: bounds.y - boxHeight - 8 },
         ];
-        const tag = {
-          x: target.x + tagBox.x,
-          y: target.y + tagBox.y,
-          width: tagBox.width,
-          height: tagBox.height,
-        };
-        const clearOfTag = (p) =>
-          p.x >= tag.x + tag.width ||
-          tag.x >= p.x + boxWidth ||
-          p.y >= tag.y + tag.height ||
-          tag.y >= p.y + boxHeight;
         const fits = (p) =>
           p.x >= 0 && p.y >= 0 && p.x + boxWidth <= width && p.y + boxHeight <= height;
-        candidates.push(
-          { x: bounds.x + bounds.width + 8, y: clamp(tag.y + tag.height + 4, height - boxHeight) },
-          { x: bounds.x - boxWidth - 8, y: clamp(tag.y + tag.height + 4, height - boxHeight) },
-        );
-        const position = candidates.find((p) => fits(p) && clearOfTag(p)) ??
-          candidates.find(fits) ?? {
-            x: clamp(target.x + 14, width - boxWidth),
-            y: clamp(target.y + 14, height - boxHeight),
-          };
+        const position = candidates.find(fits) ?? {
+          x: clamp(target.x + 14, width - boxWidth),
+          y: clamp(target.y + 14, height - boxHeight),
+        };
         const { x, y } = position;
         rect(labelBg, { x, y, width: boxWidth, height: boxHeight });
         label.setAttribute("x", String(x + Math.min(8, boxWidth / 2)));
