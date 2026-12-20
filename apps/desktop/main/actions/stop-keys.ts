@@ -14,6 +14,11 @@ import { unpackedScriptPath } from "./ui-automation.js";
 export const STOP_ACCELERATOR = "CommandOrControl+Alt+Shift+X";
 /** Two Escape presses this close together are a Stop. */
 export const DOUBLE_ESCAPE_MS = 1_000;
+/**
+ * The keys stay armed this long after the queued speech should have played,
+ * since playback in the renderer starts a little after main forwards a chunk.
+ */
+export const SPEECH_TAIL_MS = 500;
 
 /**
  * Starts watching for Escape presses; returns a function that stops watching.
@@ -33,6 +38,9 @@ export interface StopKeysOptions {
   escapeWatch?: EscapeWatch;
   accelerator?: string;
   now?: () => number;
+  /** Timers for the end of the speech hold; injected by tests. */
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (timer: unknown) => void;
   log?: (line: string) => void;
 }
 
@@ -41,22 +49,85 @@ export class StopKeys {
   private shortcut = false;
   private endWatch: (() => void) | null = null;
   private lastEscape: number | null = null;
+  /** A task is running. */
+  private working = false;
+  /** When the speech forwarded so far should have finished playing, or null. */
+  private speechEndsAt: number | null = null;
+  private speechTimer: unknown = null;
   private readonly accelerator: string;
   private readonly now: () => number;
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+  private readonly clearTimer: (timer: unknown) => void;
 
   constructor(private readonly options: StopKeysOptions) {
     this.accelerator = options.accelerator ?? STOP_ACCELERATOR;
     this.now = options.now ?? (() => performance.now());
+    this.setTimer =
+      options.setTimer ??
+      ((fn, ms) => {
+        const timer = setTimeout(fn, ms);
+        timer.unref?.();
+        return timer;
+      });
+    this.clearTimer =
+      options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   }
 
   get isArmed(): boolean {
     return this.armed;
   }
 
-  /** Arms the keys while a task runs and disarms them otherwise. */
+  /**
+   * Arms the keys while a task runs. When it ends they stay armed while its
+   * speech still plays, since Stop silences that too.
+   */
   setActive(active: boolean): void {
+    this.working = active;
     if (active) this.arm();
-    else this.disarm();
+    else if (!this.speechPlaying()) this.disarm();
+  }
+
+  /**
+   * Main forwarded durationMs of speech for playback. It queues behind what
+   * was forwarded before, and the keys stay armed until it has all played.
+   */
+  speaking(durationMs: number): void {
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+    const now = this.now();
+    this.speechEndsAt = Math.max(now, this.speechEndsAt ?? now) + durationMs;
+    this.arm();
+    this.scheduleSpeechEnd();
+  }
+
+  /** Queued speech was dropped (Stop, a new request, an interruption). */
+  speechFlushed(): void {
+    this.endSpeech();
+    if (!this.working) this.disarm();
+  }
+
+  private speechPlaying(): boolean {
+    return this.speechEndsAt !== null && this.now() < this.speechEndsAt + SPEECH_TAIL_MS;
+  }
+
+  private scheduleSpeechEnd(): void {
+    if (this.speechTimer !== null) this.clearTimer(this.speechTimer);
+    const wait = (this.speechEndsAt ?? this.now()) + SPEECH_TAIL_MS - this.now();
+    this.speechTimer = this.setTimer(
+      () => {
+        this.speechTimer = null;
+        // More speech may have been queued since; check again when it ends.
+        if (this.speechPlaying()) return this.scheduleSpeechEnd();
+        this.endSpeech();
+        if (!this.working) this.disarm();
+      },
+      Math.max(0, wait),
+    );
+  }
+
+  private endSpeech(): void {
+    this.speechEndsAt = null;
+    if (this.speechTimer !== null) this.clearTimer(this.speechTimer);
+    this.speechTimer = null;
   }
 
   arm(): void {
@@ -80,7 +151,10 @@ export class StopKeys {
     }
   }
 
+  /** Disarms at once, task or speech: the session is ending. */
   disarm(): void {
+    this.working = false;
+    this.endSpeech();
     if (!this.armed) return;
     this.armed = false;
     this.lastEscape = null;
