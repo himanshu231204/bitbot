@@ -14,5 +14,8 @@
   "scripts": {
     "test": "node --test \"tests/contracts/*.test.mjs\" \"tests/integrations/*.test.mjs\" \"tests/repo/*.test.mjs\"",
     "review": "node scripts/ocr-review.mjs"
+  },
+  "overrides": {
+    "node-gyp": "^13.2.0"
   }
 }
