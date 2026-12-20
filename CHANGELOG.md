@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Grouped Electron main modules by responsibility so contributors can find actions, capture, memory, overlay and worker-session code in dedicated folders.
+
 ### Added
 
 - Compact floating BitBot voice bar (#81 UI slice): original bundled mascot, separate mic/screen indicators, Start/End, Mute, Pause and Stop remain visible; expand for typing, transcript, memory, key setup and canvas. Fixed bounded view sizing and Ctrl+Shift+Space reveal/focus (idle-only shortcut hiding). Live pointer and Windows hardware acceptance remain pending.

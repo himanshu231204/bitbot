@@ -16,8 +16,12 @@ for (const file of ["bitbot.ico", "bitbot-64.png", "bitbot-256.png"]) {
 // Fixed local-only PowerShell hosts (UI Automation, Start Menu shortcuts,
 // foreground window), never run from the renderer. Copy every one, so a new
 // host cannot be left out of the build.
-for (const host of readdirSync(join(app, "main")).filter((f) => f.endsWith(".ps1")))
-  cpSync(join(app, "main", host), join(dist, "main", host));
+const actionSource = join(app, "main", "actions");
+const actionDist = join(dist, "main", "actions");
+mkdirSync(actionDist, { recursive: true });
+for (const host of readdirSync(actionSource).filter((f) => f.endsWith(".ps1"))) {
+  cpSync(join(actionSource, host), join(actionDist, host));
+}
 
 // Local, capture-protected renderers: the pointer (index.html, pointer.*) and the
 // desktop drawing page (overlay.*, geometry.js). Copy only executable view assets.

@@ -8,8 +8,8 @@
  * Delayed or missing reports and approximate rates mean it is not a billing cap.
  */
 
-import type { Pricing } from "../shared/pricing";
-import type { CostStatus } from "../shared/ipc";
+import type { Pricing } from "../../shared/pricing";
+import type { CostStatus } from "../../shared/ipc";
 
 export interface CostMeterOptions {
   pricing: Pricing;
@@ -113,4 +113,4 @@ export function parseSpendLimit(value: string | undefined, geminiLive = true): n
   );
 }
 
-export { formatUsd } from "../shared/pricing";
+export { formatUsd } from "../../shared/pricing";

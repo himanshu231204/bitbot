@@ -5,8 +5,8 @@
 
 import { isArrayBuffer } from "node:util/types";
 
-import type { MicState } from "../shared/ipc";
-import { CHUNK_BYTES } from "../shared/pcm";
+import type { MicState } from "../../shared/ipc";
+import { CHUNK_BYTES } from "../../shared/pcm";
 
 export class MicSession {
   private consented = false;

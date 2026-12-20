@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
 const { KeyStore, checkApiKey, redactSecrets, safeStorageCipher } = require(
-  join(app, "dist/main/key-store.js"),
+  join(app, "dist/main/session/key-store.js"),
 );
-const { workerEnv } = require(join(app, "dist/main/worker-config.js"));
+const { workerEnv } = require(join(app, "dist/main/session/worker-config.js"));
 
 const FAKE_KEY = "AIzaFAKEKEYFORTESTS0123456789abcdefg";
 const dirs = [];

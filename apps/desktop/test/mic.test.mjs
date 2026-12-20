@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
-const { MicSession } = require(join(app, "dist/main/mic.js"));
+const { MicSession } = require(join(app, "dist/main/capture/mic.js"));
 const { consentPrompt } = require(join(app, "dist/main/consent.js"));
 
 const chunk = () => new ArrayBuffer(3200);

@@ -11,7 +11,7 @@ import { DIMS, vectorFor } from "./helpers/synthetic-embedder.mjs";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
-const { MemoryStore, unpackedPath } = require(join(app, "dist/main/memory-store.js"));
+const { MemoryStore, unpackedPath } = require(join(app, "dist/main/memory/memory-store.js"));
 
 let dir;
 let store;

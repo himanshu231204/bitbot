@@ -54,8 +54,8 @@ import {
   registerBarShortcut,
   toggleBarShortcut,
 } from "./bar-window";
-import { CostMeter, parseSpendLimit } from "./cost-meter";
-import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
+import { CostMeter, parseSpendLimit } from "./session/cost-meter";
+import { KeyStore, redactSecrets, safeStorageCipher } from "./session/key-store";
 import {
   actionsPrompt,
   consentPrompt,
@@ -63,33 +63,37 @@ import {
   memoryForgetPrompt,
   type Consent,
 } from "./consent";
-import { askActions } from "./actions-consent";
-import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./app-launcher";
-import { FileEditor } from "./file-editor";
-import { ScreenTools } from "./screen-tools";
-import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
-import { DesktopDrawing } from "./desktop-drawing";
-import { DesktopOverlay } from "./desktop-overlay";
-import type { FrameDisplay, OverlayDisplay } from "./drawing";
-import { MediaClient } from "./media-client";
-import { GeminiEmbedder } from "./memory-embedder";
-import { MemoryService } from "./memory-service";
-import { MicSession } from "./mic";
-import { createOverlayWindow } from "./overlay-window";
+import { askActions } from "./actions/actions-consent";
+import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./actions/app-launcher";
+import { FileEditor } from "./actions/file-editor";
+import { ScreenTools } from "./actions/screen-tools";
+import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./capture/desktop-capture";
+import { DesktopDrawing } from "./overlay/desktop-drawing";
+import { DesktopOverlay } from "./overlay/desktop-overlay";
+import type { FrameDisplay, OverlayDisplay } from "./overlay/drawing";
+import { MediaClient } from "./session/media-client";
+import { GeminiEmbedder } from "./memory/memory-embedder";
+import { MemoryService } from "./memory/memory-service";
+import { MicSession } from "./capture/mic";
+import { createOverlayWindow } from "./overlay/overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
-import { ScreenActions } from "./screen-actions";
-import { runPowerShellScript } from "./powershell-host";
-import { UiaReader, appShortcutsScriptPath, foregroundProcessScriptPath } from "./ui-automation";
-import { PowerShellActionDriver } from "./action-driver";
+import { ScreenActions } from "./actions/screen-actions";
+import { runPowerShellScript } from "./actions/powershell-host";
+import {
+  UiaReader,
+  appShortcutsScriptPath,
+  foregroundProcessScriptPath,
+} from "./actions/ui-automation";
+import { PowerShellActionDriver } from "./actions/action-driver";
 import { formatUsd, PRICING } from "../shared/pricing";
 import {
   MAX_TEXT_LENGTH,
   WorkerBridge,
   type Contracts,
   type ScreenToolsHandler,
-} from "./worker-bridge";
-import { workerCommand, workerEnv } from "./worker-config";
+} from "./session/worker-bridge";
+import { workerCommand, workerEnv } from "./session/worker-config";
 import {
   allowsPermission,
   CONTENT_SECURITY_POLICY,

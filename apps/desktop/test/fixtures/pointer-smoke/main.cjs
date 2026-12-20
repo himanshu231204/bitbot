@@ -1,8 +1,8 @@
 // Separate Windows-only Electron app; only a synthetic marker and no worker/media.
 const assert = require("node:assert/strict");
 const { app, BrowserWindow, ipcMain, screen } = require("electron");
-const { PointerOverlay } = require("../../../dist/main/pointer-overlay.js");
-const { mapTarget } = require("../../../dist/main/pointer-geometry.js");
+const { PointerOverlay } = require("../../../dist/main/overlay/pointer-overlay.js");
+const { mapTarget } = require("../../../dist/main/overlay/pointer-geometry.js");
 
 // Diagnostics only: record what the manager's checks saw, since a failed
 // window is destroyed before it can be inspected.

@@ -82,7 +82,7 @@ Reading: buffer incoming data, wait until 5 bytes are there, read the length, wa
 
 ## The desktop client
 
-`apps/desktop/main/media-client.ts` is the Electron side (#10). Main creates a `MediaClient` when the worker bridge reports `ready.media`, and closes it when the session ends.
+`apps/desktop/main/session/media-client.ts` is the Electron side (#10). Main creates a `MediaClient` when the worker bridge reports `ready.media`, and closes it when the session ends.
 
 - `connect()` opens `127.0.0.1:<port>` and writes `HELLO` with the token before anything else.
 - `sendAudio(pcm)` writes one `AUDIO_IN` record. It refuses empty chunks and odd byte counts. Its bounded queue holds at most **32 KiB** (`MAX_QUEUED_AUDIO_BYTES`); once full, it drops the oldest queued chunk so live speech stays fresh, and reports drops via `mediaNotice`. On Mute, main drains any queued audio immediately without replaying pre-mute chunks.

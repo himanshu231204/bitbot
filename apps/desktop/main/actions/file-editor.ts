@@ -24,7 +24,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import type { ScreenToolResult } from "./screen-tools";
-import type { TimingLog } from "./timing-log";
+import type { TimingLog } from "../timing-log";
 
 export interface FileEditorDeps {
   /** The session's chosen workspace folder (absolute, main-only). Null until chosen. */

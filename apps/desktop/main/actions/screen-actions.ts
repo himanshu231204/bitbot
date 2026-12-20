@@ -4,7 +4,7 @@
  * driver and checks the result on a fresh read before reporting success.
  */
 import type { NativeTarget, UiaReader } from "./ui-automation";
-import type { TimingRecordInput } from "./timing-log";
+import type { TimingRecordInput } from "../timing-log";
 
 export const MAX_SNAPSHOT_AGE_MS = 10_000;
 export const VERIFY_TIMEOUT_MS = 2_000;

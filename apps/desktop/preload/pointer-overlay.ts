@@ -1,6 +1,6 @@
 /** The isolated overlay can acknowledge paint, but cannot request desktop operations. */
 import { contextBridge, ipcRenderer } from "electron";
-import type { PaintCommand } from "../main/pointer-types";
+import type { PaintCommand } from "../main/overlay/pointer-types";
 
 contextBridge.exposeInMainWorld("bitbotPointer", {
   onPaint(callback: (command: PaintCommand) => void) {

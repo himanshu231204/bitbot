@@ -15,10 +15,10 @@ import { createInterface } from "node:readline";
 
 import { redactSecrets } from "./key-store";
 import { workerApiKeys } from "./worker-config";
-import type { FrameMetadata } from "./desktop-capture";
-import type { ClickOutcome, ClickProposal } from "./screen-actions";
-import type { ScreenToolResult } from "./screen-tools";
-import type { TimingLog, TimingRecordInput, TimingStage } from "./timing-log";
+import type { FrameMetadata } from "../capture/desktop-capture";
+import type { ClickOutcome, ClickProposal } from "../actions/screen-actions";
+import type { ScreenToolResult } from "../actions/screen-tools";
+import type { TimingLog, TimingRecordInput, TimingStage } from "../timing-log";
 import {
   MAX_TEXT_LENGTH,
   type BridgeError,
@@ -29,7 +29,7 @@ import {
   type ScreenState,
   type TextEvent,
   type TranscriptEvent,
-} from "../shared/ipc";
+} from "../../shared/ipc";
 
 export { MAX_TEXT_LENGTH };
 

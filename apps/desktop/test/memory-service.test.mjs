@@ -11,7 +11,7 @@ import { syntheticEmbedder } from "./helpers/synthetic-embedder.mjs";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
-const { MemoryService } = require(join(app, "dist/main/memory-service.js"));
+const { MemoryService } = require(join(app, "dist/main/memory/memory-service.js"));
 
 let dir;
 let services;

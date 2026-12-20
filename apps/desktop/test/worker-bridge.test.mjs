@@ -14,9 +14,9 @@ const app = fileURLToPath(new URL("../", import.meta.url));
 const repo = join(app, "..", "..");
 const require = createRequire(import.meta.url);
 const { TimingLog } = require(join(app, "dist/main/timing-log.js"));
-const { WorkerBridge } = require(join(app, "dist/main/worker-bridge.js"));
-const { workerCommand, workerEnv } = require(join(app, "dist/main/worker-config.js"));
-const { MemoryService } = require(join(app, "dist/main/memory-service.js"));
+const { WorkerBridge } = require(join(app, "dist/main/session/worker-bridge.js"));
+const { workerCommand, workerEnv } = require(join(app, "dist/main/session/worker-config.js"));
+const { MemoryService } = require(join(app, "dist/main/memory/memory-service.js"));
 import { syntheticEmbedder } from "./helpers/synthetic-embedder.mjs";
 const FAKE = fileURLToPath(new URL("./fixtures/fake-worker.mjs", import.meta.url));
 

@@ -4,6 +4,17 @@ Own the Electron lifecycle, Python worker transport and task cancellation. Valid
 
 Rules and the IPC how-to: [docs/m1/architecture.md](../../../docs/m1/architecture.md).
 
+| Path | Responsibility |
+| --- | --- |
+| [main.ts](main.ts) | Electron lifecycle, IPC registration and service wiring |
+| [actions/](actions/) | Desktop action consent and dispatch, UI Automation and its bundled PowerShell scripts |
+| [capture/](capture/) | Desktop frames and microphone input |
+| [memory/](memory/) | Memory settings, SQLite storage and embeddings |
+| [overlay/](overlay/) | Drawing, pointer geometry and overlay windows |
+| [session/](session/) | Worker lifecycle, task cancellation, media transport, provider keys and cost accounting |
+
+Shared main-process helpers for consent dialogs, window security and timing live next to the entry point. The overlay renderer assets live in [../overlay](../overlay/README.md).
+
 ## Windows UI Automation foundation (#31)
 
 `ui-automation.ts` exposes a read-only `UiaReader` for Electron main. It runs the fixed bundled `uia-snapshot.ps1` using Windows PowerShell and the built-in .NET UI Automation assemblies, without shell interpolation, credentials, elevation or additional packages. The host is bounded (400 visited controls, 80 returned, 12 levels, 5 s timeout); it skips edit/password/document subtrees and never reads control values. A control name is still potentially private screen content; never log the result or pass it to the renderer.

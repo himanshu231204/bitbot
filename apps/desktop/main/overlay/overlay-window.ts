@@ -3,7 +3,7 @@ import { BrowserWindow } from "electron";
 import { pathToFileURL } from "node:url";
 import type { OverlayWindow, PaintPayload } from "./desktop-overlay";
 import type { OverlayDisplay } from "./drawing";
-import { isAllowedNavigation, secureWebPreferences } from "./security";
+import { isAllowedNavigation, secureWebPreferences } from "../security";
 
 export const PAINT_CHANNEL = "overlay:paint";
 

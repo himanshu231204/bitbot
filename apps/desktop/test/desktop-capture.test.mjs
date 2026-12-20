@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setImmediate as flush } from "node:timers/promises";
 import { test } from "node:test";
 
-import capture from "../dist/main/desktop-capture.js";
+import capture from "../dist/main/capture/desktop-capture.js";
 
 const { DesktopCapture, captureDesktop } = capture;
 

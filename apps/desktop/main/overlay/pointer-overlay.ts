@@ -8,7 +8,7 @@ import type {
   IpcMain,
   IpcMainEvent,
 } from "electron";
-import { secureWebPreferences } from "./security";
+import { secureWebPreferences } from "../security";
 import { validDisplays, validRect } from "./pointer-geometry";
 import { CURSOR_SPEEDS } from "./pointer-types";
 import type { PaintCommand, PointerDisplay, PointerResult } from "./pointer-types";
@@ -58,7 +58,7 @@ interface ActivePaint {
   resolve(value: PointerResult): void;
 }
 
-const dist = path.resolve(__dirname, "..");
+const dist = path.resolve(__dirname, "../..");
 const page = path.join(dist, "overlay", "index.html");
 const pageUrl = pathToFileURL(page).toString();
 const preload = path.join(dist, "preload", "pointer-overlay.js");

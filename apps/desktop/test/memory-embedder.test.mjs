@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
 const { GeminiEmbedder, DEFAULT_EMBEDDING_DIMS } = require(
-  join(app, "dist/main/memory-embedder.js"),
+  join(app, "dist/main/memory/memory-embedder.js"),
 );
 
 const KEY = "AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0";

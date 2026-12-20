@@ -1,7 +1,7 @@
 // AppLauncher allowlist parsing and launch verification (#31 Stage 3).
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { AppLauncher, parseAppShortcuts } from "../dist/main/app-launcher.js";
+import { AppLauncher, parseAppShortcuts } from "../dist/main/actions/app-launcher.js";
 
 const app = (name, target) => ({ name, targetPath: target });
 
