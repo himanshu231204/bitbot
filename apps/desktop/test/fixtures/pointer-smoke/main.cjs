@@ -135,10 +135,10 @@ app
       assert.equal(visible[0].getOpacity(), 1);
       await new Promise((r) => setTimeout(r, 500));
       const travelled = await visible[0].webContents.executeJavaScript(
-        '({label:document.getElementById("pointer-label").textContent, tip:document.getElementById("pointer-tip").getAttribute("transform"), tag:document.querySelector("#pointer-tag text").textContent})',
+        '({label:document.getElementById("pointer-label").textContent, tip:document.getElementById("pointer-tip").getAttribute("transform"), tagPresent:!!document.getElementById("pointer-tag")})',
       );
       assert.equal(travelled.label, "BitBot travel guide");
-      assert.equal(travelled.tag, "BitBot");
+      assert.equal(travelled.tagPresent, false);
       assert.equal(travelled.tip, `translate(${moved.tip.x} ${moved.tip.y})`);
       assert.equal(visible[0].getOpacity(), 1);
       overlay.clear(3);

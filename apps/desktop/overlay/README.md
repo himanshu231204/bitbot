@@ -12,7 +12,7 @@ This folder now contains the original BitBot guide cursor, clipped ring and plai
 
 ## Agent cursor
 
-The pointer is drawn as a small BitBot arrow (about 12×19 DIP, mint `#6ef0b4` with a near-black `#08110e` outline) with a "BitBot" tag below and right of it, so it can't be mistaken for the user's own mouse. The ring, label and tag use the same brand colours. It is only a drawing: it never clicks, types or moves the system mouse.
+The pointer is drawn as a standard dark arrow (about 13×21 DIP, near-black `#0b0d12` with a crisp white outer rim and soft drop shadow) with no tag attached. The ring, pulse and label keep the BitBot mint palette. It is only a drawing: it never clicks, types or moves the system mouse.
 
 - **Travel.** A show on the same display while the previous cursor is painted and visible updates in place: the window stays up and the cursor glides from where it is along a gentle curve (a quadratic path whose control point sits 15% of the distance off the straight line, on the side that stays inside the display, with ease-in-out).
 - **Speeds.** The show command's optional `speed` is `"deliberate"`, `"balanced"` (the default) or `"fast"`. Travel time grows with distance and is clamped to 350–900 ms, 200–550 ms and 120–300 ms. Any other value is rejected as `invalid_target`.

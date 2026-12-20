@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Updated the guide pointer cursor to a tag-free dark classic arrow (near-black `#0b0d12` with a crisp white outer rim and subtle drop shadow), removing the "BitBot" pill tag while keeping the mint target ring, label, curved travel and arrival pulse.
 - Moved the Gemini Live worker modules into `bitbot_worker/providers/gemini/` without changing behaviour: `gemini_live.py` is now `providers/gemini/live.py`, and `gemini_media.py`, `gemini_desktop_tools.py`, `gemini_events.py`, `gemini_prompt.py` and `gemini_tools.py` dropped their prefix the same way. The worker wheel now lists the new packages, and a test checks that every package is listed.
 - Split the bar UI without changing what it renders: `renderer/src/Bar.tsx` moved to `renderer/src/bar/`, with its header, session controls, API key form, request box and memory controls as separate components, its effects as hooks (`hooks.ts`) and its text formatting in `format.ts`.
 - Split `GeminiLiveSession` without changing behaviour: frame and audio input moved from `gemini_live.py` to `gemini_media.py`, the tool calls to `gemini_desktop_tools.py` and event translation to `gemini_events.py`. `gemini_live.py` keeps the stream, turns and reconnects.

@@ -192,13 +192,16 @@ describe("real static pointer renderer", () => {
     tick(700);
     expect(tipPoint().value).toBe("translate(100 60)");
   }
-  it("draws the BitBot arrow and tag", () => {
+  it("draws the standard arrow cursor without a BitBot tag", () => {
     load();
     onPaint(show(1));
     tick(10);
-    expect(document.querySelector("#pointer-tag text")?.textContent).toBe("BitBot");
-    expect(document.querySelector("#pointer-tip path")).not.toBeNull();
-    expect(document.querySelector("#pointer-tip #pointer-tag")).not.toBeNull();
+    expect(document.querySelector("#pointer-tag")).toBeNull();
+    const arrow = document.querySelector("#pointer-tip path");
+    expect(arrow).not.toBeNull();
+    expect(arrow?.getAttribute("d")?.startsWith("M 0 0 ")).toBe(true);
+    expect(arrow?.getAttribute("filter")).toBe("url(#pointer-shadow)");
+    expect(document.querySelector("filter#pointer-shadow")).not.toBeNull();
   });
   it("travels from the previous target when shown again without a clear", () => {
     load();
@@ -314,7 +317,7 @@ describe("real static pointer renderer", () => {
     expect(visibility("#pointer-pulse")).toBe("hidden");
     expect(visibility("#pointer-annotation")).toBe("hidden");
   });
-  it("keeps the label clear of the BitBot tag", () => {
+  it("keeps the label clear of the target ring", () => {
     load();
     onPaint(show(1));
     tick(10);
@@ -325,18 +328,14 @@ describe("real static pointer renderer", () => {
       w: Number(box.getAttribute("width")),
       h: Number(box.getAttribute("height")),
     };
-    const pill = document.querySelector("#pointer-tag rect")!;
-    const tag = {
-      x: 100 + Number(pill.getAttribute("x")),
-      y: 60 + Number(pill.getAttribute("y")),
-      w: Number(pill.getAttribute("width")),
-      h: Number(pill.getAttribute("height")),
-    };
+    const ring = { x: 80, y: 40, w: 40, h: 40 };
     const overlap =
-      label.x < tag.x + tag.w &&
-      tag.x < label.x + label.w &&
-      label.y < tag.y + tag.h &&
-      tag.y < label.y + label.h;
+      label.x < ring.x + ring.w &&
+      ring.x < label.x + label.w &&
+      label.y < ring.y + ring.h &&
+      ring.y < label.y + label.h;
     expect(overlap).toBe(false);
+    expect(label.x + label.w).toBeLessThanOrEqual(240);
+    expect(label.y + label.h).toBeLessThanOrEqual(120);
   });
 });
