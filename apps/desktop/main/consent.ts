@@ -69,6 +69,15 @@ export interface ConfirmPrompt {
   buttons: [string, string];
 }
 
+export function desktopClickPrompt(): ConfirmPrompt {
+  return {
+    message: "Let BitBot click controls for this session?",
+    detail:
+      "BitBot can move your mouse and click controls in the foreground app while you share the screen.",
+    buttons: ["Keep clicks off", "Allow clicks"],
+  };
+}
+
 /**
  * Asked before "Remember conversations" is turned on. Says what is kept, where,
  * and what leaves this computer (issue #92).

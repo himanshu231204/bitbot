@@ -120,7 +120,7 @@ A signed installer anyone can run without setting up Python or Node. Releases be
 - Late replies after Stop are kept out of the next task ([#21](https://github.com/himanshu231204/bitbot/issues/21)), and a Windows .ico from the mascot ([#28](https://github.com/himanshu231204/bitbot/issues/28))
 - First-run Gemini API key setup in Windows secure storage ([#17](https://github.com/himanshu231204/bitbot/issues/17)) and end-to-end milestone tests with the fake worker ([#16](https://github.com/himanshu231204/bitbot/issues/16))
 - Drawing on the desktop: diagrams and the model's marks in click-through overlay windows on Windows
-- Guide pointer overlay and the BitBot agent cursor, built and tested but not yet connected to the app ([#30](https://github.com/himanshu231204/bitbot/issues/30))
+- Guide pointer overlay and the BitBot agent cursor, connected to `show_annotation` behind `BITBOT_DESKTOP_ACTIONS=1` ([#30](https://github.com/himanshu231204/bitbot/issues/30))
 - First verified click through the real mouse, behind `BITBOT_DESKTOP_ACTIONS=1` ([#78](https://github.com/himanshu231204/bitbot/issues/78)), and the `open_app` and `edit_file` actions behind actions consent ([#31](https://github.com/himanshu231204/bitbot/issues/31))
 - Memory with an opt-in local store ([#92](https://github.com/himanshu231204/bitbot/issues/92)) and a running cost estimate with a session limit ([#45](https://github.com/himanshu231204/bitbot/issues/45))
 - MCP plugin host with retry rules and a mock server ([#47](https://github.com/himanshu231204/bitbot/issues/47), [#48](https://github.com/himanshu231204/bitbot/issues/48)), not yet connected to the app

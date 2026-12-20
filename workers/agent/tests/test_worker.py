@@ -84,6 +84,43 @@ class DrawOnScreenArgumentTests(unittest.TestCase):
             worker_module._draw_on_screen({"mode": "replace", "shapes": [one]}, None)
 
 
+class ClickElementArgumentTests(unittest.TestCase):
+    def test_click_element_is_registered(self):
+        self.assertIn("click_element", _TOOLS)
+        message_type, _build = _TOOLS["click_element"]
+        self.assertEqual(message_type, "click_element")
+
+    def test_good_click_passes_through_in_contract_shape(self):
+        payload = worker_module._click_element(
+            {"snapshot_id": "s-4", "ref": "e12", "expect_name": "Turn off"},
+            "f-2",
+        )
+        self.assertEqual(
+            payload,
+            {
+                "based_on_frame_id": "f-2",
+                "snapshot_id": "s-4",
+                "target": {"ref": "e12"},
+                "expect": {"name": "Turn off"},
+            },
+        )
+        msg = protocol.make("click_element", "t-1", {"call_id": "c-1", **payload})
+        self.assertEqual([e.message for e in VALIDATOR.iter_errors(msg)], [])
+
+    def test_bad_click_arguments_are_refused(self):
+        for args in (
+            {"snapshot_id": "", "ref": "e1", "expect_name": "Off"},
+            {"snapshot_id": "s-1", "ref": "btn", "expect_name": "Off"},
+            {"snapshot_id": "s-1", "ref": "e1\n", "expect_name": "Off"},
+            {"snapshot_id": "s-1", "ref": "e1", "expect_name": ""},
+            {"snapshot_id": "s-1", "ref": "e1", "expect_name": "   "},
+            {"snapshot_id": "s-1", "ref": "e1", "expect_name": "x" * 121},
+            {"snapshot_id": "s-1", "ref": "e1"},
+        ):
+            with self.assertRaises(_BadArguments, msg=str(args)):
+                worker_module._click_element(args, None)
+
+
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
     def assert_all_valid(self, harness: Harness) -> None:
         for message in harness.out:

@@ -16,7 +16,7 @@ import { createInterface } from "node:readline";
 import { redactSecrets } from "./key-store";
 import { workerApiKeys } from "./worker-config";
 import type { FrameMetadata } from "./desktop-capture";
-import type { ClickOutcome, ClickProposal } from "./screen-actions";
+import type { ClickOutcome, ClickProposal, PointProposal } from "./screen-actions";
 import type { ScreenToolResult } from "./screen-tools";
 import type { TimingLog, TimingRecordInput, TimingStage } from "./timing-log";
 import {
@@ -90,8 +90,17 @@ export interface ScreenHooks {
     proposal: ClickProposal,
     signal: AbortSignal,
   ): Promise<{ ok: boolean; outcome: ClickOutcome; detail: string }>;
-  /** Forget every screen read, so no earlier proposal can run. */
-  cancel(): void;
+  /** Point at a control from a read_screen snapshot without clicking. */
+  point?(
+    taskId: string,
+    proposal: PointProposal,
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; detail: string }>;
+  /**
+   * Forget every screen read, so no earlier proposal can run. keepPointer is
+   * set at the end of a turn, when a pointer shown during it may stay up.
+   */
+  cancel(options?: { keepPointer?: boolean }): void;
 }
 
 export interface MemoryContext {
@@ -575,7 +584,7 @@ export class WorkerBridge {
       case "click_element":
         return this.onClick(taskId, p);
       case "show_annotation":
-        return this.onScreenRequest(taskId, msg.type, p);
+        return this.onPoint(taskId, p);
       case "recall_memory":
         return this.onRecallMemory(taskId, p);
       case "open_app":
@@ -669,7 +678,8 @@ export class WorkerBridge {
     }
     this.screenAbort?.controller.abort();
     this.screenAbort = null;
-    this.options.screen?.cancel();
+    if (options.keepWrites) this.options.screen?.cancel({ keepPointer: true });
+    else this.options.screen?.cancel();
   }
 
   private answerScreen(taskId: string, payload: Record<string, unknown>): void {
@@ -724,6 +734,21 @@ export class WorkerBridge {
           ok: false,
           outcome: "failed",
           detail: "The click could not be completed.",
+        }),
+    );
+  }
+
+  private onPoint(taskId: string, p: Record<string, unknown>): void {
+    const screen = this.options.screen;
+    if (!screen?.point) return this.onScreenRequest(taskId, "show_annotation", p);
+    const callId = p.call_id as string;
+    void screen.point(taskId, p as unknown as PointProposal, this.screenSignal(taskId)).then(
+      (r) => this.answerScreen(taskId, { call_id: callId, ok: r.ok, detail: r.detail }),
+      () =>
+        this.answerScreen(taskId, {
+          call_id: callId,
+          ok: false,
+          detail: "BitBot could not point at that control.",
         }),
     );
   }

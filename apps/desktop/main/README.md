@@ -10,7 +10,7 @@ Rules and the IPC how-to: [docs/m1/architecture.md](../../../docs/m1/architectur
 
 `capture()` returns snapshot-local references (`e1`, …), DPI and physical-pixel geometry. `resolve(snapshot.id, ref)` obtains a fresh foreground snapshot and checks window/process identity, element identity, type and label before returning updated bounds. It returns `null` for stale references, timeouts, inaccessible windows or unsupported platforms.
 
-Reading the window in front and clicking its controls go through `screen-actions.ts` (#78), which owns the one `UiaReader`. Pointing (`show_annotation`) is still refused as not available. Do not use the bounds to authorize a click without the checks in `screen-actions.ts`. Native UIA focus/structure event subscription is tracked by #31.
+Reading the window in front, pointing at its controls and clicking them go through `screen-actions.ts` (#78), which owns the `UiaReader`. Clicking requires an explicit session grant. Native UIA focus/structure event subscription is tracked by #31.
 
 ## Bounded write actions (#31)
 
@@ -30,4 +30,4 @@ Run `npm run build -w @bitbot/desktop` and `node --test apps/desktop/test/ui-aut
 
 ## Guide pointer foundation
 
-The pure `mapTarget` mapper and render-only `PointerOverlay` manager follow PR #104 Slice A. They are intentionally unwired from the production main process until trusted frame provenance, UIA consent/lifecycle and native acceptance are available. See [overlay README](../overlay/README.md).
+The Windows preview uses `mapTarget` and `PointerOverlay` when screen sharing and `BITBOT_DESKTOP_ACTIONS=1` are on. A fresh UI Automation read resolves the control before paint. While visible, the pointer rechecks the target and clears on a change, display changes, Stop, a new request or after 10 seconds. It stays up when the turn ends, so it is still visible while BitBot speaks. Frame provenance and native acceptance remain pending. See the [overlay README](../overlay/README.md).

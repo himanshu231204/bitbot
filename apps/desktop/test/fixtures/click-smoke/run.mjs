@@ -81,6 +81,7 @@ function actionsWith(reader, options = {}) {
     reader,
     driver: new PowerShellActionDriver(),
     enabled: () => true,
+    canClick: () => true,
     timing: { record: (r) => timings.push(r) },
     ...options,
   });
