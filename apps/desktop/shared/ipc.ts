@@ -134,6 +134,8 @@ export interface DiagramEvent {
     nodes: { id: string; label: string }[];
     edges: { from: string; to: string; label?: string }[];
   };
+  /** Set by main: true when the diagram was also drawn on the desktop overlay. */
+  onDesktop?: boolean;
 }
 
 /** Model speech for playback: one PCM chunk, or a request to drop queued audio. */

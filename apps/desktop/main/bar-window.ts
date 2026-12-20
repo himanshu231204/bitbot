@@ -52,11 +52,12 @@ export function mayHideBar(state: {
   screen: ScreenState;
 }): boolean {
   // Listening also covers post-turn speech; idle follows the worker's shutdown
-  // and media teardown. Errors and pending consent are deliberately not idle.
+  // and media teardown. An error also tears media down and stays until the next
+  // start, so it may hide once mic and screen are off. Pending consent may not.
   return (
     !state.starting &&
     !state.playbackPending &&
-    state.bridgeState === "idle" &&
+    (state.bridgeState === "idle" || state.bridgeState === "error") &&
     state.mic === "off" &&
     state.screen === "off"
   );

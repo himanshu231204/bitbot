@@ -4,7 +4,7 @@ This is the behaviour contributors build against for the bar (#14) and the canva
 
 ## The bar
 
-A floating, always-on-top BitBot window starts compact (520 × 180 DIP), with the original local mascot. Expand reveals typed requests, memory, key settings, transcript and canvas (720 × 640 DIP); both modes are bounded by the display work area. The core controls and privacy indicators remain at the top. Required key setup and a new diagram automatically expand the view. Collapse keeps drafts and canvas edits.
+A floating, always-on-top BitBot window starts compact (520 × 180 DIP), with the original local mascot. Expand reveals typed requests, memory, key settings, transcript and canvas (720 × 640 DIP); both modes are bounded by the display work area. The core controls and privacy indicators remain at the top. Required key setup and a new diagram automatically expand the view, unless the diagram is already drawn on the desktop overlay. Collapse keeps drafts and canvas edits.
 
 | Element | ID | Behaviour |
 | --- | --- | --- |

@@ -515,6 +515,14 @@ test("Canvas: a diagram opens the canvas", () => {
   expect(canvas).toHaveTextContent("Model");
 });
 
+test("Canvas: a diagram drawn on the desktop keeps the bar compact", () => {
+  render(<Bar />);
+  actState("working");
+  actDiagram({ ...twoBoxes("t-1", "Mic", "Model"), onDesktop: true });
+  expect(screen.getByRole("button", { name: "Expand BitBot" })).toBeEnabled();
+  expect(bitbot.setBarView).not.toHaveBeenCalledWith("expanded");
+});
+
 test("Canvas: a newer diagram for the same task replaces the old one", () => {
   render(<Bar />);
   actState("working");

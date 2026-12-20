@@ -808,8 +808,8 @@ function createBridge(
         const barDisplay = bar.isDestroyed()
           ? undefined
           : String(screen.getDisplayMatching(bar.getBounds()).id);
-        getDesktopDrawing().showDiagram(event.diagram, barDisplay);
-        send(EVENTS.diagram, event);
+        const onDesktop = getDesktopDrawing().showDiagram(event.diagram, barDisplay);
+        send(EVENTS.diagram, { ...event, onDesktop });
       },
       draw: (request) => getDesktopDrawing().draw(request),
       clearDrawing: () => desktopDrawing?.clear(),
@@ -842,8 +842,8 @@ function createBridge(
     cost,
     playbackPending: () => playbackPending,
     acknowledgePlaybackFlush: () => {
-      // Only a shutdown flush can make this session eligible for idle hiding.
-      if (bridge.state === "idle") playbackPending = false;
+      // Only a shutdown or error flush can make this session eligible for hiding.
+      if (bridge.state === "idle" || bridge.state === "error") playbackPending = false;
     },
   };
 }

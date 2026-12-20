@@ -66,13 +66,17 @@ test("pending consent, active session and lingering media prevent hiding", () =>
     screen: "off",
   };
   assert.equal(mayHideBar(idle), true);
+  // An error tears media down and stays until the next start, so it may hide.
+  assert.equal(mayHideBar({ ...idle, bridgeState: "error" }), true);
   for (const patch of [
     { starting: true },
     { playbackPending: true },
     { bridgeState: "working" },
     { bridgeState: "listening" },
     { bridgeState: "starting" },
-    { bridgeState: "error" },
+    { bridgeState: "error", mic: "live" },
+    { bridgeState: "error", screen: "active" },
+    { bridgeState: "error", playbackPending: true },
     { mic: "live" },
     { mic: "muted" },
     { screen: "active" },

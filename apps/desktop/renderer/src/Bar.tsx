@@ -174,7 +174,8 @@ export function Bar() {
       // one replaces the canvas. An invalid one never arrives: main reports it
       // as an error instead, and the previous diagram stays.
       window.bitbot.onDiagram((e) => {
-        setExpanded(true);
+        // A diagram already drawn on the desktop must not be covered by the bar.
+        if (!e.onDesktop) setExpanded(true);
         setDiagram((current) => ({ event: e, version: (current?.version ?? 0) + 1 }));
         setNotice(
           `Diagram ready: ${e.diagram.nodes.length} boxes, ${e.diagram.edges.length} arrows`,
