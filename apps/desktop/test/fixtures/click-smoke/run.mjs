@@ -2,7 +2,7 @@
 // real UI Automation reader, gate and driver. Prints progress as it goes and
 // one "BITBOT_CLICK_SMOKE ok {...}" line on success. The reader skips web page
 // content on purpose (UI Automation Document), so the window is WinForms.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
@@ -48,6 +48,36 @@ function diagnose() {
   );
   const front = `Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;using System.Text;public static class F{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);}'; $h=[F]::GetForegroundWindow(); $b=New-Object System.Text.StringBuilder 256; [void][F]::GetWindowText($h,$b,256); [uint32]$p=0; [void][F]::GetWindowThreadProcessId($h,[ref]$p); "front=$h title=$($b.ToString()) pid=$p"; Get-Process powershell -ErrorAction SilentlyContinue | ForEach-Object { "ps $($_.Id) $($_.MainWindowTitle)" }`;
   log(`foreground: ${run(["-NoLogo", "-NoProfile", "-Command", front])}`);
+  // The reader exactly as BitBot starts it: fixed arguments, minimal environment.
+  const real = spawnSync(
+    powershell(),
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-MTA",
+      "-File",
+      path.join(dist, "uia-snapshot.ps1"),
+    ],
+    {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: {
+        SystemRoot: process.env.SystemRoot,
+        WINDIR: process.env.SystemRoot,
+        TEMP: process.env.TEMP,
+        TMP: process.env.TMP,
+      },
+    },
+  );
+  log(
+    `reader as BitBot runs it: status=${real.status} stdout=${(real.stdout ?? "").slice(0, 400)} stderr=${(real.stderr ?? "").slice(0, 800)}`,
+  );
+  log(
+    `policy: ${run(["-NoLogo", "-NoProfile", "-Command", "Get-ExecutionPolicy -List | Out-String"])}`,
+  );
+  const walk = `Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class G{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();}'; $root=[System.Windows.Automation.AutomationElement]::FromHandle([G]::GetForegroundWindow()); $w=[System.Windows.Automation.TreeWalker]::ControlViewWalker; function D($e,$d){ if($d -gt 6){return}; $c=$w.GetFirstChild($e); while($null -ne $c){ try { $k=$c.Current; "$('  '*$d)$($k.ControlType.ProgrammaticName) name=[$($k.Name)] off=$($k.IsOffscreen) rid=$($c.GetRuntimeId() -join '.')" } catch { "$('  '*$d)ERR $($_.Exception.Message)" }; D $c ($d+1); $c=$w.GetNextSibling($c) } }; "root=$($root.Current.ControlType.ProgrammaticName) [$($root.Current.Name)]"; D $root 1`;
+  log(`tree:\n${run(["-NoLogo", "-NoProfile", "-MTA", "-Command", walk])}`);
 }
 
 function openWindow(plain = false) {
