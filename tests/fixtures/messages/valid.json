@@ -22,6 +22,8 @@
   { "protocol_version": 0, "type": "tool_result", "task_id": "t-1", "payload": { "call_id": "call-click", "ok": true, "outcome": "verified", "detail": "Clicked Turn on; Turn off is now showing." } },
   { "protocol_version": 0, "type": "tool_result", "task_id": "t-1", "payload": { "call_id": "call-click", "ok": false, "outcome": "blocked", "detail": "The window changed, so nothing was clicked." } },
   { "protocol_version": 0, "type": "clear_annotations", "task_id": "t-1", "payload": { "call_id": "call-clear" } },
+  { "protocol_version": 0, "type": "open_app", "task_id": "t-1", "payload": { "call_id": "call-open", "app": "Notepad" } },
+  { "protocol_version": 0, "type": "edit_file", "task_id": "t-1", "payload": { "call_id": "call-edit", "path": "notes.txt", "content": "Mic se model tak ka flow draw karo\n" } },
   { "protocol_version": 0, "type": "draw_on_screen", "task_id": "t-1", "payload": { "call_id": "call-draw", "based_on_frame_id": "f-1", "mode": "replace", "shapes": [ { "kind": "ellipse", "at": [100, 120], "size": [80, 60], "color": "red", "label": "Look here" }, { "kind": "arrow", "from": [300, 300], "to": [180, 160] }, { "kind": "stroke", "points": [[10, 10], [20, 15], [30, 10]] }, { "kind": "text", "at": [500, 500], "text": "Step 1" } ] } },
   { "protocol_version": 0, "type": "cancel", "task_id": "t-1", "payload": { "reason": "stop" } },
   { "protocol_version": 0, "type": "cancel_ack", "task_id": "t-1", "payload": { "reason": "stop" } },
@@ -34,5 +36,6 @@
   { "protocol_version": 0, "type": "memory_forget", "task_id": null, "payload": {} },
   { "protocol_version": 0, "type": "recall_memory", "task_id": "t-1", "payload": { "call_id": "call-1", "query": "kal wala diagram" } },
   { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "summary": "Asked for the mic to model flow; drew a 3 box diagram." } },
-  { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "preferences": [ "Uses Brave" ] } }
+  { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "preferences": [ "Uses Brave" ] } },
+  { "protocol_version": 0, "type": "edit_file", "task_id": "t-1", "payload": { "call_id": "call-edit", "path": "sub/notes..txt", "content": "hi\n" } }
 ]

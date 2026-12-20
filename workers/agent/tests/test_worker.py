@@ -10,9 +10,9 @@ from bitbot_worker import worker as worker_module
 from bitbot_worker.diagram import diagram_problems
 from bitbot_worker.fake_live import FakeLiveSession
 from bitbot_worker.live import LiveEvent
-from bitbot_worker.worker import Worker
+from bitbot_worker.worker import _TOOLS, Worker, _BadArguments
 
-from .helpers import VALIDATOR, Harness, request
+from .helpers import FIXTURES, VALIDATOR, Harness, request
 
 FRAME = protocol.make(
     "frame",
@@ -273,6 +273,45 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(clear["payload"], {"call_id": "call-clear"})
         self.assert_all_valid(h)
 
+    async def test_write_actions_flow_open_app_then_edit_file(self):
+        session = FakeLiveSession.from_file(FIXTURES / "live" / "write-actions-flow.json")
+        async with Harness(session) as h:
+            await h.send(request("t-1", "open Notepad"))
+            opened = await h.wait_for(lambda m: m["type"] == "open_app" and m["task_id"] == "t-1")
+            self.assertEqual(opened["payload"], {"call_id": "call-open", "app": "Notepad"})
+            await h.send(
+                protocol.make(
+                    "tool_result",
+                    "t-1",
+                    {"call_id": "call-open", "ok": True, "detail": "opened and verified"},
+                )
+            )
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-1")
+
+            await h.send(request("t-2", "edit notes.txt"))
+            edited = await h.wait_for(lambda m: m["type"] == "edit_file" and m["task_id"] == "t-2")
+            self.assertEqual(
+                edited["payload"],
+                {"call_id": "call-edit", "path": "notes.txt", "content": "line one\nline two\n"},
+            )
+            await h.send(
+                protocol.make(
+                    "tool_result",
+                    "t-2",
+                    {"call_id": "call-edit", "ok": True, "detail": "18 bytes, 2 lines"},
+                )
+            )
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-2")
+
+        self.assertEqual(
+            h.session.tool_results,
+            [
+                ("call-open", True, "opened and verified", None),
+                ("call-edit", True, "18 bytes, 2 lines", None),
+            ],
+        )
+        self.assert_all_valid(h)
+
     async def test_cancel_for_an_unknown_task_is_acknowledged_without_side_effects(self):
         async with Harness() as h:
             await h.send(protocol.make("cancel", "nope", {"reason": "stop"}))
@@ -298,6 +337,32 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.wait_for(lambda m: m["type"] == "complete")
             await h.send(request("t-1", "double complete"))
         self.assertEqual(h.of("t-1", "error")[0]["payload"]["code"], "malformed_message")
+
+    async def test_write_result_after_the_turn_completes_still_reaches_the_model(self):
+        # edit_file and open_app are non-blocking: the turn usually ends while
+        # the user is still answering the confirmation.
+        session = FakeLiveSession.from_file(FIXTURES / "live" / "write-actions-flow.json")
+        async with Harness(session) as h:
+            await h.send(request("t-2", "edit notes.txt"))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-2")
+            await h.send(
+                protocol.make(
+                    "tool_result", "t-2", {"call_id": "call-edit", "ok": True, "detail": "edited"}
+                )
+            )
+            # A result for a call the finished task did not propose is still dropped.
+            await h.send(protocol.make("tool_result", "t-2", {"call_id": "call-other", "ok": True}))
+        self.assertEqual(h.session.tool_results, [("call-edit", True, "edited", None)])
+
+    async def test_write_result_after_stop_is_not_forwarded(self):
+        session = FakeLiveSession.from_file(FIXTURES / "live" / "write-actions-flow.json")
+        async with Harness(session) as h:
+            await h.send(request("t-2", "edit notes.txt"))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-2")
+            await h.send(protocol.make("cancel", "t-2", {"reason": "stop"}))
+            await h.wait_for(lambda m: m["type"] == "cancel_ack")
+            await h.send(protocol.make("tool_result", "t-2", {"call_id": "call-edit", "ok": True}))
+        self.assertEqual(h.session.tool_results, [])
 
     async def test_tool_result_for_a_finished_task_is_not_forwarded(self):
         async with Harness() as h:
@@ -928,6 +993,123 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(h.session.latest_frame["frame_id"], "f-34")
 
         self.assert_all_valid(h)
+
+    def test_open_app_valid_args_map_to_open_app_message(self):
+        message_type, build = _TOOLS["open_app"]
+        self.assertEqual(message_type, "open_app")
+        payload = build({"app": "  Notepad  "}, None)
+        self.assertEqual(payload, {"app": "Notepad"})
+        message = protocol.make("open_app", "t-1", {"call_id": "call-open", **payload})
+        self.assertEqual([e.message for e in VALIDATOR.iter_errors(message)], [], message)
+
+    def test_open_app_empty_app_raises_invalid_arguments(self):
+        _, build = _TOOLS["open_app"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"app": "   "}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_open_app_non_string_app_raises_invalid_arguments(self):
+        _, build = _TOOLS["open_app"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"app": 42}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_open_app_over_long_name_raises_invalid_arguments(self):
+        _, build = _TOOLS["open_app"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"app": "x" * 61}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_valid_args_map_to_edit_file_message(self):
+        message_type, build = _TOOLS["edit_file"]
+        self.assertEqual(message_type, "edit_file")
+        payload = build({"path": "notes.txt", "content": "line one\nline two\n"}, None)
+        self.assertEqual(payload, {"path": "notes.txt", "content": "line one\nline two\n"})
+        message = protocol.make("edit_file", "t-1", {"call_id": "call-edit", **payload})
+        self.assertEqual([e.message for e in VALIDATOR.iter_errors(message)], [], message)
+
+    def test_edit_file_absolute_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "C:\\Users\\notes.txt", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_leading_slash_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "/etc/passwd", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_paths_the_schema_rejects_raise_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        for path in ("../escape.txt", "sub/../../escape.txt", "\\notes.txt"):
+            with self.subTest(path=path), self.assertRaises(_BadArguments) as ctx:
+                build({"path": path, "content": "hi\n"}, None)
+            self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_double_dots_inside_a_name_are_accepted(self):
+        _, build = _TOOLS["edit_file"]
+        self.assertEqual(
+            build({"path": "notes..txt", "content": "hi\n"}, None)["path"], "notes..txt"
+        )
+
+    def test_edit_file_nested_relative_path_is_accepted(self):
+        _, build = _TOOLS["edit_file"]
+        self.assertEqual(
+            build({"path": "sub/notes.txt", "content": "hi\n"}, None)["path"], "sub/notes.txt"
+        )
+
+    def test_edit_file_unc_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "\\\\server\\share\\notes.txt", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_empty_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_over_long_content_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "notes.txt", "content": "x" * 65537}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_non_string_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": 42, "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_non_string_content_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "notes.txt", "content": ["not", "a", "string"]}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_whitespace_only_path_raises_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"path": "   ", "content": "hi\n"}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_path_exactly_260_is_accepted(self):
+        _, build = _TOOLS["edit_file"]
+        payload = build({"path": "a" * 260, "content": "hi\n"}, None)
+        self.assertEqual(payload["path"], "a" * 260)
+
+    def test_edit_file_content_exactly_65536_is_accepted(self):
+        _, build = _TOOLS["edit_file"]
+        payload = build({"path": "notes.txt", "content": "x" * 65536}, None)
+        self.assertEqual(payload["content"], "x" * 65536)
+
+    def test_open_app_whitespace_only_app_raises_invalid_arguments(self):
+        _, build = _TOOLS["open_app"]
+        with self.assertRaises(_BadArguments) as ctx:
+            build({"app": "\t\n "}, None)
+        self.assertEqual(ctx.exception.code, "invalid_arguments")
 
 
 if __name__ == "__main__":

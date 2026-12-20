@@ -385,6 +385,22 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             result = await self.session.read_screen(tool_context("slow-read"))
         self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
 
+    async def test_edit_file_waits_for_the_confirmation_past_the_usual_timeout(self):
+        # Main keeps its Apply/Discard dialog open for up to 120 s, so the worker
+        # must not report "did not answer" while the user is still deciding.
+        self.assertGreaterEqual(gemini_live.EDIT_FILE_TIMEOUT_S, 150)
+        await self.session.start_turn(1, "edit notes")
+        with mock.patch.object(gemini_live, "TOOL_RESULT_TIMEOUT_S", 0.02):
+            call = asyncio.create_task(
+                self.session.edit_file("notes.txt", "hi\n", tool_context("fc-edit"))
+            )
+            await asyncio.sleep(0.1)
+            self.assertFalse(call.done(), "edit_file gave up while the dialog was open")
+            await self.session.send_tool_result("fc-edit", True, "edited notes.txt")
+            self.assertEqual(
+                await asyncio.wait_for(call, 1), {"ok": True, "detail": "edited notes.txt"}
+            )
+
     async def test_draw_on_screen_becomes_a_tool_call_in_contract_shape(self):
         await self.session.start_turn(2, "circle the run button")
         shapes = [
@@ -438,6 +454,26 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await point)["ok"], True)
         self.assertEqual((await clear)["ok"], True)
 
+    async def test_open_app_proposal_reaches_ask_desktop_and_returns_desktop_result(self):
+        await self.session.start_turn(2, "open notepad")
+        call = asyncio.create_task(self.session.open_app("Notepad", tool_context("fc-o")))
+        (ask,) = await self.next_events(1)
+        self.assertEqual((ask.kind, ask.name, ask.call_id), ("tool_call", "open_app", "fc-o"))
+        self.assertEqual(ask.args, {"app": "Notepad"})
+        await self.session.send_tool_result("fc-o", True, "launched")
+        self.assertEqual(await asyncio.wait_for(call, 1), {"ok": True, "detail": "launched"})
+
+    async def test_edit_file_proposal_reaches_ask_desktop_and_returns_desktop_result(self):
+        await self.session.start_turn(3, "edit notes")
+        call = asyncio.create_task(
+            self.session.edit_file("notes.txt", "hello\n", tool_context("fc-e"))
+        )
+        (ask,) = await self.next_events(1)
+        self.assertEqual((ask.kind, ask.name, ask.call_id), ("tool_call", "edit_file", "fc-e"))
+        self.assertEqual(ask.args, {"path": "notes.txt", "content": "hello\n"})
+        await self.session.send_tool_result("fc-e", True, "saved")
+        self.assertEqual(await asyncio.wait_for(call, 1), {"ok": True, "detail": "saved"})
+
 
 @unittest.skipIf(gemini_live is None, "google-adk is not installed")
 class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
@@ -483,6 +519,8 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
                 "draw_on_screen",
                 "recall_memory",
                 "remember_preference",
+                "open_app",
+                "edit_file",
             },
         )
         # ADK's live guide: a quick lookup blocks so the model waits for the
@@ -495,6 +533,8 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
             "clear_annotations",
             "draw_on_screen",
             "remember_preference",
+            "open_app",
+            "edit_file",
         ):
             self.assertIs(tools[name].behavior, types.Behavior.NON_BLOCKING, name)
         for tool in tools.values():
@@ -503,6 +543,14 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         tool = tools["draw_diagram"]
         schema = tool._get_declaration().parameters_json_schema
         self.assertEqual(schema["required"], ["nodes", "edges"])
+        self.assertNotIn("tool_context", schema["properties"])
+        tool = tools["open_app"]
+        schema = tool._get_declaration().parameters_json_schema
+        self.assertEqual(schema["required"], ["app"])
+        self.assertNotIn("tool_context", schema["properties"])
+        tool = tools["edit_file"]
+        schema = tool._get_declaration().parameters_json_schema
+        self.assertEqual(schema["required"], ["path", "content"])
         self.assertNotIn("tool_context", schema["properties"])
         found = await runner.session_service.get_session(
             app_name="bitbot", user_id=user_id, session_id=session_id

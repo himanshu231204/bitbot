@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host.js";
 
-const MAX_CONTROLS = 80;
+/** Snapshot cap; screen-tools marks a full snapshot truncated. */
+export const MAX_CONTROLS = 80;
 const MAX_LABEL = 120;
 const MAX_HOST_CONTROLS = 400;
 const TYPES = new Set([
@@ -155,12 +156,27 @@ function parse(input: unknown): Observation | null {
 }
 
 /** External PowerShell must receive the real unpacked filesystem path. */
-export function uiaScriptPath(directory: string = __dirname): string {
-  const script = path.join(directory, "uia-snapshot.ps1");
-  return script.replace(
+export function unpackedScriptPath(script: string, directory: string = __dirname): string {
+  const scriptPath = path.join(directory, script);
+  return scriptPath.replace(
     `${path.sep}app.asar${path.sep}`,
     `${path.sep}app.asar.unpacked${path.sep}`,
   );
+}
+
+/** Resolves the unpacked path of the UIA snapshot host script. */
+export function uiaScriptPath(directory: string = __dirname): string {
+  return unpackedScriptPath("uia-snapshot.ps1", directory);
+}
+
+/** Resolves the unpacked path of the Start Menu shortcuts host script. */
+export function appShortcutsScriptPath(directory: string = __dirname): string {
+  return unpackedScriptPath("app-shortcuts.ps1", directory);
+}
+
+/** Resolves the unpacked path of the foreground-process host script. */
+export function foregroundProcessScriptPath(directory: string = __dirname): string {
+  return unpackedScriptPath("foreground-process.ps1", directory);
 }
 
 /** Fixed local host; no data from the model or renderer enters the command line. */

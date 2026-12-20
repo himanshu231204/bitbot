@@ -205,6 +205,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("error", t, { code: "invalid_arguments", message: "ref 'x' is bad", recoverable: true });
       out("complete", t);
       break;
+    case "open-app":
+      // No complete: the task stays active while main answers.
+      out("open_app", t, { call_id: "call-open", app: "Notepad" });
+      break;
+    case "edit-file":
+      out("edit_file", t, { call_id: "call-edit", path: "notes.txt", content: "hello\n" });
+      break;
+    case "edit-file-complete":
+      // A non-blocking write: the model's turn ends while the user is still
+      // looking at the Apply/Discard dialog.
+      out("edit_file", t, { call_id: "call-edit", path: "notes.txt", content: "hello\n" });
+      out("complete", t);
+      break;
     case "click":
     case "click-complete":
       out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });

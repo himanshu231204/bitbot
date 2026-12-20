@@ -35,6 +35,9 @@ TOOL_RESULT_TIMEOUT_S = 15.0
 READ_SCREEN_TIMEOUT_S = 3.0
 # recall_memory waits for main's search, which may call the embedding API (5 s limit).
 RECALL_TIMEOUT_S = 8.0
+# An edit waits for the user to answer main's Apply/Discard dialog, which main
+# closes after 120 s, so the worker waits longer than that.
+EDIT_FILE_TIMEOUT_S = 150.0
 MAX_MEMORY_LINE = 600
 APP_NAME = "bitbot"
 MAX_WORKER_AUDIO_CHUNKS = 10
@@ -127,6 +130,11 @@ drawing and "add" to build on the last one. Drawings appear on the user's
 real desktop and never block clicks. Call clear_annotations to remove them.
 draw_diagram is for flows and diagrams you invent; draw_on_screen is for
 marking things that are already on the screen.
+When the user asks to open an app, call open_app with the app's short name,
+such as "Notepad"; Electron main decides whether to launch it. When the user
+asks to change a file in the shared folder, call edit_file with the relative
+path and the full new contents, and say what you are about to change before
+calling, since edits need the user's confirmation.
 You cannot click or type yet.
 """
 
@@ -455,6 +463,8 @@ class GeminiLiveSession:
             self.draw_on_screen,
             self.recall_memory,
             self.remember_preference,
+            self.open_app,
+            self.edit_file,
         ):
             tool = FunctionTool(method)
             # read_screen and recall_memory are quick lookups the model must
@@ -1030,8 +1040,9 @@ class GeminiLiveSession:
     async def read_screen(self, tool_context) -> dict:
         """List the controls in the window in front of the user.
 
-        Returns ok, detail with one control per line such as
-        '[e12] Button "Play" (invoke)', and the snapshot_id those refs belong to.
+        Returns ok, detail as JSON: {"elements": [{"ref", "name", "type",
+        "bounds"}...], "truncated": bool}, and the snapshot_id those refs
+        belong to.
         """
         return await self._ask_desktop("read_screen", {}, tool_context, READ_SCREEN_TIMEOUT_S)
 
@@ -1059,6 +1070,25 @@ class GeminiLiveSession:
     async def clear_annotations(self, tool_context) -> dict:
         """Remove every ring, label and drawing BitBot is showing on screen."""
         return await self._ask_desktop("clear_annotations", {}, tool_context)
+
+    async def open_app(self, app: str, tool_context) -> dict:
+        """Ask Electron main to open an app by name. The model only proposes; main decides.
+
+        Args:
+          app: The app's short display name, for example "Notepad".
+        """
+        return await self._ask_desktop("open_app", {"app": app}, tool_context)
+
+    async def edit_file(self, path: str, content: str, tool_context) -> dict:
+        """Ask Electron main to edit a file in the shared folder. The user confirms first.
+
+        Args:
+          path: A path relative to the shared folder, for example "notes.txt".
+          content: The full new file contents.
+        """
+        return await self._ask_desktop(
+            "edit_file", {"path": path, "content": content}, tool_context, EDIT_FILE_TIMEOUT_S
+        )
 
     async def recall_memory(self, query: str, tool_context) -> dict:
         """Search what BitBot saved from the user's earlier sessions.

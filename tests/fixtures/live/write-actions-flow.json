@@ -1,0 +1,21 @@
+{
+  "description": "Scripted Live session for the write-actions milestone. The model proposes open_app then edit_file; the desktop answers each with a scripted tool_result. Synthetic data only.",
+  "turns": [
+    {
+      "match": ["open Notepad"],
+      "events": [
+        { "kind": "tool_call", "name": "open_app", "call_id": "call-open", "args": { "app": "Notepad" } },
+        { "kind": "speech", "text": "Opening Notepad." },
+        { "kind": "turn_complete", "delay_ms": 60 }
+      ]
+    },
+    {
+      "match": ["edit notes.txt"],
+      "events": [
+        { "kind": "tool_call", "name": "edit_file", "call_id": "call-edit", "args": { "path": "notes.txt", "content": "line one\nline two\n" } },
+        { "kind": "speech", "text": "I'll write notes.txt in the shared folder." },
+        { "kind": "turn_complete", "delay_ms": 60 }
+      ]
+    }
+  ]
+}

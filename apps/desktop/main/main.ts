@@ -22,7 +22,8 @@ import {
   systemPreferences,
   type IpcMainInvokeEvent,
 } from "electron";
-import { writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -48,7 +49,17 @@ import {
 } from "../shared/ipc";
 import { CostMeter, parseSpendLimit } from "./cost-meter";
 import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
-import { consentPrompt, memoryEnablePrompt, memoryForgetPrompt, type Consent } from "./consent";
+import {
+  actionsPrompt,
+  consentPrompt,
+  memoryEnablePrompt,
+  memoryForgetPrompt,
+  type Consent,
+} from "./consent";
+import { askActions } from "./actions-consent";
+import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./app-launcher";
+import { FileEditor } from "./file-editor";
+import { ScreenTools } from "./screen-tools";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
 import { DesktopDrawing } from "./desktop-drawing";
 import { DesktopOverlay } from "./desktop-overlay";
@@ -61,10 +72,16 @@ import { createOverlayWindow } from "./overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
 import { ScreenActions } from "./screen-actions";
-import { UiaReader } from "./ui-automation";
+import { runPowerShellScript } from "./powershell-host";
+import { UiaReader, appShortcutsScriptPath, foregroundProcessScriptPath } from "./ui-automation";
 import { PowerShellActionDriver } from "./action-driver";
 import { formatUsd, PRICING } from "../shared/pricing";
-import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
+import {
+  MAX_TEXT_LENGTH,
+  WorkerBridge,
+  type Contracts,
+  type ScreenToolsHandler,
+} from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
 import {
   allowsPermission,
@@ -400,6 +417,80 @@ const DESKTOP_DRAW =
  */
 const DESKTOP_ACTIONS = process.env.BITBOT_DESKTOP_ACTIONS === "1" && process.platform === "win32";
 
+/**
+ * Opening apps and editing files (#31) are asked about in their own dialog at
+ * session start, for Gemini sessions and when desktop actions are turned on.
+ * The local fake session asks nothing, so it never has an actions grant.
+ */
+const ASK_ACTIONS = GEMINI || DESKTOP_ACTIONS;
+
+// Fixed, trusted targets. Without an absolute SystemRoot none of the Windows
+// ones is listed, so a relative path can never resolve against cwd.
+const systemRoot = process.env.SystemRoot ?? "";
+const sys32 = path.win32.isAbsolute(systemRoot) ? path.win32.join(systemRoot, "System32") : null;
+const BUILTIN_APPS: InstalledApp[] = [
+  ...(sys32
+    ? [
+        { name: "Notepad", targetPath: path.win32.join(sys32, "notepad.exe") },
+        { name: "Calculator", targetPath: path.win32.join(sys32, "calc.exe") },
+        { name: "Paint", targetPath: path.win32.join(sys32, "mspaint.exe") },
+        { name: "Explorer", targetPath: path.win32.join(systemRoot, "explorer.exe") },
+      ]
+    : []),
+  { name: "VS Code", targetPath: "C:\\Program Files\\Microsoft VS Code\\Code.exe" },
+  {
+    name: "Brave",
+    targetPath: "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+  },
+].filter((app) => process.platform === "win32" && existsSync(app.targetPath));
+
+async function listInstalledApps(): Promise<InstalledApp[]> {
+  const output = await runPowerShellScript(appShortcutsScriptPath());
+  let entries: unknown = [];
+  try {
+    entries = output ? JSON.parse(output) : [];
+  } catch {
+    entries = [];
+  }
+  return parseAppShortcuts(Array.isArray(entries) ? entries : [], BUILTIN_APPS, existsSync);
+}
+
+async function foregroundImageName(): Promise<string | null> {
+  const output = await runPowerShellScript(foregroundProcessScriptPath());
+  return typeof output === "string" && output.trim() !== "" ? output.trim() : null;
+}
+
+/** The worker waits 150 s for an edit (EDIT_FILE_TIMEOUT_S), so close first. */
+const EDIT_CONFIRM_MS = 120_000;
+
+/**
+ * Native confirmation for an `edit_file` proposal: names the file (basename
+ * only) and the size of the change. `["Discard", "Apply edits"]`, default
+ * Discard (button index 0). Returns true only on "Apply edits".
+ */
+async function confirmEditFile(
+  bar: BrowserWindow,
+  summary: { basename: string; oldLines: number; newLines: number },
+  signal: AbortSignal,
+): Promise<boolean> {
+  // Closed as Discard on Stop, a new task or session end, and after
+  // EDIT_CONFIRM_MS so it never outlives the worker's wait for the answer.
+  const closeOn = AbortSignal.any([signal, AbortSignal.timeout(EDIT_CONFIRM_MS)]);
+  const { response } = await dialog.showMessageBox(bar, {
+    type: "question",
+    message: `Edit "${summary.basename}"?`,
+    detail:
+      `Old: ${summary.oldLines} line(s), new: ${summary.newLines} line(s).` +
+      ` Apply edits to write the replacement, or Discard to leave the file untouched.`,
+    buttons: ["Discard", "Apply edits"],
+    defaultId: 0,
+    cancelId: 0,
+    signal: closeOn,
+  });
+  if (closeOn.aborted) return false;
+  return response === 1;
+}
+
 let desktopDrawing: DesktopDrawing | null = null;
 
 function getDesktopDrawing(): DesktopDrawing {
@@ -493,6 +584,7 @@ function createBridge(
   timingLog: TimingLog,
   memory: MemoryService,
   limitUsd: number | null,
+  screenTools: ScreenToolsHandler,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -690,6 +782,7 @@ function createBridge(
     canAcceptVoiceTurn: () => mic.state === "live",
     timing: timingLog,
     ...(screenActions ? { screen: screenActions } : {}),
+    screenTools,
     memory: {
       context: () => memory.context(),
       recall: (query) => memory.recall(query),
@@ -757,6 +850,9 @@ function registerIpc(
   let handle: BridgeHandle | null = null;
   let starting: Promise<void> | null = null;
   let consent: Consent = { screen: false, mic: false };
+  // The actions grant (#31) lasts for one session and is never saved.
+  let actionsConsent = false;
+  let workspaceRoot: string | null = null;
   let screenPaused = false;
   const shareTarget = screenShareTarget();
   const screenTo: ScreenDestination = shareTarget ?? MIC_TO;
@@ -766,6 +862,41 @@ function registerIpc(
     screenStatus = { state, to: screenTo };
     if (bar.isDestroyed()) return;
     bar.webContents.send(EVENTS.screen, screenStatus);
+  };
+  const launcher = new AppLauncher({
+    listApps: listInstalledApps,
+    spawn,
+    foregroundImage: foregroundImageName,
+    timeoutMs: 5000,
+  });
+  const editor = new FileEditor({
+    workspaceRoot: () => workspaceRoot,
+    confirm: (summary, signal) => confirmEditFile(bar, summary, signal),
+    timing: timingLog,
+    now: () => performance.now(),
+  });
+  const screenTools = new ScreenTools({
+    timing: timingLog,
+    now: () => performance.now(),
+    canActions: () => actionsConsent,
+    launcher,
+    editor,
+  });
+  const screenToolsHandler: ScreenToolsHandler = (req) => {
+    const p = req.payload;
+    if (req.type === "open_app") {
+      return screenTools.openApp(
+        typeof p.app === "string" ? p.app : "",
+        req.isCurrentTask,
+        req.signal,
+      );
+    }
+    return screenTools.editFile(
+      typeof p.path === "string" ? p.path : "",
+      typeof p.content === "string" ? p.content : "",
+      req.isCurrentTask,
+      req.signal,
+    );
   };
   // Only the bar's own page may call these.
   const fromBar = (event: IpcMainInvokeEvent) =>
@@ -839,6 +970,7 @@ function registerIpc(
         timingLog,
         memory,
         limitUsd,
+        screenToolsHandler,
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
@@ -852,6 +984,18 @@ function registerIpc(
     }
     if (handle.bridge.state === "error") await handle.bridge.shutdown();
     if (bar.isDestroyed()) return;
+    let grant = { actionsConsent: false, workspaceRoot: null as string | null };
+    if (ASK_ACTIONS) {
+      const asked = await askActions(actionsPrompt(), {
+        showMessageBox: (options) => dialog.showMessageBox(bar, options),
+        showOpenDialog: (options) => dialog.showOpenDialog(bar, options),
+      });
+      if (!asked || bar.isDestroyed()) return;
+      grant = asked;
+    }
+    actionsConsent = grant.actionsConsent;
+    workspaceRoot = grant.workspaceRoot;
+    screenTools.resetLaunchCount();
     consent = answer;
     screenPaused = false;
     handle.cost.reset();
@@ -896,7 +1040,10 @@ function registerIpc(
     }
   });
   ipcMain.handle(CHANNELS.endSession, async (event) => {
-    if (fromBar(event)) await handle?.bridge.shutdown();
+    if (!fromBar(event)) return;
+    actionsConsent = false;
+    workspaceRoot = null;
+    await handle?.bridge.shutdown();
   });
   ipcMain.handle(CHANNELS.stopTask, (event) => {
     if (fromBar(event)) handle?.bridge.stopTask();

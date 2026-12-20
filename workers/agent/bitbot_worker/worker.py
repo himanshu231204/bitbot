@@ -33,6 +33,10 @@ RECAP_MODEL_CHARS = 250
 # Element refs come from a read_screen snapshot, for example "e12".
 ELEMENT_REF = re.compile(r"e[0-9]{1,5}")  # use fullmatch: "$" accepts a final newline
 MAX_LABEL = 60
+MAX_APP = 60
+MAX_PATH = 260
+MAX_CONTENT = 65536
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
 class _BadArguments(ValueError):
@@ -159,6 +163,44 @@ def _clear_annotations(args: dict[str, Any], frame_id: str | None) -> dict[str, 
     return {}
 
 
+def _open_app(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    app = args.get("app")
+    if not isinstance(app, str):
+        raise _BadArguments("invalid_arguments", "app must be a name such as Notepad")
+    app = app.strip()
+    if not app:
+        raise _BadArguments("invalid_arguments", "app must not be empty")
+    if len(app) > MAX_APP:
+        raise _BadArguments("invalid_arguments", f"app must be 1 to {MAX_APP} characters")
+    return {"app": app}
+
+
+def _edit_file(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    path = args.get("path")
+    content = args.get("content")
+    problems: list[str] = []
+    if not isinstance(path, str):
+        problems.append("path must name a file in the shared folder")
+    else:
+        path = path.strip()
+        if not path:
+            problems.append("path must not be empty")
+        elif len(path) > MAX_PATH:
+            problems.append(f"path must be at most {MAX_PATH} characters")
+        elif _DRIVE_PREFIX.match(path) or path.startswith(("\\", "/")):
+            problems.append("path must be relative, not a drive, UNC or rooted path")
+        elif ".." in re.split(r"[\\/]", path):
+            # Same rule as message.v0.schema.json: no ".." path segment.
+            problems.append("path must stay inside the shared folder (no '..')")
+    if not isinstance(content, str):
+        problems.append("content must be text")
+    elif len(content) > MAX_CONTENT:
+        problems.append(f"content must be at most {MAX_CONTENT} characters")
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {"path": path, "content": content}
+
+
 def _recall_memory(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
     query = args.get("query")
     if not isinstance(query, str) or not query.strip() or len(query) > MAX_RECALL_QUERY:
@@ -221,6 +263,8 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "read_screen": ("read_screen", _read_screen),
     "show_annotation": ("show_annotation", _show_annotation),
     "clear_annotations": ("clear_annotations", _clear_annotations),
+    "open_app": ("open_app", _open_app),
+    "edit_file": ("edit_file", _edit_file),
     "draw_on_screen": ("draw_on_screen", _draw_on_screen),
     "recall_memory": ("recall_memory", _recall_memory),
 }
@@ -301,6 +345,10 @@ class Worker:
         self._task_turn: dict[str, int] = {}
         self._finished: set[str] = set()
         self._completed_task: str | None = None
+        # Write proposals (open_app, edit_file) are non-blocking for the model,
+        # so the turn often completes while the user is still confirming. Their
+        # results are forwarded for the just-completed task too: call_id -> task_id.
+        self._open_writes: dict[str, str] = {}
         self.latest_frame_id: str | None = None
         self.dropped_events = 0
         self._media_state_set = False
@@ -404,9 +452,11 @@ class Worker:
         elif type_ == "cancel":
             await self._cancel(task_id, payload.get("reason", "stop"))
         elif type_ == "tool_result":
-            if task_id == self.active_task:
+            call_id = payload["call_id"]
+            open_write = self._open_writes.pop(call_id, None) == task_id
+            if task_id == self.active_task or (open_write and task_id == self._completed_task):
                 await self.session.send_tool_result(
-                    payload["call_id"],
+                    call_id,
                     payload["ok"],
                     payload.get("detail", ""),
                     payload.get("snapshot_id"),
@@ -530,6 +580,7 @@ class Worker:
         if self.active_task:
             await self._cancel(self.active_task, "superseded")
         self._completed_task = None
+        self._open_writes.clear()
         self._turn += 1
         self._turn_task[self._turn] = task_id
         self._task_turn[task_id] = self._turn
@@ -615,6 +666,7 @@ class Worker:
             # playing; retire that turn's stream before the next request.
             self._completed_task = None
             await self.session.interrupt(self._task_turn[task_id])
+        self._open_writes = {c: t for c, t in self._open_writes.items() if t != task_id}
         if reason != "superseded":
             self._drop_pending_voice_turns()
         self.emit("cancel_ack", task_id, {"reason": reason})
@@ -840,6 +892,8 @@ class Worker:
             self._reply(event.call_id, False, f"{exc.code.replace('_', ' ')}: {exc}")
             return
         self.emit(message_type, task_id, {"call_id": event.call_id, **payload})
+        if message_type in ("open_app", "edit_file"):
+            self._open_writes[event.call_id] = task_id
         if message_type == "diagram_proposal" and self._memory_enabled:
             self._notes.setdefault(task_id, _TaskNotes()).diagrams += 1
 

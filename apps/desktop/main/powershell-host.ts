@@ -1,3 +1,4 @@
+import { execFile, type ExecFileOptions } from "node:child_process";
 import path from "node:path";
 
 type Env = Record<string, string | undefined>;
@@ -92,4 +93,48 @@ export function powershellArgs(script: string): string[] {
     "-File",
     script,
   ];
+}
+
+type ExecFile = (
+  file: string,
+  args: string[],
+  options: ExecFileOptions & { encoding: "utf8" },
+  callback: (error: Error | null, stdout: string) => void,
+) => { stdin?: { end(): void } | null };
+
+/**
+ * Run one of BitBot's own helper scripts and return its stdout, or null when
+ * PowerShell cannot be found, the script fails, times out or is aborted.
+ * Same executable, arguments and environment as the screen reader.
+ */
+export function runPowerShellScript(
+  script: string,
+  options: { env?: Env; exec?: ExecFile; signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<string | null> {
+  const source = options.env ?? process.env;
+  const executable = powershellExecutable(source);
+  const env = powershellEnv(source);
+  const signal = options.signal;
+  if (!executable || !env || signal?.aborted) return Promise.resolve(null);
+  const exec = options.exec ?? (execFile as unknown as ExecFile);
+  return new Promise((resolve) => {
+    const child = exec(
+      executable,
+      powershellArgs(script),
+      {
+        env,
+        windowsHide: true,
+        timeout: options.timeoutMs ?? 5000,
+        maxBuffer: 256 * 1024,
+        signal,
+        encoding: "utf8",
+      },
+      (error, stdout) => {
+        if (error || signal?.aborted) return resolve(null);
+        resolve(typeof stdout === "string" ? stdout : null);
+      },
+    );
+    // An open stdin can keep powershell.exe waiting for input; send none.
+    child.stdin?.end();
+  });
 }

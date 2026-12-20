@@ -445,6 +445,96 @@ test("Stop clears whatever is drawn on the desktop", async () => {
   await bridge.shutdown();
 });
 
+test("an injected screenTools handler answers open_app: ok and detail ride tool_result", async () => {
+  const requests = [];
+  const handler = async (req) => {
+    requests.push(req);
+    return { ok: true, detail: "opened Notepad" };
+  };
+  const { bridge, seen, until } = await started("open-app", { screenTools: handler });
+  bridge.sendText("open notepad");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.deepEqual(result, {
+    protocol_version: 0,
+    type: "tool_result",
+    task_id: "t-1",
+    payload: {
+      call_id: "call-open",
+      ok: true,
+      detail: "opened Notepad",
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].taskId, "t-1");
+  assert.equal(requests[0].type, "open_app");
+  assert.deepEqual(requests[0].payload, { call_id: "call-open", app: "Notepad" });
+  assert.ok(requests[0].signal instanceof AbortSignal);
+  assert.equal(requests[0].signal.aborted, false);
+  await bridge.shutdown();
+});
+
+test("the screenTools handler receives an isCurrentTask closure tracking the active task", async () => {
+  const requests = [];
+  const handler = async (req) => {
+    requests.push(req);
+    return { ok: true, detail: "opened Notepad" };
+  };
+  const { bridge, until } = await started("open-app", { screenTools: handler });
+  bridge.sendText("open notepad");
+  await until(() => requests.length === 1);
+  assert.equal(typeof requests[0].isCurrentTask, "function");
+  assert.equal(requests[0].isCurrentTask(), true, "isCurrentTask is true while the task is active");
+  bridge.stopTask();
+  assert.equal(requests[0].isCurrentTask(), false, "isCurrentTask is false after Stop");
+  await bridge.shutdown();
+});
+
+test("Stop aborts the in-flight screenTools signal and no late result is written", async () => {
+  let seenSignal = null;
+  let aborted = false;
+  const handler = (req) =>
+    new Promise((resolve) => {
+      seenSignal = req.signal;
+      req.signal.addEventListener(
+        "abort",
+        () => {
+          aborted = true;
+          resolve({ ok: false, detail: "aborted" });
+        },
+        { once: true },
+      );
+    });
+  const { bridge, seen } = await started("open-app", { screenTools: handler });
+  bridge.sendText("open notepad");
+  // The handler records no bridge event, so poll instead of using until().
+  for (let i = 0; i < 500 && seenSignal === null; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(seenSignal !== null, "handler was invoked");
+  bridge.stopTask();
+  for (let i = 0; i < 500 && !aborted; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(aborted, "handler signal aborted on Stop");
+  assert.equal(seenSignal.aborted, true);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(
+    !seen.sent.some((m) => m.type === "tool_result"),
+    "no tool_result for the stopped task",
+  );
+  await bridge.shutdown();
+});
+
+test("a screenTools handler that throws fails closed with the refusal", async () => {
+  const handler = async () => {
+    throw new Error("boom");
+  };
+  const { bridge, seen, until } = await started("open-app", { screenTools: handler });
+  bridge.sendText("open notepad");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.equal(result.payload.ok, false);
+  assert.match(result.payload.detail, /not available yet/);
+  await bridge.shutdown();
+});
+
 test("a worker crash ends the session with a recoverable error and no restart loop", async () => {
   const { bridge, seen, until } = await started("crash");
   bridge.sendText("go");
@@ -1305,5 +1395,79 @@ test("a task that completes stops its click in flight", async () => {
   await until(() => seen.states.at(-1) === "listening");
   assert.equal(calls.signals.at(-1).aborted, true);
   release();
+  await bridge.shutdown();
+});
+
+test("edit_file from the worker reaches the screenTools handler and its answer rides tool_result", async () => {
+  const requests = [];
+  const handler = async (req) => {
+    requests.push(req);
+    return { ok: true, detail: "edited notes.txt" };
+  };
+  const { bridge, seen, until } = await started("edit-file", { screenTools: handler });
+  bridge.sendText("add hello to notes.txt");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  assert.equal(bridge.dropped.invalid, 0);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].type, "edit_file");
+  assert.deepEqual(requests[0].payload, {
+    call_id: "call-edit",
+    path: "notes.txt",
+    content: "hello\n",
+  });
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.deepEqual(result.payload, { call_id: "call-edit", ok: true, detail: "edited notes.txt" });
+  await bridge.shutdown();
+});
+
+test("a turn that completes keeps a pending edit alive and still returns its answer", async () => {
+  let req;
+  let answer;
+  const handler = (r) => {
+    req = r;
+    return new Promise((resolve) => (answer = resolve));
+  };
+  const { bridge, seen, until } = await started("edit-file-complete", { screenTools: handler });
+  bridge.sendText("add hello to notes.txt");
+  await until(() => req !== undefined && seen.states.at(-1) === "listening");
+  assert.equal(req.signal.aborted, false, "completion must not close the confirmation");
+  assert.equal(req.isCurrentTask(), true, "the edit stays authorised after the turn ends");
+  answer({ ok: true, detail: "edited notes.txt" });
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.deepEqual(result.payload, { call_id: "call-edit", ok: true, detail: "edited notes.txt" });
+  await bridge.shutdown();
+});
+
+test("Stop after the turn completes still cancels a pending edit and writes nothing", async () => {
+  let req;
+  let answer;
+  const handler = (r) => {
+    req = r;
+    return new Promise((resolve) => (answer = resolve));
+  };
+  const { bridge, seen, until } = await started("edit-file-complete", { screenTools: handler });
+  bridge.sendText("add hello to notes.txt");
+  await until(() => req !== undefined && seen.states.at(-1) === "listening");
+  bridge.stopTask();
+  assert.equal(req.signal.aborted, true);
+  assert.equal(req.isCurrentTask(), false);
+  answer({ ok: true, detail: "edited notes.txt" });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(seen.sent.filter((m) => m.type === "tool_result").length, 0);
+  await bridge.shutdown();
+});
+
+test("a new request after the turn completes cancels a pending edit", async () => {
+  let req;
+  const handler = (r) => {
+    req = r;
+    return new Promise(() => {});
+  };
+  const { bridge, until } = await started("edit-file-complete", { screenTools: handler });
+  bridge.sendText("add hello to notes.txt");
+  await until(() => req !== undefined && bridge.state === "listening");
+  bridge.sendText("never mind");
+  assert.equal(req.signal.aborted, true);
   await bridge.shutdown();
 });

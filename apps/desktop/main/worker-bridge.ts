@@ -17,6 +17,7 @@ import { redactSecrets } from "./key-store";
 import { workerApiKeys } from "./worker-config";
 import type { FrameMetadata } from "./desktop-capture";
 import type { ClickOutcome, ClickProposal } from "./screen-actions";
+import type { ScreenToolResult } from "./screen-tools";
 import type { TimingLog, TimingRecordInput, TimingStage } from "./timing-log";
 import {
   MAX_TEXT_LENGTH,
@@ -125,6 +126,21 @@ export interface BridgeEvents {
   log(line: string): void;
 }
 
+/** A screen-tool proposal from the worker, validated against the active task. */
+export interface ScreenToolRequest {
+  taskId: string;
+  type: "open_app" | "edit_file";
+  payload: Record<string, unknown>;
+  signal: AbortSignal;
+  /** True while this request's task is still the bridge's active task. */
+  isCurrentTask: () => boolean;
+}
+
+export type { ScreenToolResult };
+
+/** Main's screen-tools handler. Absent, the bridge refuses fail-closed as before. */
+export type ScreenToolsHandler = (req: ScreenToolRequest) => Promise<ScreenToolResult>;
+
 export interface BridgeOptions {
   command: string;
   args: string[];
@@ -142,6 +158,8 @@ export interface BridgeOptions {
   memory?: MemoryHooks;
   /** Screen reading and clicking. Without it both are refused as not available. */
   screen?: ScreenHooks;
+  /** Opening apps and editing files (actions consent). Absent = both refused. */
+  screenTools?: ScreenToolsHandler;
   /** Opt-in NDJSON timing logger for desktop and worker stages. */
   timing?: TimingLog;
   /** Monotonic millisecond clock override for tests. */
@@ -168,6 +186,8 @@ const FROM_WORKER = new Set([
   "read_screen",
   "show_annotation",
   "clear_annotations",
+  "open_app",
+  "edit_file",
   "click_element",
   "draw_on_screen",
   "recall_memory",
@@ -196,6 +216,13 @@ export class WorkerBridge {
   private pendingShutdown: Promise<void> | null = null;
   /** Aborts the active task's screen read or click; replaced per task. */
   private screenAbort: { taskId: string; controller: AbortController } | null = null;
+  /**
+   * Write actions (open_app, edit_file) are non-blocking for the model: its turn
+   * often ends while the user is still answering the confirmation. They are
+   * cancelled by Stop, a newer request, voice takeover, shutdown and failure,
+   * but not by the turn completing.
+   */
+  private writeAbort: { taskId: string; controller: AbortController } | null = null;
   /** Messages dropped in the current session because they failed validation or were stale. */
   readonly dropped = { malformed: 0, invalid: 0, stale: 0 };
 
@@ -551,12 +578,17 @@ export class WorkerBridge {
         return this.onScreenRequest(taskId, msg.type, p);
       case "recall_memory":
         return this.onRecallMemory(taskId, p);
+      case "open_app":
+      case "edit_file":
+        void this.onAction(taskId, msg.type, p);
+        return;
       case "interrupted":
         this.options.events.flush?.();
         return;
       case "complete":
-        // A finished task may not leave a click running behind it.
-        this.abortScreen();
+        // A finished task may not leave a click running behind it. A pending
+        // write keeps its confirmation open (see writeAbort).
+        this.abortScreen({ keepWrites: true });
         this.finished = taskId;
         this.active = null;
         this.setState("listening");
@@ -591,6 +623,11 @@ export class WorkerBridge {
     this.options.events.diagram?.({ taskId, basedOnFrameId, diagram });
   }
 
+  private actionRefusal(type: string): ScreenToolResult {
+    const what = type === "open_app" ? "Opening an app" : "Editing a file";
+    return { ok: false, detail: `${what} is not available yet in this version of BitBot.` };
+  }
+
   private onDraw(taskId: string, p: Record<string, unknown>): void {
     const callId = p.call_id as string;
     const draw = this.options.events.draw;
@@ -612,8 +649,24 @@ export class WorkerBridge {
     return this.screenAbort.controller.signal;
   }
 
-  /** Stop, a new task or the end of the session: nothing read earlier may be clicked. */
-  private abortScreen(): void {
+  /** Cancels the task's pending open_app or edit_file; replaced per task. */
+  private writeSignal(taskId: string): AbortSignal {
+    if (this.writeAbort?.taskId !== taskId) {
+      this.writeAbort?.controller.abort();
+      this.writeAbort = { taskId, controller: new AbortController() };
+    }
+    return this.writeAbort.controller.signal;
+  }
+
+  /**
+   * Stop, a new task or the end of the session: nothing read earlier may be
+   * clicked, and pending writes are cancelled unless `keepWrites` (turn end).
+   */
+  private abortScreen(options: { keepWrites?: boolean } = {}): void {
+    if (!options.keepWrites) {
+      this.writeAbort?.controller.abort();
+      this.writeAbort = null;
+    }
     this.screenAbort?.controller.abort();
     this.screenAbort = null;
     this.options.screen?.cancel();
@@ -676,9 +729,8 @@ export class WorkerBridge {
   }
 
   /**
-   * The model asked to read the screen's UI Automation tree or to point at a
-   * control. Main owns both. Until the Windows reader (#31) and the overlay
-   * (#30) exist, refuse with a reason the model can say out loud.
+   * Reading the screen without ScreenActions, or pointing at a control: not
+   * available yet, so refuse with a reason the model can say out loud.
    */
   private onScreenRequest(taskId: string, type: string, p: Record<string, unknown>): void {
     const what = type === "read_screen" ? "Reading the screen's controls" : "Pointing on screen";
@@ -687,6 +739,47 @@ export class WorkerBridge {
       ok: false,
       detail: `${what} is not available yet in this version of BitBot.`,
     });
+  }
+
+  /**
+   * The model proposed opening an app or editing a file. Main decides. With no
+   * handler injected, refuse fail-closed; with one, await it under the task's
+   * screen signal, which Stop, a new task, completion and shutdown abort, and
+   * write its result back only if the task is still the active one.
+   */
+  private async onAction(taskId: string, type: string, p: Record<string, unknown>): Promise<void> {
+    const callId = p.call_id as string;
+    const handler = this.options.screenTools;
+    if (!handler) {
+      this.write("tool_result", taskId, {
+        call_id: callId,
+        ok: false,
+        detail: this.actionRefusal(type).detail,
+      });
+      return;
+    }
+    // Only the task that is running may start a write; once started, the write
+    // outlives the turn's completion but not Stop, a newer task or shutdown.
+    if (this.stopping || this.active !== taskId) return;
+    const signal = this.writeSignal(taskId);
+    let result: ScreenToolResult;
+    try {
+      result = await handler({
+        taskId,
+        type: type as ScreenToolRequest["type"],
+        payload: p,
+        signal,
+        isCurrentTask: () => !this.stopping && !signal.aborted,
+      });
+    } catch {
+      result = this.actionRefusal(type);
+    }
+    // Stopped, superseded or shut down while awaiting: write nothing.
+    if (this.stopping || signal.aborted) return;
+    if (!result || typeof result.ok !== "boolean" || typeof result.detail !== "string") {
+      result = this.actionRefusal(type);
+    }
+    this.write("tool_result", taskId, { call_id: callId, ok: result.ok, detail: result.detail });
   }
 
   /**
