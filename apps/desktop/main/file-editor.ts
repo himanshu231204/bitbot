@@ -15,7 +15,6 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
-  statSync,
   type Stats,
   unlinkSync,
   writeFileSync,
@@ -181,11 +180,19 @@ export class FileEditor {
     // 9. Re-stat: mtimeMs/size must match the proposal-time snapshot.
     let after: Stats;
     try {
-      after = statSync(target);
+      // lstat, as before the dialog: a file swapped for a link must not pass
+      // by following the link to something of the same size and time.
+      after = lstatSync(target);
     } catch {
       return { ok: false, detail: CHANGED_UNDERNEATH };
     }
-    if (after.mtimeMs !== targetStat.mtimeMs || after.size !== targetStat.size) {
+    if (
+      !after.isFile() ||
+      after.dev !== targetStat.dev ||
+      after.ino !== targetStat.ino ||
+      after.mtimeMs !== targetStat.mtimeMs ||
+      after.size !== targetStat.size
+    ) {
       return { ok: false, detail: CHANGED_UNDERNEATH };
     }
 

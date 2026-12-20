@@ -406,3 +406,33 @@ test("an already stopped edit asks nothing", async () => {
     cleanup();
   }
 });
+
+test("a file swapped for a link while the confirmation is open is not written", async () => {
+  const { utimesSync } = await import("node:fs");
+  const { root, cleanup } = makeWorkspace();
+  try {
+    const full = write(root, "notes.txt", Buffer.from("same\n"));
+    const decoy = write(root, "decoy.txt", Buffer.from("SAME\n"));
+    // Same size and the same whole-second times, so only the link check can tell.
+    utimesSync(full, 1_700_000_000, 1_700_000_000);
+    utimesSync(decoy, 1_700_000_000, 1_700_000_000);
+    const { calls, confirm, release } = controllableConfirm();
+    const editor = new FileEditor({ workspaceRoot: () => root, confirm });
+    const pending = editor.editFile("notes.txt", "replacement\n", () => true);
+    await waitFor(() => calls.length === 1);
+    unlinkSync(full);
+    try {
+      symlinkSync(decoy, full);
+    } catch (err) {
+      if (err.code === "EPERM" || err.code === "EACCES") return release(true);
+      throw err;
+    }
+    release(true);
+    const r = await pending;
+    assert.equal(r.ok, false, "the swapped target must be refused");
+    assert.equal(lstatSync(full).isSymbolicLink(), true, "the link was left in place");
+    assert.equal(read(decoy).toString("utf8"), "SAME\n");
+  } finally {
+    cleanup();
+  }
+});
