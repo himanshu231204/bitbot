@@ -233,3 +233,18 @@ test("writes sanitized meta and allowlisted event lines without private extras",
     dropped_frames: 3,
   });
 });
+
+test("the click path's stages are recorded", () => {
+  const filePath = makeTempFile();
+  const log = new TimingLog(filePath, baseMeta);
+  const stages = ["screen_observed", "action_proposed", "input_dispatched", "verified_action"];
+  stages.forEach((stage, i) => log.record({ domain: "desktop", tsMs: i, stage, taskId: "t-1" }));
+  log.close?.();
+  const recorded = readFileSync(filePath, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((r) => r.stage)
+    .map((r) => r.stage);
+  assert.deepEqual(recorded, stages);
+});

@@ -1203,3 +1203,107 @@ test("diagnostics redact the worker's original keys even after the next key is s
     "worker: credentials: [redacted] [redacted]",
   );
 });
+
+/** Screen hooks that record what main asked of them; click waits for release() if held. */
+function screenHooks({ hold = false, outcome = "verified" } = {}) {
+  const calls = { read: [], click: [], cancel: 0, signals: [] };
+  let release;
+  const held = hold ? new Promise((r) => (release = r)) : Promise.resolve();
+  return {
+    calls,
+    release: () => release?.(),
+    hooks: {
+      read: async (taskId, signal) => {
+        calls.read.push(taskId);
+        calls.signals.push(signal);
+        return { ok: true, snapshot_id: "s-1", detail: 'e1 Button "Turn on"' };
+      },
+      click: async (taskId, payload, signal) => {
+        calls.click.push({ taskId, payload });
+        calls.signals.push(signal);
+        await held;
+        return signal.aborted
+          ? { ok: false, outcome: "cancelled", detail: "Stopped." }
+          : { ok: outcome === "verified", outcome, detail: "Clicked." };
+      },
+      cancel: () => calls.cancel++,
+    },
+  };
+}
+
+test("read_screen and click_element are answered by main's screen hooks", async () => {
+  const { hooks, calls } = screenHooks();
+  const { bridge, seen, until } = await started("click", { screen: hooks });
+  const taskId = bridge.sendText("turn it on");
+  await until(() => seen.states.at(-1) === "listening" && calls.click.length === 1);
+  assert.deepEqual(calls.read, [taskId]);
+  assert.equal(calls.click[0].taskId, taskId);
+  assert.equal(calls.click[0].payload.snapshot_id, "s-1");
+  assert.deepEqual(calls.click[0].payload.expect, { name: "Turn off" });
+  const results = seen.sent.filter((m) => m.type === "tool_result").map((m) => m.payload);
+  assert.deepEqual(results, [
+    { call_id: "call-read", ok: true, detail: 'e1 Button "Turn on"', snapshot_id: "s-1" },
+    { call_id: "call-click", ok: true, outcome: "verified", detail: "Clicked." },
+  ]);
+  for (const m of seen.sent) assert.deepEqual(contracts.validateMessage(m), [], JSON.stringify(m));
+  await bridge.shutdown();
+});
+
+test("Stop aborts a click in flight, drops its answer and a late click from that task", async () => {
+  const { hooks, calls, release } = screenHooks({ hold: true });
+  const { bridge, seen, until } = await started("click", { screen: hooks });
+  bridge.sendText("turn it on");
+  await waitFor(() => calls.click.length === 1);
+  const cancelsBefore = calls.cancel;
+  bridge.stopTask();
+  assert.equal(calls.signals.at(-1).aborted, true);
+  assert.ok(calls.cancel > cancelsBefore);
+  release();
+  await until(() =>
+    seen.logs.some((l) => /click_element/.test(l) && /not the active task/.test(l)),
+  );
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(calls.click.length, 1);
+  assert.equal(
+    seen.sent.some((m) => m.type === "tool_result" && m.payload.call_id === "call-click"),
+    false,
+  );
+  await bridge.shutdown();
+});
+
+test("a new request aborts the previous task's click", async () => {
+  const { hooks, calls, release } = screenHooks({ hold: true });
+  const { bridge } = await started("click", { screen: hooks });
+  bridge.sendText("turn it on");
+  await waitFor(() => calls.click.length === 1);
+  bridge.sendText("never mind");
+  assert.equal(calls.signals.find((_, i) => i === 1).aborted, true);
+  release();
+  await bridge.shutdown();
+});
+
+test("without screen hooks, reading and clicking are refused as not available", async () => {
+  const { bridge, seen, until } = await started("click");
+  bridge.sendText("turn it on");
+  await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 2);
+  const results = seen.sent.filter((m) => m.type === "tool_result").map((m) => m.payload);
+  assert.equal(results[0].call_id, "call-read");
+  assert.equal(results[0].ok, false);
+  assert.deepEqual(
+    { call_id: results[1].call_id, ok: results[1].ok, outcome: results[1].outcome },
+    { call_id: "call-click", ok: false, outcome: "blocked" },
+  );
+  assert.match(results[1].detail, /not available/);
+  await bridge.shutdown();
+});
+
+test("a task that completes stops its click in flight", async () => {
+  const { hooks, calls, release } = screenHooks({ hold: true });
+  const { bridge, seen, until } = await started("click-complete", { screen: hooks });
+  bridge.sendText("turn it on");
+  await waitFor(() => calls.click.length === 1);
+  await until(() => seen.states.at(-1) === "listening");
+  assert.equal(calls.signals.at(-1).aborted, true);
+  release();
+  await bridge.shutdown();
+});

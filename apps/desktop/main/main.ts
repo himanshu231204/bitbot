@@ -60,6 +60,9 @@ import { MicSession } from "./mic";
 import { createOverlayWindow } from "./overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
+import { ScreenActions } from "./screen-actions";
+import { UiaReader } from "./ui-automation";
+import { PowerShellActionDriver } from "./action-driver";
 import { formatUsd, PRICING } from "../shared/pricing";
 import { MAX_TEXT_LENGTH, WorkerBridge, type Contracts } from "./worker-bridge";
 import { workerCommand, workerEnv } from "./worker-config";
@@ -390,6 +393,13 @@ const DESKTOP_DRAW =
     ? false
     : process.env.BITBOT_DESKTOP_DRAW === "1" || process.platform === "win32";
 
+/**
+ * Reading the window in front and clicking its controls (#78) is off by
+ * default. BITBOT_DESKTOP_ACTIONS=1 turns it on, on Windows only, and it still
+ * needs screen-sharing consent for the session.
+ */
+const DESKTOP_ACTIONS = process.env.BITBOT_DESKTOP_ACTIONS === "1" && process.platform === "win32";
+
 let desktopDrawing: DesktopDrawing | null = null;
 
 function getDesktopDrawing(): DesktopDrawing {
@@ -537,6 +547,7 @@ function createBridge(
   const closeMedia = () => {
     mic.disconnect();
     flushSpeech();
+    screenActions?.cancel();
     setScreenPausedFlag(false);
     if (capture) {
       capture.stop();
@@ -553,6 +564,8 @@ function createBridge(
     if (paused) {
       if (getScreenState() === "off") return;
       setScreenPausedFlag(true);
+      // A read or click already under way stops, and no earlier read can be used.
+      screenActions?.cancel();
       stopDesktopCapture("paused");
       sendMediaState();
       return;
@@ -656,6 +669,16 @@ function createBridge(
     },
   });
   const { command, args, cwd } = workerCommand(REPO_ROOT);
+  // Main owns the gate: a proposal is checked against the active task, a fresh
+  // read and consent before the real pointer moves.
+  const screenActions = DESKTOP_ACTIONS
+    ? new ScreenActions({
+        reader: new UiaReader(),
+        driver: new PowerShellActionDriver(),
+        enabled: () => consent().screen && shareTarget !== null && !isScreenPaused(),
+        timing: timingLog,
+      })
+    : null;
   const bridge: WorkerBridge = new WorkerBridge({
     command,
     args,
@@ -666,6 +689,7 @@ function createBridge(
     requireMedia: shareTarget !== null || GEMINI,
     canAcceptVoiceTurn: () => mic.state === "live",
     timing: timingLog,
+    ...(screenActions ? { screen: screenActions } : {}),
     memory: {
       context: () => memory.context(),
       recall: (query) => memory.recall(query),

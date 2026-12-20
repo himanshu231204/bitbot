@@ -30,7 +30,8 @@ BitBot is an open-source, voice-first assistant for Windows. You talk while you 
 - **The Python worker** (`workers/agent`) runs Google ADK. It talks to Gemini Live, or to a scripted fake session so tests need no API key.
 - **Shared contracts** (`packages/contracts`) are versioned JSON Schemas that both sides validate, so a change to a message is a change to the schema first.
 - **Memory** is optional and off by default. BitBot keeps the conversation across Stop while the app runs, and with "Remember conversations" on it saves short text notes in a local SQLite file that only Electron main opens. Memory text is sent to Google for embeddings only while that setting is on. See [docs/memory.md](docs/memory.md).
-- **Planned:** a click-through overlay that points and draws on screen, actions in Windows apps and the browser, and connectors such as Gmail and Buffer through MCP.
+- **Clicking** is an early, opt-in preview (`BITBOT_DESKTOP_ACTIONS=1`, Windows only). Electron main checks each proposed click against the active task and a fresh read of the window, moves the real mouse, and reports success only when the screen shows the expected change. See [apps/desktop](apps/desktop/README.md#clicking-for-you-off-by-default).
+- **Planned:** a click-through overlay that points on screen, more actions in Windows apps and the browser, and connectors such as Gmail and Buffer through MCP.
 
 The design decisions behind this (the Skydive comparison, the live loop, framework choice, interruption and privacy rules) are in [docs/design.md](docs/design.md).
 

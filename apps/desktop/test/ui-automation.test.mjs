@@ -189,6 +189,6 @@ test("packaged PowerShell host uses a real unpacked path; development uses dist"
     path.join("resources", "app.asar.unpacked", "dist", "main", "uia-snapshot.ps1"),
   );
   const forge = createRequire(import.meta.url)("../forge.config.js");
-  assert.equal(forge.packagerConfig.asar.unpack, "**/dist/main/uia-snapshot.ps1");
+  assert.equal(forge.packagerConfig.asar.unpack, "**/dist/main/*.ps1");
   assert.ok(existsSync(new URL("../dist/main/uia-snapshot.ps1", import.meta.url)));
 });
