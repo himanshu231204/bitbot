@@ -460,14 +460,14 @@ async function foregroundImageName(): Promise<string | null> {
   return typeof output === "string" && output.trim() !== "" ? output.trim() : null;
 }
 
+/** The worker waits 150 s for an edit (EDIT_FILE_TIMEOUT_S), so close first. */
+const EDIT_CONFIRM_MS = 120_000;
+
 /**
  * Native confirmation for an `edit_file` proposal: names the file (basename
  * only) and the size of the change. `["Discard", "Apply edits"]`, default
  * Discard (button index 0). Returns true only on "Apply edits".
  */
-/** The worker waits 150 s for an edit (EDIT_FILE_TIMEOUT_S), so close first. */
-const EDIT_CONFIRM_MS = 120_000;
-
 async function confirmEditFile(
   bar: BrowserWindow,
   summary: { basename: string; oldLines: number; newLines: number },
