@@ -485,6 +485,20 @@ test("Ctrl+M works with Caps Lock or Shift", () => {
   expect(bitbot.setMuted).toHaveBeenCalledWith(true);
 });
 
+test("the Ctrl+M listener is added once, not again on every render", () => {
+  const added = vi.spyOn(window, "addEventListener");
+  render(<Bar />);
+  const keydownsAfterMount = added.mock.calls.filter(([type]) => type === "keydown").length;
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
+  actState("listening");
+  actMic({ state: "live", to: "local" });
+  expect(added.mock.calls.filter(([type]) => type === "keydown").length).toBe(keydownsAfterMount);
+  // The listener still sees the mic as it is now, not as it was at mount.
+  fireEvent.keyDown(window, { key: "m", ctrlKey: true });
+  expect(bitbot.setMuted).toHaveBeenCalledWith(true);
+  added.mockRestore();
+});
+
 test("Ctrl+M does nothing while the mic is off", () => {
   render(<Bar />);
   fireEvent.keyDown(window, { key: "m", ctrlKey: true });

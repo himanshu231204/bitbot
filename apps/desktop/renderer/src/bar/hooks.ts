@@ -1,4 +1,4 @@
-import { useEffect, type MutableRefObject } from "react";
+import { useEffect, useRef, type MutableRefObject } from "react";
 import { startCapture } from "../mic/capture";
 import { startPlayback } from "../speech/playback";
 
@@ -73,6 +73,11 @@ export function useDoubleEscapeStop(): void {
 
 /** Ctrl+M mutes/unmutes, but not while typing in the request box. */
 export function useMuteShortcut(toggleMute: () => void): void {
+  // The listener is added once and calls the latest handler, which Bar makes anew each render.
+  const latest = useRef(toggleMute);
+  useEffect(() => {
+    latest.current = toggleMute;
+  });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.ctrlKey || event.altKey || event.metaKey) return;
@@ -85,9 +90,9 @@ export function useMuteShortcut(toggleMute: () => void): void {
       )
         return;
       event.preventDefault();
-      toggleMute();
+      latest.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleMute]);
+  }, []);
 }
