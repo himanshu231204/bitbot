@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Gemini Live can propose verified clicks on Windows controls from a `read_screen` snapshot with `BITBOT_DESKTOP_ACTIONS=1`, active screen sharing and explicit click consent for the session.
 - Gemini Live can show a click-through guide pointer at a resolved Windows control. It follows its control when the window moves or resizes and stays up after BitBot finishes the turn. It clears when the control or window is gone, another window comes to the front, the display changes, sharing is paused, you press Stop or start a new request, or after 10 seconds. Windows hardware verification is pending.
 
+### Fixed
+
+- A Gemini API key typed while the previous one was still being saved is no longer cleared when that save finishes.
+
 ## [0.4.0] - 2026-12-20
 
 A developer preview that runs from source (Node.js and Python); there is still no installer, no signed build and no bundled worker (#53, #54, #55). Desktop drawing is on by default on Windows. Gemini Live, memory, desktop actions (`read_screen`, `click_element`, `open_app`, `edit_file`) and the session spend limit are opt-in and have not yet been verified end to end on real Windows hardware. Pointing (`show_annotation`), MCP connectors (`packages/integrations`) and the Ollama/Gemma offline session are not yet wired into the desktop app.

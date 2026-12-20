@@ -224,7 +224,8 @@ export function Bar() {
       .setApiKey(typed)
       .then((result) => {
         if (!result.ok) return setKeyProblem(result.reason);
-        setKeyText("");
+        // Keep anything typed while the key was being saved.
+        setKeyText((current) => (current === typed ? "" : current));
         setKeyProblem("");
         setEditingKey(false);
         setNotice("");

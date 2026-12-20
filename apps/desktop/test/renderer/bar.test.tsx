@@ -717,6 +717,22 @@ test("a Gemini session without a key asks for it and saves it without echoing it
   expect(document.body.innerHTML).not.toContain("fake-test-key");
 });
 
+test("text typed while a key is being saved is kept, not cleared", async () => {
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });
+  let finish: (result: { ok: boolean }) => void = () => {};
+  bitbot.setApiKey.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  render(<Bar />);
+  const field = (await screen.findByLabelText(/gemini api key/i)) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "first-fake-key" } });
+  fireEvent.submit(field.closest("form")!);
+  fireEvent.change(field, { target: { value: "second-fake-key" } });
+  await act(async () => finish({ ok: true }));
+  expect(bitbot.setApiKey).toHaveBeenCalledWith("first-fake-key");
+  expect((screen.getByLabelText(/gemini api key/i) as HTMLInputElement).value).toBe(
+    "second-fake-key",
+  );
+});
+
 test("a rejected key stays on the form with the reason", async () => {
   bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });
   bitbot.setApiKey.mockResolvedValue({ ok: false, reason: "Copy it again." });
