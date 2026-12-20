@@ -737,6 +737,7 @@ function inputSetup(options = {}) {
     enabled: options.enabled ?? (() => true),
     canClick: options.canClick ?? (() => true),
     now: options.now,
+    timing: options.timing,
   });
   return { actions, screen, sent };
 }
@@ -851,4 +852,21 @@ test("native input rechecks freshness after asynchronous focus resolution", asyn
     "blocked",
   );
   assert.equal(sent.length, 0);
+});
+
+test("a timing log failure on input does not leave native input stuck as busy", async () => {
+  let failing = true;
+  const timing = {
+    record(event) {
+      if (failing && event.stage === "action_proposed") throw new Error("disk full");
+    },
+  };
+  const { actions, sent } = inputSetup({ timing });
+  const first = await actions.read("task", signal());
+  await actions.input("task", inputProposal(first.snapshot_id), signal()).catch(() => {});
+  failing = false;
+  const second = await actions.read("task", signal());
+  const result = await actions.input("task", inputProposal(second.snapshot_id), signal());
+  assert.equal(result.outcome, "not_verified");
+  assert.equal(sent.length, 1);
 });

@@ -51,13 +51,14 @@ public static class BitBotKeyboard {
         if (shift) keys.Add(Key(0x10,0,2));
         return keys.ToArray();
     }
-    public static bool Dispatch(INPUT[] keys, IntPtr hwnd, uint owner) {
+    // -1: refused before any key was sent; 1: whole batch sent; 0: partial or unknown.
+    public static int Dispatch(INPUT[] keys, IntPtr hwnd, uint owner) {
         uint current;
         if (GetForegroundWindow() != hwnd || GetWindowThreadProcessId(hwnd, out current) == 0 || current != owner)
-            return false;
+            return -1;
         // Never combine injected keys with user-held modifiers.
         foreach (int vk in new int[] {0x10,0x11,0x12,0x5b,0x5c})
-            if ((GetAsyncKeyState(vk) & 0x8000) != 0) return false;
+            if ((GetAsyncKeyState(vk) & 0x8000) != 0) return -1;
         uint n = SendInput((uint)keys.Length, keys, Marshal.SizeOf(typeof(INPUT)));
         // A partial batch may leave an injected key pressed. Release only keys
         // accepted by this batch, never deliberately release user-held keys.
@@ -68,7 +69,7 @@ public static class BitBotKeyboard {
             if (keys[0].data.ki.wVk == 0x10 && n > 1)
                 SendInput(1, new INPUT[] {Key(0x10,0,2)}, Marshal.SizeOf(typeof(INPUT)));
         }
-        return n == keys.Length;
+        return n == keys.Length ? 1 : 0;
     }
 }
 '@
@@ -121,7 +122,10 @@ public static class BitBotKeyboard {
         $current.Current.ProcessId -ne $owner -or $current.Current.IsPassword -or
         -not $current.Current.HasKeyboardFocus) { throw 'Focus' }
     $attempted = $true
-    if (-not [BitBotKeyboard]::Dispatch($keys, $hwnd, $owner)) { throw 'Failed' }
+    $sent = [BitBotKeyboard]::Dispatch($keys, $hwnd, $owner)
+    # -1 means Dispatch refused before SendInput, so no key was sent.
+    if ($sent -eq -1) { $attempted = $false; throw 'Refused' }
+    if ($sent -ne 1) { throw 'Failed' }
     '{"ok":true}'
 } catch {
     if ($attempted) { '{"ok":false}' } else { '{"ok":false,"blocked":true}' }

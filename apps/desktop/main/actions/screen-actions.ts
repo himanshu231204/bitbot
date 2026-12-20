@@ -433,8 +433,9 @@ export class ScreenActions {
     this.busy = true;
     const generation = this.readGeneration;
     let dispatchStarted = false;
-    this.mark("action_proposed", taskId);
     try {
+      // Inside try, so a timing log failure cannot leave input marked busy.
+      this.mark("action_proposed", taskId);
       const target = await this.resolveInputTarget(snapshot.id, signal);
       if (signal.aborted) return stopped;
       if (!target || !this.options.enabled() || !this.options.canClick())
