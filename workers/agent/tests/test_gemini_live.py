@@ -17,8 +17,11 @@ from bitbot_worker import protocol
 from .helpers import VALIDATOR, Harness, request
 
 try:
-    from bitbot_worker import gemini_desktop_tools, gemini_live, gemini_media, gemini_tools
-    from bitbot_worker.gemini_live import GeminiLiveSession
+    from bitbot_worker.providers.gemini import desktop_tools as gemini_desktop_tools
+    from bitbot_worker.providers.gemini import live as gemini_live
+    from bitbot_worker.providers.gemini import media as gemini_media
+    from bitbot_worker.providers.gemini import tools as gemini_tools
+    from bitbot_worker.providers.gemini.live import GeminiLiveSession
     from google.adk.agents.live_request_queue import LiveRequest
     from google.adk.events import Event
     from google.genai import types

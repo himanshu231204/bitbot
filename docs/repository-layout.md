@@ -33,6 +33,7 @@ bitbot/
 ├── workers/
 │   └── agent/                         # Python worker
 │       ├── bitbot_worker/             # worker.py, protocol.py, media.py, live.py and its adapters
+│       │   └── providers/gemini/      # Gemini Live session, its tools, prompt, media input and events
 │       ├── tests/                     # Worker unit tests
 │       └── voice/                     # Voice pipeline notes
 ├── packages/
@@ -66,7 +67,7 @@ Each workspace has a README that goes into more detail. [Electron main](../apps/
 - **PowerShell scripts:** keep them in `main/actions/`. The build copies `main/actions/*.ps1` and the packaged app unpacks only that path, so a script anywhere else is missing from the installer.
 - **IPC:** a new call goes in `shared/ipc.ts`, `preload/preload.ts` and an `ipcMain.handle` in main that checks every argument.
 - **Renderer:** put a new bar control or form in `renderer/src/bar/`, and a new feature in its own folder under `renderer/src/`, as `canvas/`, `mic/` and `speech/` are.
-- **Worker:** put a new model adapter in `bitbot_worker/` next to `fake_live.py`, `gemini_live.py` and `ollama_live.py`, behind the `LiveSession` interface in `live.py`.
+- **Worker:** put a new model adapter behind the `LiveSession` interface in `live.py`. An adapter that needs several modules gets its own folder under `bitbot_worker/providers/`, as Gemini Live has in `providers/gemini/`; a one-file adapter can stay next to `fake_live.py` and `ollama_live.py`.
 - **Messages:** change the schema in `packages/contracts/schema` and the fixtures in `tests/fixtures/messages` in the same PR as the code that sends a new message.
 - **Tests:** desktop tests go in `apps/desktop/test`, renderer tests in `apps/desktop/test/renderer`, worker tests in `workers/agent/tests`, and anything that spans packages in the root `tests/`. Use synthetic inputs only.
 - **Docs:** add new pages under `docs/`. Don't move or rename an existing page in a layout change: many READMEs, `AGENTS.md` and `CLAUDE.md` link to `docs/design.md` and `docs/m1/`.
@@ -79,7 +80,7 @@ These folders are not on `main`. Create one in the PR that needs it, and move on
 | --- | --- | --- |
 | Renderer | A feature needs more than one or two files | `renderer/src/<feature>/`, for example `transcript/` |
 | Desktop tests | The test folder gets hard to scan | `test/<folder>/`, matching the `main/` folders |
-| Worker | Splitting `gemini_live.py` or `worker.py` leaves several modules for one job | `bitbot_worker/<job>/`, for example `providers/` |
+| Worker | Splitting `worker.py` leaves several modules for one job | `bitbot_worker/<job>/`, as `providers/` is for model adapters |
 | Integrations | `host.mjs` is split | `src/host/` |
 
 Moving files changes import paths and can change what a build copies or packages. A move goes in its own PR, with no behaviour change, and the full test suites must pass on Ubuntu and Windows.
