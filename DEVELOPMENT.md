@@ -8,15 +8,16 @@ This guide explains how BitBot's code fits together and how to work on it day to
 | --- | --- |
 | Shared contracts (`packages/contracts`) | v0 message, diagram and connector manifest schemas, plus a JavaScript validator |
 | Python worker (`workers/agent`) | Working: task bookkeeping, fake Live session, Gemini Live adapter through ADK, loopback media channel |
-| Electron desktop app (`apps/desktop`) | Opens the bar and runs the Python worker through the bridge in main: Start session, Stop and typed requests work against the fake session. Screen and mic capture send to the worker. No speech playback or canvas yet. See [docs/m1](docs/m1/README.md) |
-| Integrations (`packages/integrations`) | Not written yet |
-| Local Gemma via Ollama | Not implemented. The README lists it as a possible later offline fallback |
+| Electron desktop app (`apps/desktop`) | Bar, transcript, Stop, typed requests, screen and mic capture, speech playback, the editable diagram canvas, desktop drawing on Windows, memory, the cost estimate and API key setup. Opt-in desktop actions (`read_screen`, `click_element`, `open_app`, `edit_file`) are dispatched only by main. See [docs/m1](docs/m1/README.md) and [apps/desktop/main](apps/desktop/main/README.md) |
+| Overlay (`apps/desktop/overlay`) | Desktop drawing is live. The pointer overlay and agent cursor are built and tested but not yet connected to the app |
+| Integrations (`packages/integrations`) | MCP plugin host with manifest checks, per-tool permissions and retries. Not yet connected to the app; no Gmail or Buffer connector |
+| Local Gemma via Ollama | Worker session (`--session ollama`); the desktop cannot select it yet |
 
 ## How the pieces fit
 
 ```mermaid
 flowchart LR
-    subgraph Desktop["Electron app (scaffold)"]
+    subgraph Desktop["Electron app"]
         Main["main: authorization, Stop, dispatch"]
         Renderer["renderer: voice bar, canvas"]
         Main <--> Renderer
@@ -39,7 +40,7 @@ flowchart LR
 
 | Path | Contents |
 | --- | --- |
-| `apps/desktop/{main,preload,renderer,overlay}` | Planned Electron app. Each folder's README says what belongs there |
+| `apps/desktop/{main,preload,renderer,overlay}` | Electron app. Each folder's README says what belongs there |
 | `packages/contracts/schema` | JSON Schemas (draft 2020-12) |
 | `packages/contracts/src/index.mjs` | `validateMessage` and `diagramProblems` for Node |
 | `workers/agent/bitbot_worker` | Worker source. See [workers/agent/README.md](workers/agent/README.md) for each module |

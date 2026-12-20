@@ -6,13 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Compact floating BitBot voice bar (#81 UI slice): original bundled mascot, separate mic/screen indicators, Start/End, Mute, Pause and Stop remain visible; expand for typing, transcript, memory, key setup and canvas. Fixed bounded view sizing and Ctrl+Shift+Space reveal/focus (idle-only shortcut hiding). Live pointer and Windows hardware acceptance remain pending.
+
+## [0.4.0] - 2026-12-20
+
+A developer preview that runs from source (Node.js and Python); there is still no installer, no signed build and no bundled worker (#53, #54, #55). Desktop drawing is on by default on Windows. Gemini Live, memory, desktop actions (`read_screen`, `click_element`, `open_app`, `edit_file`) and the session spend limit are opt-in and have not yet been verified end to end on real Windows hardware. Pointing (`show_annotation`), MCP connectors (`packages/integrations`) and the Ollama/Gemma offline session are not yet wired into the desktop app.
+
 ### Security
 
 - Build tooling: `node-gyp` is overridden to 13.2.0, which moves `tar` to 8.1.10 and clears the Dependabot alerts for `tar`. Its releases ask for Node 22.22.2+, 24.15+ or 26+, so older versions print an engine warning on install (#125).
 
 ### Added
-
-- Compact floating BitBot voice bar (#81 UI slice): original bundled mascot, separate mic/screen indicators, Start/End, Mute, Pause and Stop remain visible; expand for typing, transcript, memory, key setup and canvas. Fixed bounded view sizing and Ctrl+Shift+Space reveal/focus (idle-only shortcut hiding). Live pointer and Windows hardware acceptance remain pending.
 
 - BitBot now draws on the real desktop, not only inside its own window. Diagrams from `draw_diagram` appear on the monitor the bar is on, and a new `draw_on_screen` tool lets the model mark what it sees: arrows, circles, boxes, highlights, freehand strokes and text, with coordinates 0 to 1000 across the captured frame. Everything is painted in transparent, click-through, capture-protected overlay windows owned by Electron main, one per monitor that has shapes. Drawing is on by default on Windows (`BITBOT_DESKTOP_DRAW=0` turns it off), a drawing clears on Stop, session end, a monitor change, `clear_annotations`, a 90-second time limit or `Ctrl+Alt+Shift+C`, and the model's shapes are refused when the frame is unknown, older than 15 seconds or the monitors have changed since. New message type `draw_on_screen` in `message.v0.schema.json` (Windows hardware checks still pending).
 - Memory (#92). The Gemini conversation is kept across Stop and reconnects while the app runs. With the new **Remember conversations** setting (off by default, confirmed in a dialog from main), Electron main saves short text recaps and preferences in a local SQLite file with FTS5 keyword and sqlite-vec vector search, and **Forget everything** deletes them. The model can call `recall_memory` and `remember_preference`. New contract messages `memory_context`, `memory_forget`, `recall_memory` and `memory_recap`. Memory text is sent to Google for embeddings only while the setting is on. See [docs/memory.md](docs/memory.md).
@@ -30,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- README: a new "What BitBot can do today" table and a status column in the roadmap, so the docs match what is on `main`. The architecture picture, `DEVELOPMENT.md`, `ROADMAP.md`, `docs/skydive-parity.md` and the desktop README now show desktop drawing, opt-in desktop actions and the MCP host as built, and pointing and connectors as not yet connected.
 - Agent instructions: `AGENTS.md` now lists the commands, the architecture, the rules CI enforces and the git rules, for Claude Code, Codex and other coding agents (#120).
 
 ## [0.3.0] - 2026-12-20
@@ -108,6 +115,8 @@ First foundation release. BitBot does not run as an assistant yet: the Electron 
 - `QUICKSTART.md` and `DEVELOPMENT.md` for contributors, a `.env.example` for the Gemini API key, a quickstart demo input for the fake worker session, and a test that keeps that input valid (#23).
 - Release workflow: publishing a GitHub release attaches the worker wheel and source archive and the contracts package to the release, and publishes `@himanshu231204/bitbot-contracts` to GitHub Packages.
 
-[Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/himanshu231204/bitbot/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/himanshu231204/bitbot/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/himanshu231204/bitbot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/himanshu231204/bitbot/releases/tag/v0.1.0
