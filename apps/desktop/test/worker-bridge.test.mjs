@@ -1407,11 +1407,16 @@ test("a task that completes stops its click in flight", async () => {
   await bridge.shutdown();
 });
 
-test("show_annotation calls the screen hook with its receiver and clears on completion", async () => {
+test("show_annotation calls the screen hook with its receiver and keeps the pointer at completion", async () => {
   const { hooks, calls } = screenHooks();
   const { bridge, seen, until } = await started("point", { screen: hooks });
   const taskId = bridge.sendText("where is the file menu");
-  await until(() => seen.states.at(-1) === "listening" && calls.point.length === 1);
+  // Wait for the turn's end: the point answered and the screen cancelled at completion.
+  // seen.sent comes from the worker's log, which can arrive after the turn ends.
+  const pointAnswered = () =>
+    seen.sent.some((m) => m.type === "tool_result" && m.payload.call_id === "call-point");
+  await until(() => calls.cancelArgs.at(-1)?.keepPointer === true && pointAnswered());
+  assert.equal(calls.point.length, 1);
   assert.equal(calls.point[0].taskId, taskId);
   assert.equal(calls.point[0].payload.snapshot_id, "s-1");
   assert.equal(calls.point[0].payload.label, "File menu");
@@ -1423,8 +1428,10 @@ test("show_annotation calls the screen hook with its receiver and clears on comp
     ok: true,
     detail: 'Pointing at "File menu".',
   });
-  assert.equal(calls.cancelArgs.at(-1), undefined);
+  // Completion forgets the read but keeps the pointer up.
+  assert.deepEqual(calls.cancelArgs.at(-1), { keepPointer: true });
   await bridge.shutdown();
+  assert.equal(calls.cancelArgs.at(-1), undefined);
 });
 
 test("edit_file from the worker reaches the screenTools handler and its answer rides tool_result", async () => {

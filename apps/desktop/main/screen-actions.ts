@@ -110,6 +110,11 @@ export class ScreenActions {
   private pointerGate = new AbortController();
   /** Only the newest read may set or clear the snapshot. */
   private readGeneration = 0;
+  /**
+   * The reader drops a resolve that a newer one overtakes, so point and click
+   * take turns: a point followed at once by a click must not fail either.
+   */
+  private resolveQueue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -118,14 +123,26 @@ export class ScreenActions {
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
-  /** Stop, a new task or lost consent: no earlier read may be clicked. */
-  cancel(): void {
+  /**
+   * Stop, a new task or lost consent: no earlier read may be clicked. At the
+   * end of a turn the bridge passes keepPointer, so a pointer the model showed
+   * while still speaking stays up until its target changes or it expires.
+   */
+  cancel(options: { keepPointer?: boolean } = {}): void {
     this.latest = null;
     this.readGeneration += 1;
     this.gate.abort();
     this.gate = new AbortController();
     this.options.reader.invalidate();
-    this.clearPointer();
+    if (!options.keepPointer) this.clearPointer();
+  }
+
+  private resolveTarget(snapshotId: string, ref: string, signal: AbortSignal) {
+    const run = this.resolveQueue.then(() =>
+      signal.aborted ? null : this.options.reader.resolveTarget(snapshotId, ref, signal),
+    );
+    this.resolveQueue = run.catch(() => null);
+    return run;
   }
 
   /** Hide any active pointer overlay and cancel a pending paint. */
@@ -164,7 +181,7 @@ export class ScreenActions {
     const paint = (this.pointerGate = new AbortController());
     const resolveSignal = AbortSignal.any([callerSignal, this.gate.signal, paint.signal]);
     if (resolveSignal.aborted) return { ok: false, detail: "Stopped." };
-    const target = await this.options.reader.resolveTarget(
+    const target = await this.resolveTarget(
       proposal.snapshot_id,
       proposal.target.ref,
       resolveSignal,
@@ -176,8 +193,11 @@ export class ScreenActions {
     if (!this.options.enabled()) {
       return { ok: false, detail: "Screen sharing is paused, so BitBot did not point." };
     }
+    // Once resolved, only clearPointer (Stop, a new task, pause, a newer point
+    // or a display change), the watcher or the lifetime hides it; the end of
+    // the turn does not.
     const signal = AbortSignal.any([
-      resolveSignal,
+      paint.signal,
       AbortSignal.timeout(this.options.pointerTtlMs ?? 10_000),
     ]);
     let shown = false;
@@ -284,11 +304,7 @@ export class ScreenActions {
     if (signal.aborted) return cancelled;
     this.busy = true;
     try {
-      const target = await this.options.reader.resolveTarget(
-        proposal.snapshot_id,
-        proposal.target.ref,
-        signal,
-      );
+      const target = await this.resolveTarget(proposal.snapshot_id, proposal.target.ref, signal);
       if (signal.aborted) return cancelled;
       if (!target) return blocked("The window or control changed, so nothing was clicked.");
       if (target.visibleNames.includes(expected))
