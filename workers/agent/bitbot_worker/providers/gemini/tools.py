@@ -34,6 +34,17 @@ class DesktopInput(BaseModel):
     pages: int | None = None
 
 
+class BrowserAction(BaseModel):
+    """One bounded browser action; choose fields for its kind."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal["click", "type", "scroll", "new_tab", "switch_tab", "close_tab"]
+    ref: str | None = None
+    text: str | None = None
+    direction: Literal["up", "down"] | None = None
+    tab: int | None = None
+
+
 class DrawShape(BaseModel):
     kind: Literal["arrow", "box", "ellipse", "highlight", "stroke", "text"] = Field(
         description="arrow, box, ellipse (circle), highlight (filled marker), stroke (freehand line) or text"

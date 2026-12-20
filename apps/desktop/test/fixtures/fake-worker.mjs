@@ -234,6 +234,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("error", t, { code: "invalid_arguments", message: "ref 'x' is bad", recoverable: true });
       out("complete", t);
       break;
+    case "browser-tool":
+      out("browser_navigate", t, { call_id: "call-browser", url: "https://example.com/" });
+      break;
     case "open-app":
       // No complete: the task stays active while main answers.
       out("open_app", t, { call_id: "call-open", app: "Notepad" });

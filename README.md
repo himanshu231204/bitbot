@@ -131,3 +131,5 @@ See [docs/repository-layout.md](docs/repository-layout.md) for the full tree and
 ## Contributing and license
 
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md), follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md). BitBot is released under the [MIT License](LICENSE).
+
+**Browser preview:** Direct Playwright SDK tools (opt-in) can navigate, read, click, fill and scroll in an isolated browser with individual approvals for interactions. See [desktop main README](apps/desktop/main/README.md#direct-browser-sdk-40-preview). No MCP server is used.

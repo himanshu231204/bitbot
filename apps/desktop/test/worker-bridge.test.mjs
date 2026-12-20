@@ -1554,3 +1554,21 @@ test("native input bridge correlates the original proposal and refuses late inpu
     await bridge.shutdown();
   }
 });
+
+test("browser SDK proposal is correlated and stopped with its active task", async () => {
+  const requests = [];
+  const { bridge, seen, until } = await started("browser-tool", {
+    screenTools: async (req) => {
+      requests.push(req);
+      return { ok: true, detail: "page loaded" };
+    },
+  });
+  bridge.sendText("open example");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  assert.equal(requests[0].type, "browser_navigate");
+  assert.equal(requests[0].payload.url, "https://example.com/");
+  assert.equal(seen.sent.find((m) => m.type === "tool_result").payload.call_id, "call-browser");
+  bridge.stopTask();
+  assert.equal(requests[0].signal.aborted, true);
+  await bridge.shutdown();
+});

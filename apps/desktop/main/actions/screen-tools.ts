@@ -15,6 +15,7 @@ import type { FileEditor } from "./file-editor";
 export interface ScreenToolResult {
   ok: boolean;
   detail: string;
+  snapshot_id?: string;
 }
 
 const ACTIONS_NOT_ALLOWED = "BitBot is not allowed to open apps in this session.";

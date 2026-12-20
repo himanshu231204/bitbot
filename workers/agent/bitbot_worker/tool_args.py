@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 from .diagram import diagram_problems
 
@@ -213,6 +214,76 @@ def _desktop_input(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]
     return {"based_on_frame_id": frame_id, "snapshot_id": snapshot_id, "input": value}
 
 
+def _browser_navigate(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    url = args.get("url")
+    if set(args) != {"url"} or not isinstance(url, str) or not 1 <= len(url) <= 2048:
+        raise _BadArguments("invalid_arguments", "Provide one HTTP(S) URL.")
+    if any(c.isspace() or ord(c) < 32 or c == "\\" for c in url):
+        raise _BadArguments("invalid_arguments", "Invalid browser URL.")
+    try:
+        parsed = urlsplit(url)
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError
+        _ = parsed.port
+    except ValueError:
+        raise _BadArguments(
+            "invalid_arguments", "Provide an HTTP(S) URL without credentials."
+        ) from None
+    if not url.startswith(("https://", "http://")):
+        raise _BadArguments("invalid_arguments", "Provide an HTTP(S) URL.")
+    return {"url": url}
+
+
+def _browser_read_page(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    if args:
+        raise _BadArguments("invalid_arguments", "Reading the browser takes no arguments.")
+    return {}
+
+
+def _browser_action(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    action = args.get("action")
+    snapshot_id = args.get("snapshot_id")
+    if (
+        set(args) != {"action", "snapshot_id"}
+        or not isinstance(action, dict)
+        or not isinstance(snapshot_id, str)
+        or not snapshot_id
+        or len(snapshot_id) > 100
+    ):
+        raise _BadArguments("invalid_arguments", "Provide one browser action.")
+    kind = action.get("kind")
+    valid = False
+    if kind in ("click", "type"):
+        ref = action.get("ref")
+        valid = isinstance(ref, str) and bool(re.fullmatch(r"e[1-9][0-9]?", ref))
+        if kind == "click":
+            valid = valid and set(action) == {"kind", "ref"}
+        else:
+            text = action.get("text")
+            valid = (
+                valid
+                and set(action) == {"kind", "ref", "text"}
+                and isinstance(text, str)
+                and 1 <= len(text) <= 512
+                and not re.search(r"[\x00-\x1f\x7f]", text)
+            )
+    elif kind == "scroll":
+        valid = set(action) == {"kind", "direction"} and action.get("direction") in ("up", "down")
+    elif kind == "new_tab":
+        valid = set(action) == {"kind"}
+    elif kind in ("switch_tab", "close_tab"):
+        tab = action.get("tab")
+        valid = set(action) == {"kind", "tab"} and type(tab) is int and 1 <= tab <= 8
+    if not valid:
+        raise _BadArguments("invalid_arguments", "Invalid browser action.")
+    return {"action": action, "snapshot_id": snapshot_id}
+
+
 def _open_app(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
     app = args.get("app")
     if not isinstance(app, str):
@@ -270,6 +341,9 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "clear_annotations": ("clear_annotations", _clear_annotations),
     "click_element": ("click_element", _click_element),
     "desktop_input": ("desktop_input", _desktop_input),
+    "browser_navigate": ("browser_navigate", _browser_navigate),
+    "browser_read_page": ("browser_read_page", _browser_read_page),
+    "browser_action": ("browser_action", _browser_action),
     "open_app": ("open_app", _open_app),
     "edit_file": ("edit_file", _edit_file),
     "draw_on_screen": ("draw_on_screen", _draw_on_screen),
