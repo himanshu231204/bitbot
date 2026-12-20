@@ -189,16 +189,24 @@ test("the Windows watch runs the fixed host without secrets and counts only whol
 
 test("the Windows watch reports nothing after its host exits, and needs Windows' PowerShell", () => {
   const { spawn, started } = fakeSpawn();
-  const watch = windowsEscapeWatch({ env: windowsEnv, spawn, script: "x.ps1" });
+  const logs = [];
+  const watch = windowsEscapeWatch({
+    env: windowsEnv,
+    spawn,
+    script: "x.ps1",
+    log: (line) => logs.push(line),
+  });
   let escapes = 0;
   const end = watch(() => {
     escapes += 1;
   });
   const { child } = started[0];
   child.emit("exit");
+  assert.equal(logs.length, 1);
   child.stdout.emit("data", "esc\n");
   assert.equal(escapes, 0);
   end();
+  assert.equal(logs.length, 1);
   assert.equal(child.killed, false);
   assert.equal(windowsEscapeWatch({ env: {}, spawn, script: "x.ps1" }), undefined);
 });

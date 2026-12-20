@@ -141,7 +141,12 @@ type Spawn = (
  * key and takes no arguments; closing its stdin ends it.
  */
 export function windowsEscapeWatch(
-  options: { env?: Record<string, string | undefined>; spawn?: Spawn; script?: string } = {},
+  options: {
+    env?: Record<string, string | undefined>;
+    spawn?: Spawn;
+    script?: string;
+    log?: (line: string) => void;
+  } = {},
 ): EscapeWatch | undefined {
   const source = options.env ?? process.env;
   const executable = powershellExecutable(source);
@@ -157,12 +162,16 @@ export function windowsEscapeWatch(
     });
     let ended = false;
     let pending = "";
-    child.on("error", () => {
+    // The host ending by itself (no hook, or killed) leaves only the shortcut and the bar.
+    const lost = () => {
+      if (ended) return;
       ended = true;
-    });
-    child.on("exit", () => {
-      ended = true;
-    });
+      options.log?.(
+        "Double Escape from other apps stopped working; the Stop shortcut still works.",
+      );
+    };
+    child.on("error", lost);
+    child.on("exit", lost);
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
       if (ended) return;

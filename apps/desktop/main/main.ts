@@ -781,7 +781,10 @@ function createBridge(
     stop: () => bridge.stopTask(),
     register: (key, callback) => globalShortcut.register(key, callback),
     unregister: (key) => globalShortcut.unregister(key),
-    escapeWatch: process.platform === "win32" ? windowsEscapeWatch() : undefined,
+    escapeWatch:
+      process.platform === "win32"
+        ? windowsEscapeWatch({ log: (line) => console.error(`[bitbot] ${line}`) })
+        : undefined,
     log: (line) => console.error(`[bitbot] ${line}`),
   });
   const bridge: WorkerBridge = new WorkerBridge({

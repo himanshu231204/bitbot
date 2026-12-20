@@ -67,7 +67,8 @@ public static class BitBotEscapeWatch {
     }
 }
 '@
-    exit [BitBotEscapeWatch]::Run()
+    $bitbotCode = [BitBotEscapeWatch]::Run()
+    exit $bitbotCode
 } catch {
     exit 1
 }
