@@ -1,7 +1,7 @@
 import { test, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import React from "react";
-import { Bar } from "@/Bar";
+import { Bar } from "@/bar/Bar";
 
 // Renderer tests for the bar controls (issue #14). window.bitbot is mocked;
 // startCapture/startPlayback (AudioContext + worker URL) are mocked out.
