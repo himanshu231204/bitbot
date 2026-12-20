@@ -87,5 +87,7 @@ test("explicit native input opt-in names typing, scrolling and navigation", () =
   assert.match(prompt.detail, /typ/i);
   assert.match(prompt.detail, /scroll/i);
   assert.match(prompt.detail, /navigation/i);
+  // Shift+Tab is allowed, so the limit is on unrestricted shortcuts, not every shortcut.
+  assert.match(prompt.detail, /cannot press Enter or use unrestricted shortcuts/);
   assert.match(prompt.buttons[0], /off/i);
 });
