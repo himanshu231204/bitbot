@@ -544,3 +544,79 @@ test("point refuses stale, paused, missing-pointer or changed controls", async (
   assert.equal((await wired.point("t-1", pointArgs(read.snapshot_id), signal())).ok, false);
   assert.equal(shown.length, 0);
 });
+
+/** ScreenActions with a pointer that records its paint signal and clears. */
+function pointerSetup({ readDelayMs = 0 } = {}) {
+  const screen = { value: window([button("Turn on")]) };
+  const reader = new UiaReader(async () => {
+    if (readDelayMs) await new Promise((r) => setTimeout(r, readDelayMs));
+    return screen.value;
+  });
+  const paints = [];
+  const pointer = {
+    cleared: 0,
+    show: async (target, _label, sig) => {
+      paints.push(sig);
+      return { ok: true, detail: `Pointing at "${target.element.name}".` };
+    },
+    clear() {
+      this.cleared += 1;
+    },
+  };
+  const actions = new ScreenActions({
+    reader,
+    driver: {
+      click: async () => {
+        screen.value = window([button("Turn off")]);
+        return { ok: true, method: "invoke" };
+      },
+    },
+    pointer,
+    enabled: () => true,
+    canClick: () => true,
+    pointerCheckIntervalMs: 1000,
+    verifyTimeoutMs: 300,
+    verifyIntervalMs: 10,
+  });
+  const point = (snapshotId, sig) =>
+    actions.point(
+      "t-1",
+      {
+        call_id: "c-p",
+        based_on_frame_id: null,
+        snapshot_id: snapshotId,
+        target: { ref: "e1" },
+        label: "Here",
+      },
+      sig,
+    );
+  return { actions, pointer, paints, point };
+}
+
+test("the end of a turn forgets the read but keeps the pointer up", async () => {
+  const { actions, pointer, paints, point } = pointerSetup();
+  const read = await actions.read("t-1", signal());
+  const turn = new AbortController();
+  assert.equal((await point(read.snapshot_id, turn.signal)).ok, true);
+  // Turn completion: the bridge aborts the turn's signal and cancels, keeping the pointer.
+  turn.abort();
+  actions.cancel({ keepPointer: true });
+  assert.equal(paints[0].aborted, false);
+  assert.equal(pointer.cleared, 0);
+  const late = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(late.outcome, "blocked");
+  // Stop or a new task still hides it.
+  actions.cancel();
+  assert.equal(paints[0].aborted, true);
+  assert.equal(pointer.cleared, 1);
+});
+
+test("pointing and then clicking at once lets both finish", async () => {
+  const { actions, point } = pointerSetup({ readDelayMs: 20 });
+  const read = await actions.read("t-1", signal());
+  const pointed = point(read.snapshot_id, signal());
+  const clicked = actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal((await pointed).ok, true);
+  assert.equal((await clicked).outcome, "verified");
+  actions.cancel();
+});

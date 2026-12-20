@@ -20,7 +20,7 @@ The pointer is drawn as a small BitBot arrow (about 12×19 DIP, mint `#6ef0b4` w
 - **Arrival.** The ring pulses once for about 300 ms when the cursor arrives.
 - **Reduced motion.** No travel and no pulse; the cursor appears at its target.
 
-The opt-in Windows preview shows the guide pointer for Gemini Live while sharing is on. The marker clears on target or display changes, at task completion, or after 10 seconds. Frame provenance and native Windows acceptance remain pending.
+The opt-in Windows preview shows the guide pointer for Gemini Live while sharing is on. The marker stays up when the turn ends and clears on target or display changes, Stop, a new request, or after 10 seconds. Frame provenance and native Windows acceptance remain pending.
 
 Verify with `npm test -w @bitbot/desktop` and `npm run typecheck -w @bitbot/desktop`. On Windows, `npm run smoke -w @bitbot/desktop` also launches a separate synthetic-pointer Electron fixture, checks one protected non-focused window, actual bounds/viewport, rendered CSS/text, an in-place same-display move at `fast` speed that keeps the window visible, repeated paint acknowledgment and clear, and exits without worker or screen capture. It does not prove actual capture exclusion, hardware click-through, screen reader behavior, or mixed-DPI placement; those remain physical acceptance cases (#30/#34/#70).
 
