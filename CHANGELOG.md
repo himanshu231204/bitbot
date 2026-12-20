@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+
+- Build tooling: `node-gyp` is overridden to 13.2.0, which moves `tar` to 8.1.10 and clears the Dependabot alerts for `tar`. Its releases ask for Node 22.22.2+, 24.15+ or 26+, so older versions print an engine warning on install.
+
 ### Added
 
 - BitBot now draws on the real desktop, not only inside its own window. Diagrams from `draw_diagram` appear on the monitor the bar is on, and a new `draw_on_screen` tool lets the model mark what it sees: arrows, circles, boxes, highlights, freehand strokes and text, with coordinates 0 to 1000 across the captured frame. Everything is painted in transparent, click-through, capture-protected overlay windows owned by Electron main, one per monitor that has shapes. Drawing is on by default on Windows (`BITBOT_DESKTOP_DRAW=0` turns it off), a drawing clears on Stop, session end, a monitor change, `clear_annotations`, a 90-second time limit or `Ctrl+Alt+Shift+C`, and the model's shapes are refused when the frame is unknown, older than 15 seconds or the monitors have changed since. New message type `draw_on_screen` in `message.v0.schema.json` (Windows hardware checks still pending).
