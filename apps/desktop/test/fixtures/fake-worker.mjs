@@ -234,6 +234,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("error", t, { code: "invalid_arguments", message: "ref 'x' is bad", recoverable: true });
       out("complete", t);
       break;
+    case "desktop-tool":
+      out("desktop_action", t, {
+        call_id: "call-desktop",
+        based_on_frame_id: "f-1",
+        snapshot_id: "",
+        action: { kind: "observe" },
+      });
+      break;
     case "browser-tool":
       out("browser_navigate", t, { call_id: "call-browser", url: "https://example.com/" });
       break;

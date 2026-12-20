@@ -180,6 +180,9 @@ const cancelled: ClickResult = {
 export class ScreenActions {
   private latest: Snapshot | null = null;
   private busy = false;
+  get isBusy(): boolean {
+    return this.busy;
+  }
   /** Aborted by cancel(): Stop, a new task, a pause or lost consent. */
   private gate = new AbortController();
   /** A separate signal lets us clear a pointer without invalidating the screen read. */

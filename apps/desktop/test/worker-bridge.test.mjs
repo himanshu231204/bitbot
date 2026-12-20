@@ -1572,3 +1572,21 @@ test("browser SDK proposal is correlated and stopped with its active task", asyn
   assert.equal(requests[0].signal.aborted, true);
   await bridge.shutdown();
 });
+
+test("visual desktop tool is active-task bound and returns observation snapshot", async () => {
+  const requests = [];
+  const { bridge, seen, until } = await started("desktop-tool", {
+    screenTools: async (req) => {
+      requests.push(req);
+      return { ok: true, detail: "foreground", snapshot_id: "s-1" };
+    },
+  });
+  bridge.sendText("observe desktop");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  assert.equal(requests[0].type, "desktop_action");
+  assert.equal(requests[0].payload.based_on_frame_id, "f-1");
+  assert.equal(seen.sent.find((m) => m.type === "tool_result").payload.snapshot_id, "s-1");
+  bridge.stopTask();
+  assert.equal(requests[0].signal.aborted, true);
+  await bridge.shutdown();
+});

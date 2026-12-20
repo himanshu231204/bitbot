@@ -83,5 +83,6 @@
   {"why": "invalid browser proposal", "message": {"protocol_version": 0, "type": "browser_navigate", "task_id": "t-1", "payload": {"call_id": "c", "url": "file:///secret"}}},
   {"why": "invalid browser proposal", "message": {"protocol_version": 0, "type": "browser_navigate", "task_id": null, "payload": {"call_id": "c", "url": "https://example.com/"}}},
   {"why": "invalid browser proposal", "message": {"protocol_version": 0, "type": "browser_read_page", "task_id": "t-1", "payload": {"call_id": "c", "script": "x"}}},
-  {"why": "invalid browser action", "message": {"protocol_version": 0, "type": "browser_action", "task_id": "t-1", "payload": {"call_id": "c", "action": {"kind": "script", "text": "x"}}}}
+  {"why": "invalid browser action", "message": {"protocol_version": 0, "type": "browser_action", "task_id": "t-1", "payload": {"call_id": "c", "action": {"kind": "script", "text": "x"}}}},
+  {"why": "desktop out-of-bounds coordinate", "message": {"protocol_version": 0, "type": "desktop_action", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "action": {"kind": "click", "x": 1000, "y": 200}}}}
 ]

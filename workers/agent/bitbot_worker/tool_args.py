@@ -7,6 +7,7 @@ every proposal against the active task before it acts.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from typing import Any
@@ -222,6 +223,105 @@ def _desktop_input(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]
     return {"based_on_frame_id": frame_id, "snapshot_id": snapshot_id, "input": value}
 
 
+DESKTOP_KEYS = (
+    "tab",
+    "shift+tab",
+    "left",
+    "right",
+    "up",
+    "down",
+    "home",
+    "end",
+    "escape",
+    "ctrl+a",
+    "ctrl+z",
+    "ctrl+y",
+    "ctrl+s",
+)
+
+
+def _desktop_action(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    a, snapshot = args.get("action"), args.get("snapshot_id")
+    if (
+        set(args) not in ({"action", "snapshot_id"}, {"action", "snapshot_id", "frame_id"})
+        or not frame_id
+        or not isinstance(a, dict)
+        or not isinstance(snapshot, str)
+        or len(snapshot) > 128
+    ):
+        raise _BadArguments("invalid_arguments", "A fresh desktop frame and action are required.")
+    kind = a.get("kind")
+    observed_frame = args.get("frame_id", "")
+    if kind == "observe":
+        if observed_frame != "":
+            raise _BadArguments("invalid_arguments", "Observe uses the current frame.")
+    elif not isinstance(observed_frame, str) or not 1 <= len(observed_frame) <= 128:
+        raise _BadArguments("invalid_arguments", "Supply the exact observed frame ID.")
+    else:
+        frame_id = observed_frame
+
+    def integer(key, lo, hi):
+        v = a.get(key)
+        return type(v) is int and lo <= v <= hi
+
+    point = integer("x", 0, 999) and integer("y", 0, 999)
+    fields = set(a)
+    valid = False
+    if kind == "observe":
+        valid = fields == {"kind"} and not snapshot
+    elif not snapshot:
+        valid = False
+    elif kind in ("click", "right_click", "double_click", "move"):
+        valid = fields == {"kind", "x", "y"} and point
+    elif kind == "drag":
+        valid = (
+            fields == {"kind", "x", "y", "to_x", "to_y"}
+            and point
+            and integer("to_x", 0, 999)
+            and integer("to_y", 0, 999)
+        )
+    elif kind == "scroll":
+        valid = (
+            fields == {"kind", "x", "y", "direction", "steps"}
+            and point
+            and a.get("direction") in ("up", "down")
+            and integer("steps", 1, 5)
+        )
+    elif kind == "type":
+        text = a.get("text")
+        valid = (
+            fields == {"kind", "text"}
+            and isinstance(text, str)
+            and 1 <= len(text) <= 128
+            and not INPUT_FORBIDDEN.search(text)
+        )
+    elif kind == "key":
+        valid = fields == {"kind", "key"} and a.get("key") in DESKTOP_KEYS
+    elif kind == "window":
+        operation = a.get("operation")
+        valid = (
+            fields == {"kind", "operation", "width", "height"}
+            and operation == "resize"
+            and integer("width", 200, 2048)
+            and integer("height", 200, 2048)
+        ) or (
+            fields == {"kind", "operation"}
+            and operation in ("maximize", "minimize", "restore", "switch")
+        )
+    elif kind == "range":
+        value = a.get("value")
+        valid = (
+            fields == {"kind", "x", "y", "value"}
+            and point
+            and type(value) in (int, float)
+            and -1000000 <= value <= 1000000
+            and math.isfinite(value)
+        )
+    if not valid:
+        raise _BadArguments("invalid_arguments", "Invalid or unsupported desktop action.")
+    return {"based_on_frame_id": frame_id, "snapshot_id": snapshot, "action": a}
+
+
 def _browser_navigate(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
     url = args.get("url")
     if set(args) != {"url"} or not isinstance(url, str) or not 1 <= len(url) <= 2048:
@@ -352,6 +452,7 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "browser_navigate": ("browser_navigate", _browser_navigate),
     "browser_read_page": ("browser_read_page", _browser_read_page),
     "browser_action": ("browser_action", _browser_action),
+    "desktop_action": ("desktop_action", _desktop_action),
     "open_app": ("open_app", _open_app),
     "edit_file": ("edit_file", _edit_file),
     "draw_on_screen": ("draw_on_screen", _draw_on_screen),

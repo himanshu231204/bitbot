@@ -112,6 +112,10 @@ export class FrameLedger {
     if (this.frames.length > FRAME_RING) this.frames.shift();
   }
 
+  recordedAt(frameId: string): number | undefined {
+    return this.frames.find((f) => f.id === frameId)?.at;
+  }
+
   clear(): void {
     this.frames = [];
   }

@@ -213,7 +213,7 @@ test("a library inside app.asar is loaded from the unpacked copy", () => {
 
 test("the packager unpacks the sqlite-vec platform packages", () => {
   const forge = require(join(app, "forge.config.js"));
-  assert.equal(forge.packagerConfig.asar.unpackDir, "**/node_modules/sqlite-vec-*");
+  assert.equal(forge.packagerConfig.asar.unpackDir, "**/node_modules/{sqlite-vec-*,robotjs}");
 });
 
 test("saving the same text again adds the vector it lacked", () => {

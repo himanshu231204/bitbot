@@ -15,6 +15,7 @@ from ...live import LiveEvent
 from .prompt import _one_line
 from .tools import (
     BrowserAction,
+    DesktopAction,
     DesktopInput,
     DiagramEdge,
     DiagramNode,
@@ -148,6 +149,26 @@ class _DesktopToolsMixin:
         return await self._ask_desktop(
             "desktop_input", {"snapshot_id": snapshot_id, "input": value}, tool_context
         )
+
+    async def desktop_action(
+        self, snapshot_id: str, action: DesktopAction, tool_context, frame_id: str = ""
+    ) -> dict:
+        """Use the visual desktop fallback only on explicit user request and when accessibility tools are insufficient.
+
+        Observe first using snapshot_id="" and kind observe. Then use the returned snapshot ID and exact frame_id for one operation.
+        Coordinates x/y, to_x/to_y are 0–999 across the observed screen frame. For click, right_click,
+        double_click, move, drag, scroll and range, provide a point; range also takes the numeric value.
+        Type needs printable text into an eligible focused editor. Key accepts only the enumerated keys.
+        Window operations maximize, minimize, restore, switch or resize (width/height in pixels).
+        Every action needs approval; a successful dispatch is not goal verification. Never retry automatically.
+        """
+        value = (
+            action.model_dump(exclude_none=True) if isinstance(action, DesktopAction) else action
+        )
+        args = {"snapshot_id": snapshot_id, "action": value}
+        if frame_id:
+            args["frame_id"] = frame_id
+        return await self._ask_desktop("desktop_action", args, tool_context, 30.0)
 
     async def browser_navigate(self, url: str, tool_context) -> dict:
         """Navigate the explicitly permitted BitBot-owned browser to an HTTP(S) URL."""

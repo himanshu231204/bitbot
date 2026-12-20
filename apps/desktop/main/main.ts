@@ -82,6 +82,13 @@ import { createOverlayWindow } from "./overlay/overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
 import { ScreenActions, type PointerTarget } from "./actions/screen-actions";
+import {
+  DesktopControl,
+  windowsDesktopContext,
+  windowsDesktopCheck,
+  windowsDesktopFocus,
+  windowsDesktopDispatch,
+} from "./actions/desktop-control";
 import { PointerOverlay } from "./overlay/pointer-overlay";
 import { mapTarget } from "./overlay/pointer-geometry";
 import type { PointerDisplay } from "./overlay/pointer-types";
@@ -734,6 +741,7 @@ function createBridge(
       capture: captureWindowsDesktop,
       captureRecorded: (metadata) => {
         getDesktopDrawing().recordFrame(metadata.frame_id, metadata.displays);
+        desktopControl?.recordFrame(metadata.frame_id, metadata.displays);
         timingLog.record({
           domain: "desktop",
           tsMs: metadata.captured_at_ms,
@@ -762,6 +770,7 @@ function createBridge(
     mic.disconnect();
     flushSpeech();
     screenActions?.cancel();
+    desktopControl?.clear();
     setScreenPausedFlag(false);
     if (capture) {
       capture.stop();
@@ -781,6 +790,7 @@ function createBridge(
       closeBrowser();
       // A read or click already under way stops, and no earlier read can be used.
       screenActions?.cancel();
+      desktopControl?.clear();
       stopDesktopCapture("paused");
       sendMediaState();
       return;
@@ -886,18 +896,58 @@ function createBridge(
   const { command, args, cwd } = workerCommand(REPO_ROOT);
   // Main owns the gate: a proposal is checked against the active task, a fresh
   // read and consent before the real pointer moves.
-  const screenActions = DESKTOP_ACTIONS
+  const screenActions: ScreenActions | null = DESKTOP_ACTIONS
     ? new ScreenActions({
         reader: new UiaReader(),
         driver: new PowerShellActionDriver(),
         pointer: desktopPointer(),
         enabled: () => consent().screen && shareTarget !== null && !isScreenPaused(),
-        canClick,
+        canClick: () => canClick() && !desktopControl?.busy,
         timing: timingLog,
       })
     : null;
+  const desktopControl: DesktopControl | null =
+    DESKTOP_ACTIONS && process.env.BITBOT_GENERAL_DESKTOP === "1"
+      ? new DesktopControl({
+          allowed: () =>
+            consent().screen &&
+            shareTarget !== null &&
+            !isScreenPaused() &&
+            canClick() &&
+            !screenActions?.isBusy,
+          displays: frameDisplays,
+          context: windowsDesktopContext,
+          restore: windowsDesktopFocus,
+          check: windowsDesktopCheck,
+          dispatch: windowsDesktopDispatch,
+          confirm: async (target, action, points, signal, proof) => {
+            const hits = (JSON.parse(proof) as { type: string; name: string }[]).map(
+              ({ type, name }) => ({
+                type,
+                name: name
+                  .slice(0, 120)
+                  .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, " "),
+              }),
+            );
+            const closeOn = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+            const { response } = await dialog.showMessageBox({
+              type: "question",
+              message: "Allow this desktop action?",
+              detail: `Foreground application: ${JSON.stringify(target.processName)}\nOperation: ${JSON.stringify(action)}\nScreen points: ${JSON.stringify(points)}\nResolved controls: ${JSON.stringify(hits)}\nApprove only if you expect this action.`,
+              buttons: ["Refuse", "Allow once"],
+              defaultId: 0,
+              cancelId: 0,
+              signal: closeOn,
+            });
+            return !closeOn.aborted && response === 1;
+          },
+        })
+      : null;
   if (screenActions) {
-    const clearPointer = () => screenActions.clearPointer();
+    const clearPointer = () => {
+      screenActions.clearPointer();
+      desktopControl?.clear();
+    };
     screen.on("display-added", clearPointer);
     screen.on("display-removed", clearPointer);
     screen.on("display-metrics-changed", clearPointer);
@@ -918,7 +968,16 @@ function createBridge(
     canAcceptVoiceTurn: () => mic.state === "live",
     timing: timingLog,
     ...(screenActions ? { screen: screenActions } : {}),
-    screenTools,
+    screenTools: (req) =>
+      req.type === "desktop_action"
+        ? (desktopControl?.invoke(
+            req.taskId,
+            req.payload.based_on_frame_id,
+            req.payload.snapshot_id,
+            req.payload.action,
+            req.signal,
+          ) ?? Promise.resolve({ ok: false, detail: "Visual desktop control is disabled." }))
+        : screenTools(req),
     memory: {
       context: () => memory.context(),
       recall: (query) => memory.recall(query),
@@ -1190,7 +1249,16 @@ function registerIpc(
       DESKTOP_ACTIONS &&
       answer.screen &&
       grant.actionsConsent &&
-      (await confirm(desktopClickPrompt()));
+      (await confirm(
+        process.env.BITBOT_GENERAL_DESKTOP === "1"
+          ? {
+              ...desktopClickPrompt(),
+              detail:
+                desktopClickPrompt().detail +
+                " The visual desktop preview also proposes foreground-app mouse, limited keyboard, slider and window actions. Every visual operation requires a separate confirmation.",
+            }
+          : desktopClickPrompt(),
+      ));
     if (bar.isDestroyed()) return;
     browserConsent =
       process.env.BITBOT_BROWSER_TOOLS === "1" &&

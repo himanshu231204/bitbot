@@ -517,6 +517,21 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 gemini_tools.DesktopInput(**invalid)
 
+    async def test_general_desktop_tool_correlates_observation(self):
+        await self.session.start_turn(2, "observe desktop")
+        value = {"kind": "observe"}
+        task = asyncio.create_task(
+            self.session.desktop_action(
+                "", gemini_tools.DesktopAction(**value), tool_context("fc-desktop")
+            )
+        )
+        (event,) = await self.next_events(1)
+        self.assertEqual(
+            (event.name, event.args), ("desktop_action", {"snapshot_id": "", "action": value})
+        )
+        await self.session.send_tool_result("fc-desktop", True, "Observed.")
+        self.assertEqual(await asyncio.wait_for(task, 1), {"ok": True, "detail": "Observed."})
+
     async def test_browser_tool_correlates_result(self):
         await self.session.start_turn(2, "open example")
         call = asyncio.create_task(
@@ -596,6 +611,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
                 "browser_navigate",
                 "browser_read_page",
                 "browser_action",
+                "desktop_action",
                 "draw_on_screen",
                 "recall_memory",
                 "remember_preference",
@@ -612,6 +628,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(tools["desktop_input"].behavior, types.Behavior.BLOCKING)
         self.assertIs(tools["browser_navigate"].behavior, types.Behavior.BLOCKING)
         self.assertIs(tools["browser_read_page"].behavior, types.Behavior.BLOCKING)
+        self.assertIs(tools["desktop_action"].behavior, types.Behavior.BLOCKING)
         for name in (
             "draw_diagram",
             "show_annotation",
