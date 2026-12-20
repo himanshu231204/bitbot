@@ -189,8 +189,8 @@ def _edit_file(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
             problems.append(f"path must be at most {MAX_PATH} characters")
         elif _DRIVE_PREFIX.match(path) or path.startswith(("\\", "/")):
             problems.append("path must be relative, not a drive, UNC or rooted path")
-        elif ".." in path:
-            # Same rule as message.v0.schema.json: no ".." anywhere in the path.
+        elif ".." in re.split(r"[\\/]", path):
+            # Same rule as message.v0.schema.json: no ".." path segment.
             problems.append("path must stay inside the shared folder (no '..')")
     if not isinstance(content, str):
         problems.append("content must be text")
@@ -345,6 +345,10 @@ class Worker:
         self._task_turn: dict[str, int] = {}
         self._finished: set[str] = set()
         self._completed_task: str | None = None
+        # Write proposals (open_app, edit_file) are non-blocking for the model,
+        # so the turn often completes while the user is still confirming. Their
+        # results are forwarded for the just-completed task too: call_id -> task_id.
+        self._open_writes: dict[str, str] = {}
         self.latest_frame_id: str | None = None
         self.dropped_events = 0
         self._media_state_set = False
@@ -448,9 +452,11 @@ class Worker:
         elif type_ == "cancel":
             await self._cancel(task_id, payload.get("reason", "stop"))
         elif type_ == "tool_result":
-            if task_id == self.active_task:
+            call_id = payload["call_id"]
+            open_write = self._open_writes.pop(call_id, None) == task_id
+            if task_id == self.active_task or (open_write and task_id == self._completed_task):
                 await self.session.send_tool_result(
-                    payload["call_id"],
+                    call_id,
                     payload["ok"],
                     payload.get("detail", ""),
                     payload.get("snapshot_id"),
@@ -574,6 +580,7 @@ class Worker:
         if self.active_task:
             await self._cancel(self.active_task, "superseded")
         self._completed_task = None
+        self._open_writes.clear()
         self._turn += 1
         self._turn_task[self._turn] = task_id
         self._task_turn[task_id] = self._turn
@@ -659,6 +666,7 @@ class Worker:
             # playing; retire that turn's stream before the next request.
             self._completed_task = None
             await self.session.interrupt(self._task_turn[task_id])
+        self._open_writes = {c: t for c, t in self._open_writes.items() if t != task_id}
         if reason != "superseded":
             self._drop_pending_voice_turns()
         self.emit("cancel_ack", task_id, {"reason": reason})
@@ -884,6 +892,8 @@ class Worker:
             self._reply(event.call_id, False, f"{exc.code.replace('_', ' ')}: {exc}")
             return
         self.emit(message_type, task_id, {"call_id": event.call_id, **payload})
+        if message_type in ("open_app", "edit_file"):
+            self._open_writes[event.call_id] = task_id
         if message_type == "diagram_proposal" and self._memory_enabled:
             self._notes.setdefault(task_id, _TaskNotes()).diagrams += 1
 

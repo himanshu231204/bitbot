@@ -36,5 +36,6 @@
   { "protocol_version": 0, "type": "memory_forget", "task_id": null, "payload": {} },
   { "protocol_version": 0, "type": "recall_memory", "task_id": "t-1", "payload": { "call_id": "call-1", "query": "kal wala diagram" } },
   { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "summary": "Asked for the mic to model flow; drew a 3 box diagram." } },
-  { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "preferences": [ "Uses Brave" ] } }
+  { "protocol_version": 0, "type": "memory_recap", "task_id": "t-1", "payload": { "preferences": [ "Uses Brave" ] } },
+  { "protocol_version": 0, "type": "edit_file", "task_id": "t-1", "payload": { "call_id": "call-edit", "path": "sub/notes..txt", "content": "hi\n" } }
 ]

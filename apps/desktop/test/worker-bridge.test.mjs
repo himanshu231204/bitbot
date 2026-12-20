@@ -1419,3 +1419,55 @@ test("edit_file from the worker reaches the screenTools handler and its answer r
   assert.deepEqual(result.payload, { call_id: "call-edit", ok: true, detail: "edited notes.txt" });
   await bridge.shutdown();
 });
+
+test("a turn that completes keeps a pending edit alive and still returns its answer", async () => {
+  let req;
+  let answer;
+  const handler = (r) => {
+    req = r;
+    return new Promise((resolve) => (answer = resolve));
+  };
+  const { bridge, seen, until } = await started("edit-file-complete", { screenTools: handler });
+  bridge.sendText("add hello to notes.txt");
+  await until(() => req !== undefined && seen.states.at(-1) === "listening");
+  assert.equal(req.signal.aborted, false, "completion must not close the confirmation");
+  assert.equal(req.isCurrentTask(), true, "the edit stays authorised after the turn ends");
+  answer({ ok: true, detail: "edited notes.txt" });
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.deepEqual(result.payload, { call_id: "call-edit", ok: true, detail: "edited notes.txt" });
+  await bridge.shutdown();
+});
+
+test("Stop after the turn completes still cancels a pending edit and writes nothing", async () => {
+  let req;
+  let answer;
+  const handler = (r) => {
+    req = r;
+    return new Promise((resolve) => (answer = resolve));
+  };
+  const { bridge, seen, until } = await started("edit-file-complete", { screenTools: handler });
+  bridge.sendText("add hello to notes.txt");
+  await until(() => req !== undefined && seen.states.at(-1) === "listening");
+  bridge.stopTask();
+  assert.equal(req.signal.aborted, true);
+  assert.equal(req.isCurrentTask(), false);
+  answer({ ok: true, detail: "edited notes.txt" });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(seen.sent.filter((m) => m.type === "tool_result").length, 0);
+  await bridge.shutdown();
+});
+
+test("a new request after the turn completes cancels a pending edit", async () => {
+  let req;
+  const handler = (r) => {
+    req = r;
+    return new Promise(() => {});
+  };
+  const { bridge, until } = await started("edit-file-complete", { screenTools: handler });
+  bridge.sendText("add hello to notes.txt");
+  await until(() => req !== undefined && bridge.state === "listening");
+  bridge.sendText("never mind");
+  assert.equal(req.signal.aborted, true);
+  await bridge.shutdown();
+});

@@ -216,6 +216,13 @@ export class WorkerBridge {
   private pendingShutdown: Promise<void> | null = null;
   /** Aborts the active task's screen read or click; replaced per task. */
   private screenAbort: { taskId: string; controller: AbortController } | null = null;
+  /**
+   * Write actions (open_app, edit_file) are non-blocking for the model: its turn
+   * often ends while the user is still answering the confirmation. They are
+   * cancelled by Stop, a newer request, voice takeover, shutdown and failure,
+   * but not by the turn completing.
+   */
+  private writeAbort: { taskId: string; controller: AbortController } | null = null;
   /** Messages dropped in the current session because they failed validation or were stale. */
   readonly dropped = { malformed: 0, invalid: 0, stale: 0 };
 
@@ -579,8 +586,9 @@ export class WorkerBridge {
         this.options.events.flush?.();
         return;
       case "complete":
-        // A finished task may not leave a click running behind it.
-        this.abortScreen();
+        // A finished task may not leave a click running behind it. A pending
+        // write keeps its confirmation open (see writeAbort).
+        this.abortScreen({ keepWrites: true });
         this.finished = taskId;
         this.active = null;
         this.setState("listening");
@@ -641,8 +649,24 @@ export class WorkerBridge {
     return this.screenAbort.controller.signal;
   }
 
-  /** Stop, a new task or the end of the session: nothing read earlier may be clicked. */
-  private abortScreen(): void {
+  /** Cancels the task's pending open_app or edit_file; replaced per task. */
+  private writeSignal(taskId: string): AbortSignal {
+    if (this.writeAbort?.taskId !== taskId) {
+      this.writeAbort?.controller.abort();
+      this.writeAbort = { taskId, controller: new AbortController() };
+    }
+    return this.writeAbort.controller.signal;
+  }
+
+  /**
+   * Stop, a new task or the end of the session: nothing read earlier may be
+   * clicked, and pending writes are cancelled unless `keepWrites` (turn end).
+   */
+  private abortScreen(options: { keepWrites?: boolean } = {}): void {
+    if (!options.keepWrites) {
+      this.writeAbort?.controller.abort();
+      this.writeAbort = null;
+    }
     this.screenAbort?.controller.abort();
     this.screenAbort = null;
     this.options.screen?.cancel();
@@ -734,7 +758,10 @@ export class WorkerBridge {
       });
       return;
     }
-    const signal = this.screenSignal(taskId);
+    // Only the task that is running may start a write; once started, the write
+    // outlives the turn's completion but not Stop, a newer task or shutdown.
+    if (this.stopping || this.active !== taskId) return;
+    const signal = this.writeSignal(taskId);
     let result: ScreenToolResult;
     try {
       result = await handler({
@@ -742,13 +769,13 @@ export class WorkerBridge {
         type: type as ScreenToolRequest["type"],
         payload: p,
         signal,
-        isCurrentTask: () => this.active === taskId && !signal.aborted,
+        isCurrentTask: () => !this.stopping && !signal.aborted,
       });
     } catch {
       result = this.actionRefusal(type);
     }
-    // Stopped, superseded, completed or shut down while awaiting: write nothing.
-    if (this.stopping || this.active !== taskId || signal.aborted) return;
+    // Stopped, superseded or shut down while awaiting: write nothing.
+    if (this.stopping || signal.aborted) return;
     if (!result || typeof result.ok !== "boolean" || typeof result.detail !== "string") {
       result = this.actionRefusal(type);
     }

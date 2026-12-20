@@ -35,6 +35,8 @@ const EDIT_BUSY =
 
 export class ScreenTools {
   private launchCount = 0;
+  /** Bumped each session, so a launch that finishes late counts against its own. */
+  private launchSession = 0;
   /** One action at a time: true while openApp or editFile is in flight. */
   private busy = false;
 
@@ -79,9 +81,10 @@ export class ScreenTools {
       }
       if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
       if (!allowed()) return { ok: false, detail: OPEN_STOPPED };
+      const session = this.launchSession;
       const { launched, verified } = await launcher.launch(resolution.app);
       if (!launched) return { ok: false, detail: OPEN_NOT_STARTED };
-      this.launchCount++;
+      if (session === this.launchSession) this.launchCount++;
       try {
         this.deps.timing?.record({
           domain: "desktop",
@@ -124,6 +127,7 @@ export class ScreenTools {
 
   /** Reset the per-session action launch budget; main calls this when a session begins. */
   resetLaunchCount(): void {
+    this.launchSession++;
     this.launchCount = 0;
     this.deps.launcher?.resetCount?.();
   }

@@ -304,3 +304,33 @@ test("parseAppShortcuts drops a shortcut whose working folder is not the target'
   assert.deepEqual(names(""), ["Notes"]);
   assert.deepEqual(names(undefined), ["Notes"]);
 });
+
+test("parseAppShortcuts refuses shell launchers such as Git Bash", () => {
+  const target = "C:\\Program Files\\Git\\git-bash.exe";
+  const apps = parseAppShortcuts(
+    [
+      {
+        name: "Git Bash",
+        targetPath: target,
+        arguments: "",
+        folder: "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Git",
+      },
+    ],
+    [],
+    (p) => p === target,
+  );
+  assert.deepEqual(apps, []);
+});
+
+test("verification stops at its deadline even when a foreground probe hangs", async () => {
+  const launcher = new AppLauncher({
+    listApps: async () => [],
+    spawn: () => ({ pid: 1 }),
+    foregroundImage: () => new Promise(() => {}),
+    timeoutMs: 50,
+  });
+  const started = Date.now();
+  const result = await launcher.launch(app("Notepad", "C:\\Windows\\System32\\notepad.exe"));
+  assert.deepEqual(result, { launched: true, verified: false });
+  assert.ok(Date.now() - started < 1000, `verification took ${Date.now() - started} ms`);
+});
