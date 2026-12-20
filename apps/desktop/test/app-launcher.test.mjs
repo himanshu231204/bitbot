@@ -273,3 +273,34 @@ test("11th launch in a session is refused over the per-session cap", async () =>
   assert.deepEqual(await launcher.launch(notepad), { launched: true, verified: true });
   assert.equal(spawnCalls.length, 11);
 });
+
+test("launch reports not launched when the process fails to start after spawn returns", async () => {
+  const { EventEmitter } = await import("node:events");
+  const launcher = new AppLauncher({
+    listApps: async () => [],
+    spawn: () => {
+      const child = new EventEmitter();
+      process.nextTick(() => child.emit("error", new Error("ENOENT")));
+      return child;
+    },
+    foregroundImage: async () => "notepad.exe",
+    timeoutMs: 30,
+  });
+  const result = await launcher.launch(app("Notepad", "C:\\Windows\\System32\\notepad.exe"));
+  assert.deepEqual(result, { launched: false, verified: false });
+});
+
+test("parseAppShortcuts drops a shortcut whose working folder is not the target's folder", () => {
+  const target = "C:\\Windows\\System32\\notepad.exe";
+  const names = (workingDirectory) =>
+    parseAppShortcuts(
+      [{ name: "Notes", targetPath: target, arguments: "", workingDirectory }],
+      [],
+      existing,
+    ).map((a) => a.name);
+  assert.deepEqual(names("C:\\Reports"), []);
+  assert.deepEqual(names("C:\\Windows\\System32\\"), ["Notes"]);
+  assert.deepEqual(names("c:\\windows\\system32"), ["Notes"]);
+  assert.deepEqual(names(""), ["Notes"]);
+  assert.deepEqual(names(undefined), ["Notes"]);
+});

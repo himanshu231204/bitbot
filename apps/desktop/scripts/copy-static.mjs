@@ -1,6 +1,6 @@
 // Copies the app icons main uses for its windows into dist/assets.
 // Vite builds the renderer, including its own copy of the logo.
-import { cpSync, mkdirSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,8 +13,10 @@ for (const file of ["bitbot.ico", "bitbot-64.png", "bitbot-256.png"]) {
   cpSync(join(icons, file), join(dist, "assets", file));
 }
 
-// Fixed local-only Windows UI Automation host (never run from the renderer).
-for (const host of ["uia-snapshot.ps1", "uia-click.ps1"])
+// Fixed local-only PowerShell hosts (UI Automation, Start Menu shortcuts,
+// foreground window), never run from the renderer. Copy every one, so a new
+// host cannot be left out of the build.
+for (const host of readdirSync(join(app, "main")).filter((f) => f.endsWith(".ps1")))
   cpSync(join(app, "main", host), join(dist, "main", host));
 
 // Local, capture-protected renderers: the pointer (index.html, pointer.*) and the

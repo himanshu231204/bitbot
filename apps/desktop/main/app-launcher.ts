@@ -108,6 +108,7 @@ export function parseAppShortcuts(
       if (!target.toLowerCase().endsWith(".exe")) continue;
       if (typeof args !== "string" || args.trim() !== "") continue;
       if (isDenied(name, target, folderOf(entry))) continue;
+      if (!startsInOwnFolder(target, workingDirectoryOf(entry))) continue;
       if (!exists(target)) continue;
       add({ name, targetPath: target });
     }
@@ -129,6 +130,24 @@ function folderOf(entry: unknown): string {
   if (entry === null || typeof entry !== "object") return "";
   const record = entry as Record<string, unknown>;
   return typeof record.folder === "string" ? record.folder : "";
+}
+function workingDirectoryOf(entry: unknown): string {
+  if (entry === null || typeof entry !== "object") return "";
+  const record = entry as Record<string, unknown>;
+  return typeof record.workingDirectory === "string" ? record.workingDirectory : "";
+}
+/**
+ * The launch always starts in the target's own folder, so a shortcut that asks
+ * for a different working folder would run differently: leave it out.
+ */
+function startsInOwnFolder(target: string, workingDirectory: string): boolean {
+  if (workingDirectory.trim() === "") return true;
+  const norm = (p: string) =>
+    path
+      .normalize(p.trim())
+      .replace(/[\\/]+$/, "")
+      .toLowerCase();
+  return norm(workingDirectory) === norm(path.dirname(target));
 }
 function argumentsOf(entry: unknown): unknown {
   if (entry === null || typeof entry !== "object") return undefined;
@@ -173,8 +192,9 @@ export class AppLauncher implements AppLauncherLike {
 
   async launch(app: InstalledApp): Promise<{ launched: boolean; verified: boolean }> {
     if (this.launchCount >= LAUNCH_CAP) return { launched: false, verified: false };
+    let child: ChildProcess;
     try {
-      this.deps.spawn(app.targetPath, [], {
+      child = this.deps.spawn(app.targetPath, [], {
         detached: true,
         windowsHide: false,
         stdio: "ignore",
@@ -184,6 +204,7 @@ export class AppLauncher implements AppLauncherLike {
     } catch {
       return { launched: false, verified: false };
     }
+    if (!(await started(child))) return { launched: false, verified: false };
     this.launchCount++;
     return { launched: true, ...(await this.poll(app)) };
   }
@@ -198,6 +219,21 @@ export class AppLauncher implements AppLauncherLike {
     }
     return { verified: false };
   }
+}
+
+/**
+ * Resolves once the process has started (true) or failed to start (false). A
+ * start failure such as a missing or blocked executable arrives as an `error`
+ * event after spawn returns; a listener stays attached so it never surfaces as
+ * an uncaught exception in main.
+ */
+function started(child: ChildProcess): Promise<boolean> {
+  if (typeof child?.once !== "function") return Promise.resolve(true);
+  child.on("error", () => {});
+  return new Promise((resolve) => {
+    child.once("spawn", () => resolve(true));
+    child.once("error", () => resolve(false));
+  });
 }
 
 function imageBaseName(image: string): string {

@@ -2,6 +2,8 @@
 # Used by open_app to verify a launched (or already-running) app reaches the front.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Node decodes this output as UTF-8; Windows PowerShell 5.1 defaults to the OEM code page.
+try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
 try {
     Add-Type -TypeDefinition @"
 using System;

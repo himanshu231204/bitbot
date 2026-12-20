@@ -1014,6 +1014,19 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             build({"path": "/etc/passwd", "content": "hi\n"}, None)
         self.assertEqual(ctx.exception.code, "invalid_arguments")
 
+    def test_edit_file_paths_the_schema_rejects_raise_invalid_arguments(self):
+        _, build = _TOOLS["edit_file"]
+        for path in ("../escape.txt", "sub/../../escape.txt", "\\notes.txt"):
+            with self.subTest(path=path), self.assertRaises(_BadArguments) as ctx:
+                build({"path": path, "content": "hi\n"}, None)
+            self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_nested_relative_path_is_accepted(self):
+        _, build = _TOOLS["edit_file"]
+        self.assertEqual(
+            build({"path": "sub/notes.txt", "content": "hi\n"}, None)["path"], "sub/notes.txt"
+        )
+
     def test_edit_file_unc_path_raises_invalid_arguments(self):
         _, build = _TOOLS["edit_file"]
         with self.assertRaises(_BadArguments) as ctx:
