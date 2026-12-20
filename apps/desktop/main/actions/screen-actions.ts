@@ -3,12 +3,15 @@
  * the worker only proposes, and this class decides, dispatches through the
  * driver and checks the result on a fresh read before reporting success.
  */
-import type { NativeTarget, UiaReader } from "./ui-automation";
+import { setTimeout as delay } from "node:timers/promises";
+import type { NativeTarget, UiaBounds, UiaReader } from "./ui-automation";
 import type { TimingRecordInput } from "../timing-log";
 
 export const MAX_SNAPSHOT_AGE_MS = 10_000;
 export const VERIFY_TIMEOUT_MS = 2_000;
 export const VERIFY_INTERVAL_MS = 150;
+/** Moves smaller than this, in physical pixels, leave the pointer where it is. */
+export const POINTER_MOVE_TOLERANCE_PX = 4;
 
 export type ClickOutcome = "verified" | "not_verified" | "blocked" | "cancelled" | "failed";
 export type DriverResult = { ok: true; method: "invoke" | "mouse" } | { ok: false };
@@ -26,6 +29,25 @@ export interface ClickProposal {
   expect: { name: string };
 }
 
+export interface PointProposal {
+  call_id: string;
+  based_on_frame_id: string | null;
+  snapshot_id: string;
+  target: { ref: string };
+  label: string;
+}
+
+export interface PointResult {
+  ok: boolean;
+  detail: string;
+}
+
+export interface PointerTarget {
+  /** Paints the cursor and ring over a resolved control. Aborting signal must hide it. */
+  show(target: NativeTarget, label: string, signal: AbortSignal): Promise<PointResult>;
+  clear(): void;
+}
+
 export interface ReadResult {
   ok: boolean;
   detail: string;
@@ -38,10 +60,15 @@ export interface ClickResult {
 }
 
 export interface ScreenActionsOptions {
-  reader: Pick<UiaReader, "capture" | "resolveTarget" | "namesIn" | "invalidate">;
+  reader: Pick<UiaReader, "capture" | "resolveTarget" | "locate" | "namesIn" | "invalidate">;
   driver: ActionDriver;
+  /** Optional click-through pointer overlay for show_annotation. */
+  pointer?: PointerTarget;
   /** Fail closed: Windows, the opt-in flag and screen consent. */
   enabled: () => boolean;
+  canClick: () => boolean;
+  pointerTtlMs?: number;
+  pointerCheckIntervalMs?: number;
   now?: () => number;
   timing?: { record(event: TimingRecordInput): void };
   maxSnapshotAgeMs?: number;
@@ -57,6 +84,16 @@ interface Snapshot {
   names: Set<string>;
 }
 
+function moved(a: UiaBounds, b: UiaBounds): boolean {
+  const t = POINTER_MOVE_TOLERANCE_PX;
+  return (
+    Math.abs(a.x - b.x) > t ||
+    Math.abs(a.y - b.y) > t ||
+    Math.abs(a.width - b.width) > t ||
+    Math.abs(a.height - b.height) > t
+  );
+}
+
 const blocked = (detail: string): ClickResult => ({ ok: false, outcome: "blocked", detail });
 const cancelled: ClickResult = {
   ok: false,
@@ -69,8 +106,15 @@ export class ScreenActions {
   private busy = false;
   /** Aborted by cancel(): Stop, a new task, a pause or lost consent. */
   private gate = new AbortController();
+  /** A separate signal lets us clear a pointer without invalidating the screen read. */
+  private pointerGate = new AbortController();
   /** Only the newest read may set or clear the snapshot. */
   private readGeneration = 0;
+  /**
+   * The reader drops a resolve that a newer one overtakes, so point and click
+   * take turns: a point followed at once by a click must not fail either.
+   */
+  private resolveQueue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -79,13 +123,125 @@ export class ScreenActions {
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
-  /** Stop, a new task or lost consent: no earlier read may be clicked. */
-  cancel(): void {
+  /**
+   * Stop, a new task or lost consent: no earlier read may be clicked. At the
+   * end of a turn the bridge passes keepPointer, so a pointer the model showed
+   * while still speaking stays up until its target changes or it expires.
+   */
+  cancel(options: { keepPointer?: boolean } = {}): void {
     this.latest = null;
     this.readGeneration += 1;
     this.gate.abort();
     this.gate = new AbortController();
     this.options.reader.invalidate();
+    if (!options.keepPointer) this.clearPointer();
+  }
+
+  private resolveTarget(snapshotId: string, ref: string, signal: AbortSignal) {
+    const run = this.resolveQueue.then(() =>
+      signal.aborted ? null : this.options.reader.resolveTarget(snapshotId, ref, signal),
+    );
+    this.resolveQueue = run.catch(() => null);
+    return run;
+  }
+
+  /** Hide any active pointer overlay and cancel a pending paint. */
+  clearPointer(): void {
+    this.pointerGate.abort();
+    this.pointerGate = new AbortController();
+    this.options.pointer?.clear();
+  }
+
+  async point(
+    taskId: string,
+    proposal: PointProposal,
+    callerSignal: AbortSignal,
+  ): Promise<PointResult> {
+    if (!this.options.enabled()) {
+      return {
+        ok: false,
+        detail: "BitBot can point only while you share the screen and desktop actions are on.",
+      };
+    }
+    const pointer = this.options.pointer;
+    if (!pointer) {
+      return {
+        ok: false,
+        detail: "Pointing on screen is not available yet in this version of BitBot.",
+      };
+    }
+    const snapshot = this.latest;
+    if (!snapshot || snapshot.id !== proposal.snapshot_id || snapshot.taskId !== taskId) {
+      return { ok: false, detail: "That screen read is not current. Read the screen again first." };
+    }
+    if (this.now() - snapshot.atMs > (this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS)) {
+      return { ok: false, detail: "That screen read is too old. Read the screen again first." };
+    }
+    this.pointerGate.abort();
+    const paint = (this.pointerGate = new AbortController());
+    const resolveSignal = AbortSignal.any([callerSignal, this.gate.signal, paint.signal]);
+    if (resolveSignal.aborted) return { ok: false, detail: "Stopped." };
+    const target = await this.resolveTarget(
+      proposal.snapshot_id,
+      proposal.target.ref,
+      resolveSignal,
+    );
+    if (resolveSignal.aborted) return { ok: false, detail: "Stopped." };
+    if (!target) {
+      return { ok: false, detail: "The window or control changed, so BitBot did not point." };
+    }
+    if (!this.options.enabled()) {
+      return { ok: false, detail: "Screen sharing is paused, so BitBot did not point." };
+    }
+    // Once resolved, only clearPointer (Stop, a new task, pause, a newer point
+    // or a display change), the watcher or the lifetime hides it; the end of
+    // the turn does not.
+    const signal = AbortSignal.any([
+      paint.signal,
+      AbortSignal.timeout(this.options.pointerTtlMs ?? 10_000),
+    ]);
+    let shown = false;
+    try {
+      const result = await pointer.show(target, proposal.label, signal);
+      shown = result.ok && !signal.aborted;
+      // Watch only a painted pointer, so a repaint never races the first paint.
+      if (shown) void this.watchPointer(pointer, target, proposal.label, paint, signal);
+      return result;
+    } finally {
+      if (!shown) paint.abort();
+    }
+  }
+
+  /**
+   * Re-reads the window in front while the pointer shows. The pointer moves
+   * with its control when the window moves or resizes, and hides when the
+   * window or control is gone, another window comes to the front, sharing
+   * pauses, or a repaint fails.
+   */
+  private async watchPointer(
+    pointer: PointerTarget,
+    target: NativeTarget,
+    label: string,
+    paint: AbortController,
+    signal: AbortSignal,
+  ) {
+    let current = target;
+    try {
+      while (!signal.aborted) {
+        await delay(this.options.pointerCheckIntervalMs ?? 750, undefined, { signal, ref: false });
+        if (!this.options.enabled()) return paint.abort();
+        const found = await this.options.reader.locate(current, signal);
+        if (signal.aborted) return;
+        if (!found) return paint.abort();
+        if (!moved(current.element.bounds, found.element.bounds)) continue;
+        const result = await pointer.show(found, label, signal);
+        if (signal.aborted) return;
+        if (!result.ok) return paint.abort();
+        current = found;
+      }
+    } catch {
+      paint.abort();
+    }
   }
 
   /** The caller's signal, also aborted by cancel(). */
@@ -131,6 +287,7 @@ export class ScreenActions {
   ): Promise<ClickResult> {
     if (!this.options.enabled())
       return blocked("BitBot can click only while you share the screen and clicking is on.");
+    if (!this.options.canClick()) return blocked("Clicking was not allowed for this session.");
     if (this.busy) return blocked("BitBot is already clicking something.");
     this.mark("action_proposed", taskId);
     const snapshot = this.latest;
@@ -147,17 +304,14 @@ export class ScreenActions {
     if (signal.aborted) return cancelled;
     this.busy = true;
     try {
-      const target = await this.options.reader.resolveTarget(
-        proposal.snapshot_id,
-        proposal.target.ref,
-        signal,
-      );
+      const target = await this.resolveTarget(proposal.snapshot_id, proposal.target.ref, signal);
       if (signal.aborted) return cancelled;
       if (!target) return blocked("The window or control changed, so nothing was clicked.");
       if (target.visibleNames.includes(expected))
         return blocked(`"${expected}" is already showing, so a click could not be checked.`);
       if (!this.options.enabled())
         return blocked("Screen sharing is paused, so nothing was clicked.");
+      if (!this.options.canClick()) return blocked("Clicking was not allowed for this session.");
       const result = await this.options.driver.click(target, signal);
       if (signal.aborted) return cancelled;
       if (!result.ok)

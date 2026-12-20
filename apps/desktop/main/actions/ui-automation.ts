@@ -216,6 +216,17 @@ function publicElement(c: Control, ref: string): UiaElement {
   return { ref, name: c.name, type: c.type, bounds: { ...c.bounds } };
 }
 
+/** A control of a fresh read with the native identity a driver or the pointer needs. */
+function nativeTarget(observation: Observation, control: Control, ref: string): NativeTarget {
+  return {
+    element: publicElement(control, ref),
+    windowId: observation.windowId,
+    processId: observation.processId,
+    runtimeId: control.runtimeId,
+    visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
+  };
+}
+
 export class UiaReader {
   private epoch = 0;
   private resolveSequence = 0;
@@ -299,13 +310,34 @@ export class UiaReader {
       this.invalidate();
       return null;
     }
-    return {
-      element: publicElement(target, ref),
-      windowId: observation.windowId,
-      processId: observation.processId,
-      runtimeId: target.runtimeId,
-      visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
-    };
+    return nativeTarget(observation, target, ref);
+  }
+
+  /**
+   * Finds a painted target again on a fresh read, by its native identity, with
+   * its current bounds. Null if another window is in front or the control is
+   * gone or changed. Leaves the model's snapshot as it is.
+   */
+  async locate(target: NativeTarget, signal: AbortSignal): Promise<NativeTarget | null> {
+    const observation = await this.read(signal);
+    if (
+      !observation ||
+      signal.aborted ||
+      observation.windowId !== target.windowId ||
+      observation.processId !== target.processId
+    ) {
+      return null;
+    }
+    const { name, type, ref } = target.element;
+    const found = observation.controls.find(
+      (control) =>
+        !control.capped &&
+        control.runtimeId === target.runtimeId &&
+        control.name === name &&
+        control.type === type,
+    );
+    if (!found) return null;
+    return nativeTarget(observation, found, ref);
   }
 
   /**

@@ -44,6 +44,7 @@ function setup(options = {}) {
     reader,
     driver,
     enabled: options.enabled ?? (() => true),
+    canClick: options.canClick ?? (() => true),
     // Real time plus an offset the stale-snapshot test pushes forward.
     now: () => clock.now + performance.now(),
     timing: { record: (r) => timings.push(r) },
@@ -98,6 +99,15 @@ test("disabled actions refuse to read or click", async () => {
   assert.equal(read.ok, false);
   const result = await actions.click("t-1", proposal("s-1"), signal());
   assert.deepEqual([result.ok, result.outcome], [false, "blocked"]);
+  assert.equal(clicks.length, 0);
+});
+
+test("sharing alone lets BitBot read but never dispatch a click", async () => {
+  const { actions, clicks } = setup({ canClick: () => false });
+  const read = await actions.read("t-1", signal());
+  assert.equal(read.ok, true);
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "blocked");
   assert.equal(clicks.length, 0);
 });
 
@@ -260,6 +270,7 @@ test("pausing during a read discards it, so no control names are published", asy
     reader,
     driver: { click: async () => ({ ok: true, method: "invoke" }) },
     enabled: () => sharing,
+    canClick: () => true,
   });
   const pending = actions.read("t-1", signal());
   await new Promise((r) => setTimeout(r, 5));
@@ -339,6 +350,7 @@ test("an older read finishing late does not clear a newer snapshot", async () =>
       },
     },
     enabled: () => true,
+    canClick: () => true,
     verifyIntervalMs: 5,
     verifyTimeoutMs: 300,
   });
@@ -383,6 +395,7 @@ test("a verification read that outlasts the window is cut off and not verified",
     reader,
     driver: { click: async () => ({ ok: true, method: "invoke" }) },
     enabled: () => true,
+    canClick: () => true,
     verifyTimeoutMs: 50,
     verifyIntervalMs: 5,
   });
@@ -395,4 +408,288 @@ test("a verification read that outlasts the window is cut off and not verified",
   assert.equal(result.outcome, "not_verified");
   assert.equal(readSignal.aborted, true);
   assert.ok(performance.now() - started < 1000);
+});
+
+test("point resolves on a fresh read, shows the pointer and keeps the snapshot for click", async () => {
+  const shown = [];
+  let cleared = 0;
+  const pointer = {
+    show: async (target, label, sig) => {
+      shown.push({ name: target.element.name, label, aborted: sig.aborted, signal: sig });
+      return { ok: true, detail: `Pointing at "${target.element.name}".` };
+    },
+    clear: () => {
+      cleared += 1;
+    },
+  };
+  const clicks = [];
+  const screen = { value: window([button("Turn on")]) };
+  const reader = new UiaReader(async () => screen.value);
+  const wired = new ScreenActions({
+    reader,
+    driver: {
+      click: async (target) => {
+        clicks.push(target);
+        screen.value = window([button("Turn off")]);
+        return { ok: true, method: "invoke" };
+      },
+    },
+    pointer,
+    enabled: () => true,
+    canClick: () => true,
+    verifyTimeoutMs: 200,
+    verifyIntervalMs: 10,
+  });
+  const read = await wired.read("t-1", signal());
+  const pointed = await wired.point(
+    "t-1",
+    {
+      call_id: "c-p",
+      based_on_frame_id: null,
+      snapshot_id: read.snapshot_id,
+      target: { ref: "e1" },
+      label: "Turn on button",
+    },
+    signal(),
+  );
+  assert.equal(pointed.ok, true);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].name, "Turn on");
+  assert.equal(shown[0].label, "Turn on button");
+  assert.equal(shown[0].aborted, false);
+  // Snapshot stays valid for a follow-up click in the same turn.
+  const clicked = await wired.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(clicked.outcome, "verified");
+  // Completion invalidates the snapshot and hides the pointer.
+  wired.cancel();
+  assert.equal(cleared, 1);
+  assert.equal(shown[0].signal.aborted, true);
+});
+
+/** A pointing ScreenActions on a screen the test changes, with fast pointer checks. */
+async function pointing(options = {}) {
+  const control = button("Turn on");
+  const screen = { value: window([control]) };
+  const reader = new UiaReader(async () => screen.value);
+  const shows = [];
+  let sharing = true;
+  const actions = new ScreenActions({
+    reader,
+    driver: { click: async () => ({ ok: true, method: "invoke" }) },
+    pointer: {
+      show: async (target, label, sig) => {
+        shows.push({ bounds: { ...target.element.bounds }, label, signal: sig });
+        return options.show ? options.show(shows.length) : { ok: true, detail: "Shown." };
+      },
+      clear() {},
+    },
+    enabled: () => sharing,
+    canClick: () => false,
+    pointerCheckIntervalMs: 5,
+    pointerTtlMs: options.ttlMs ?? 1000,
+  });
+  const read = await actions.read("t-1", signal());
+  const result = await actions.point(
+    "t-1",
+    { ...proposal(read.snapshot_id), label: "Here" },
+    signal(),
+  );
+  assert.equal(result.ok, true);
+  const aborted = (ms = 300) =>
+    new Promise((resolve) => {
+      const sig = shows[0].signal;
+      if (sig.aborted) return resolve(true);
+      const watchdog = setTimeout(resolve, ms, false);
+      sig.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(watchdog);
+          resolve(true);
+        },
+        { once: true },
+      );
+    });
+  const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+  return {
+    actions,
+    screen,
+    shows,
+    control,
+    aborted,
+    settle,
+    pause: () => {
+      sharing = false;
+    },
+  };
+}
+
+test("the pointer follows its control when the window moves", async () => {
+  const p = await pointing();
+  p.screen.value = window([{ ...p.control, bounds: { ...p.control.bounds, x: 300, y: 200 } }]);
+  await p.settle();
+  assert.equal(p.shows.length, 2);
+  assert.deepEqual(p.shows[1].bounds, { x: 300, y: 200, width: 80, height: 30 });
+  assert.equal(p.shows[1].label, "Here");
+  assert.equal(p.shows[0].signal.aborted, false);
+  // Settled at the new place: no more repaints.
+  await p.settle();
+  assert.equal(p.shows.length, 2);
+  p.actions.cancel();
+  assert.equal(p.shows[0].signal.aborted, true);
+});
+
+test("a move within a few pixels does not repaint the pointer", async () => {
+  const p = await pointing();
+  p.screen.value = window([{ ...p.control, bounds: { ...p.control.bounds, x: 103 } }]);
+  await p.settle();
+  assert.equal(p.shows.length, 1);
+  p.actions.cancel();
+});
+
+test("the pointer hides when its control is gone or another window is in front", async () => {
+  const gone = await pointing();
+  gone.screen.value = window([button("Something else", "9.9")]);
+  assert.equal(await gone.aborted(), true);
+  assert.equal(gone.shows.length, 1);
+
+  const switched = await pointing();
+  switched.screen.value = window([switched.control], { windowId: "99" });
+  assert.equal(await switched.aborted(), true);
+});
+
+test("the pointer hides when sharing pauses, a repaint fails or its lifetime ends", async () => {
+  const paused = await pointing();
+  paused.pause();
+  assert.equal(await paused.aborted(), true);
+
+  const failing = await pointing({
+    show: (n) => (n === 1 ? { ok: true, detail: "Shown." } : { ok: false, detail: "No." }),
+  });
+  failing.screen.value = window([
+    { ...failing.control, bounds: { ...failing.control.bounds, x: 300 } },
+  ]);
+  assert.equal(await failing.aborted(), true);
+  assert.equal(failing.shows.length, 2);
+
+  const expiring = await pointing({ ttlMs: 20 });
+  assert.equal(await expiring.aborted(), true);
+});
+
+test("after Stop the pointer is not repainted when the window moves", async () => {
+  const p = await pointing();
+  p.actions.cancel();
+  p.screen.value = window([{ ...p.control, bounds: { ...p.control.bounds, x: 300 } }]);
+  await p.settle();
+  assert.equal(p.shows.length, 1);
+});
+
+test("point refuses stale, paused, missing-pointer or changed controls", async () => {
+  const shown = [];
+  const screen = { value: window([button("Turn on")]) };
+  let enabled = true;
+  const reader = new UiaReader(async () => screen.value);
+  const wired = new ScreenActions({
+    reader,
+    driver: { click: async () => ({ ok: true, method: "invoke" }) },
+    pointer: {
+      show: async (target, label) => {
+        shown.push({ name: target.element.name, label });
+        return { ok: true, detail: "Shown." };
+      },
+      clear: () => {},
+    },
+    enabled: () => enabled,
+    canClick: () => true,
+  });
+  const pointArgs = (snapshot_id) => ({
+    call_id: "c-p",
+    based_on_frame_id: null,
+    snapshot_id,
+    target: { ref: "e1" },
+    label: "Here",
+  });
+  assert.equal((await wired.point("t-1", pointArgs("missing"), signal())).ok, false);
+  const read = await wired.read("t-1", signal());
+  assert.equal((await wired.point("other-task", pointArgs(read.snapshot_id), signal())).ok, false);
+  screen.value = window([button("Different")]);
+  assert.equal((await wired.point("t-1", pointArgs(read.snapshot_id), signal())).ok, false);
+  enabled = false;
+  assert.equal((await wired.point("t-1", pointArgs(read.snapshot_id), signal())).ok, false);
+  assert.equal(shown.length, 0);
+});
+
+/** ScreenActions with a pointer that records its paint signal and clears. */
+function pointerSetup({ readDelayMs = 0 } = {}) {
+  const screen = { value: window([button("Turn on")]) };
+  const reader = new UiaReader(async () => {
+    if (readDelayMs) await new Promise((r) => setTimeout(r, readDelayMs));
+    return screen.value;
+  });
+  const paints = [];
+  const pointer = {
+    cleared: 0,
+    show: async (target, _label, sig) => {
+      paints.push(sig);
+      return { ok: true, detail: `Pointing at "${target.element.name}".` };
+    },
+    clear() {
+      this.cleared += 1;
+    },
+  };
+  const actions = new ScreenActions({
+    reader,
+    driver: {
+      click: async () => {
+        screen.value = window([button("Turn off")]);
+        return { ok: true, method: "invoke" };
+      },
+    },
+    pointer,
+    enabled: () => true,
+    canClick: () => true,
+    pointerCheckIntervalMs: 1000,
+    verifyTimeoutMs: 300,
+    verifyIntervalMs: 10,
+  });
+  const point = (snapshotId, sig) =>
+    actions.point(
+      "t-1",
+      {
+        call_id: "c-p",
+        based_on_frame_id: null,
+        snapshot_id: snapshotId,
+        target: { ref: "e1" },
+        label: "Here",
+      },
+      sig,
+    );
+  return { actions, pointer, paints, point };
+}
+
+test("the end of a turn forgets the read but keeps the pointer up", async () => {
+  const { actions, pointer, paints, point } = pointerSetup();
+  const read = await actions.read("t-1", signal());
+  const turn = new AbortController();
+  assert.equal((await point(read.snapshot_id, turn.signal)).ok, true);
+  // Turn completion: the bridge aborts the turn's signal and cancels, keeping the pointer.
+  turn.abort();
+  actions.cancel({ keepPointer: true });
+  assert.equal(paints[0].aborted, false);
+  assert.equal(pointer.cleared, 0);
+  const late = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(late.outcome, "blocked");
+  // Stop or a new task still hides it.
+  actions.cancel();
+  assert.equal(paints[0].aborted, true);
+  assert.equal(pointer.cleared, 1);
+});
+
+test("pointing and then clicking at once lets both finish", async () => {
+  const { actions, point } = pointerSetup({ readDelayMs: 20 });
+  const read = await actions.read("t-1", signal());
+  const pointed = point(read.snapshot_id, signal());
+  const clicked = actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal((await pointed).ok, true);
+  assert.equal((await clicked).outcome, "verified");
+  actions.cancel();
 });
