@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
-- Build tooling: `node-gyp` is overridden to 13.2.0, which moves `tar` to 8.1.10 and clears the Dependabot alerts for `tar`. Its releases ask for Node 22.22.2+, 24.15+ or 26+, so older versions print an engine warning on install.
+- Build tooling: `node-gyp` is overridden to 13.2.0, which moves `tar` to 8.1.10 and clears the Dependabot alerts for `tar`. Its releases ask for Node 22.22.2+, 24.15+ or 26+, so older versions print an engine warning on install (#125).
 
 ### Added
 
