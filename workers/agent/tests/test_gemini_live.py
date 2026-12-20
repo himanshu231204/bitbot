@@ -833,6 +833,13 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                     lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 4
                 )
                 self.assertEqual(vt4["payload"]["reason"], "barge_in")
+                self.assertEqual(vt4["payload"]["interrupted_task_id"], "t-3")
+                await h.send(protocol.make("cancel", "t-3", {"reason": "barge_in"}))
+                await h.send(
+                    protocol.make("request", "t-4", {"input": {"kind": "voice", "turn_seq": 4}})
+                )
+                await runner.events.put(event(turn_complete=True))
+                await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-4")
                 await runner.events.put(None)
 
         self.assertEqual(len(runner.calls), 1)
@@ -1005,6 +1012,32 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 await runner.events.put(None)
                 await session.close()
+
+    async def test_stop_retires_stream_with_unaccepted_tool_first_barge_in(self):
+        first, second = StubRunner(), StubRunner()
+        sessions = iter([(first, "s-1"), (second, "s-2")])
+
+        async def factory():
+            runner, session_id = next(sessions)
+            return runner, "local-user", session_id
+
+        session = GeminiLiveSession("test-model", runner_factory=factory)
+        with mock.patch.dict(os.environ, FAKE_KEY):
+            async with Harness(session) as h:
+                await h.send(
+                    protocol.make("media_state", None, {"mic": "live", "screen": "active"})
+                )
+                await h.send(request("a", "first task"))
+                await first.events.put(event(interrupted=True))
+                await h.wait_for(lambda m: m["type"] == "interrupted")
+                read = asyncio.create_task(session.read_screen(tool_context("fc-read", "s-1")))
+                self.addAsyncCleanup(cancel_task, read)
+                proposal = await h.wait_for(lambda m: m["type"] == "voice_turn")
+                self.assertEqual(proposal["payload"]["interrupted_task_id"], "a")
+                await h.send(protocol.make("cancel", "a", {"reason": "stop"}))
+                self.assertFalse((await asyncio.wait_for(read, 2))["ok"])
+                self.assertEqual(len(second.calls), 1)
+                await second.events.put(None)
 
     async def test_stop_rearms_stream_when_live_media_is_active(self):
         runners = [StubRunner(deliver_on_cancel=True), StubRunner(), StubRunner()]
@@ -1303,7 +1336,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
             await session.start()
             try:
                 await session.set_media_state("live", "active")
-                session._barge_in_pending = True
+                session._interrupted_turn = 1
 
                 # 1) Simulate reconnect in progress where _session_id is cleared.
                 session._reconnecting = True
@@ -1313,7 +1346,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertFalse(res_reconnecting["ok"])
                 self.assertIsNone(session._voice_turn_seq)
-                self.assertTrue(session._barge_in_pending)
+                self.assertEqual(session._interrupted_turn, 1)
 
                 # 2) Even if _reconnecting is False and _session_id is None, missing session id fails.
                 session._reconnecting = False
@@ -1366,7 +1399,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                     lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 1
                 )
                 session.prepare_voice_turn(1)
-                session._barge_in_pending = True
+                session._interrupted_turn = 1
                 session._turn_first_response_sent = True
                 session._turn_first_audio_sent = True
                 session._turn_speech_end_sent = True
@@ -1377,7 +1410,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertIsNone(session._voice_turn_seq)
                 self.assertIsNone(session._adopted_voice_seq)
-                self.assertFalse(session._barge_in_pending)
+                self.assertIsNone(session._interrupted_turn)
                 self.assertFalse(session._turn_first_response_sent)
                 self.assertFalse(session._turn_first_audio_sent)
                 self.assertFalse(session._turn_speech_end_sent)
@@ -1662,9 +1695,16 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                 await runner.events.put(
                     event(input_transcription=types.Transcription(text="Turn 2", finished=False))
                 )
-                await h.wait_for(
-                    lambda m: m["type"] == "voice_turn" and m["payload"]["turn_seq"] == 2
+                # Wait for the worker to process all earlier provider events.
+                await runner.events.put(
+                    event(
+                        usage_metadata=types.GenerateContentResponseUsageMetadata(
+                            prompt_token_count=1, candidates_token_count=1
+                        )
+                    )
                 )
+                await h.wait_for(lambda m: m["type"] == "usage")
+                self.assertEqual(len(h.of(None, "voice_turn")), 1)
 
                 # Main authorizes stale turn_seq=1 after turn_seq=2 already arrived.
                 await h.send(

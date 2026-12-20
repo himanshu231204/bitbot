@@ -215,7 +215,8 @@ test("a launched app gets only standard Windows variables, never keys or proxy s
     assert.equal(env.USERPROFILE, "C:\\Users\\a");
     assert.equal(env.APPDATA, "C:\\Users\\a\\AppData\\Roaming");
     assert.equal(env.LOCALAPPDATA, "C:\\Users\\a\\AppData\\Local");
-    assert.equal(env.Path, "C:\\Windows\\System32;C:\\Tools");
+    // Windows preserves the casing inherited from the parent process.
+    assert.equal(env.Path ?? env.PATH, "C:\\Windows\\System32;C:\\Tools");
   } finally {
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
     Object.assign(process.env, saved);

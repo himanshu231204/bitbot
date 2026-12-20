@@ -165,10 +165,11 @@ class FakeLiveSession:
         events: list[dict[str, Any]] | None = None,
         *,
         reason: str = "speech",
+        interrupted_turn: int = 0,
         ignores_interrupt: bool = False,
     ) -> None:
         await self._queue.put(
-            LiveEvent(turn=0, kind="voice_turn", turn_seq=turn_seq, reason=reason)
+            LiveEvent(turn=interrupted_turn, kind="voice_turn", turn_seq=turn_seq, reason=reason)
         )
         if not events:
             return

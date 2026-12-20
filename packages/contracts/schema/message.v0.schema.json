@@ -207,7 +207,7 @@
           "payload": {
             "type": "object",
             "additionalProperties": false,
-            "properties": { "reason": { "enum": ["stop", "superseded", "shutdown"] } }
+            "properties": { "reason": { "enum": ["stop", "superseded", "barge_in", "shutdown"] } }
           }
         }
       }
@@ -527,8 +527,15 @@
             "additionalProperties": false,
             "properties": {
               "turn_seq": { "type": "integer", "minimum": 1 },
-              "reason": { "enum": ["speech", "barge_in"] }
-            }
+              "reason": { "enum": ["speech", "barge_in"] },
+              "interrupted_task_id": { "type": "string", "minLength": 1 }
+            },
+            "if": { "properties": { "reason": { "const": "barge_in" } } },
+            "then": {
+              "properties": { "interrupted_task_id": true },
+              "required": ["interrupted_task_id"]
+            },
+            "else": { "properties": { "interrupted_task_id": false } }
           }
         }
       }
