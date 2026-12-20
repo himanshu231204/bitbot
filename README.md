@@ -114,7 +114,7 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 
 ## Repository layout
 
-See the [proposed modular layout](docs/repository-layout.md) for the repository-wide folder structure under review.
+See [docs/repository-layout.md](docs/repository-layout.md) for the full tree and where new code goes.
 
 | Path | Start here for |
 | --- | --- |

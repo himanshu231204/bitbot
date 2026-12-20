@@ -1,68 +1,86 @@
-# Proposed BitBot repository layout
+# Repository layout
 
-BitBot already has separate homes for the Electron app, Python worker, and shared packages. This proposal groups related code within each of those boundaries and gives contributors one place to look for architecture notes and implementation plans. The five Electron main folders are already in place.
+This page shows where code lives today and where new code should go. The tree below matches `main`. Folders that don't exist yet appear only under [When an area grows](#when-an-area-grows), and none of them should be created until that area needs them.
+
+## Current layout
 
 ```text
 bitbot/
 ├── apps/
-│   └── desktop/
-│       ├── main/                       # Electron entry point and service wiring
-│       │   ├── actions/               # Windows UI Automation, dispatch, PowerShell hosts
+│   └── desktop/                       # Electron app (npm workspace @bitbot/desktop)
+│       ├── main/                      # Electron main: main.ts wires the services together
+│       │   ├── actions/               # Windows UI Automation, clicks, app launch, Stop keys, PowerShell scripts
 │       │   ├── capture/               # Screen and microphone capture
-│       │   ├── memory/                # Local storage and embeddings
-│       │   ├── overlay/               # Desktop drawings and pointer windows
-│       │   └── session/               # Worker lifecycle, media, keys, and usage
-│       ├── preload/                   # Typed bridge into the renderer
-│       ├── renderer/
-│       │   └── src/
-│       │       ├── features/
-│       │       │   ├── bar/            # Voice bar and session controls
-│       │       │   ├── canvas/         # Editable diagrams
-│       │       │   ├── transcript/     # Conversation display
-│       │       │   └── audio/          # Mic and speech playback worklets
-│       │       ├── components/ui/      # Reusable UI components
-│       │       └── lib/
-│       ├── overlay/                   # Overlay HTML, CSS, and JavaScript
-│       ├── shared/                    # Desktop IPC types, audio constants, pricing
-│       ├── scripts/                   # Desktop build and packaging helpers
-│       └── test/
-│           ├── main/
-│           ├── renderer/
-│           ├── e2e/
-│           ├── fixtures/
+│       │   ├── memory/                # Local SQLite store and embeddings
+│       │   ├── overlay/               # Desktop drawing and pointer windows
+│       │   └── session/               # Worker bridge, media client, API key store, cost meter
+│       ├── preload/                   # contextBridge APIs for the bar and overlay windows
+│       ├── renderer/src/              # Bar UI (React, Vite, Tailwind)
+│       │   ├── canvas/                # Editable diagrams
+│       │   ├── mic/                   # Mic capture worklet
+│       │   ├── speech/                # Speech playback worklet
+│       │   ├── components/ui/         # Reusable UI components
+│       │   └── lib/
+│       ├── overlay/                   # Overlay HTML, CSS and JavaScript
+│       ├── shared/                    # IPC channels, PCM and speech constants, pricing
+│       ├── scripts/                   # Build helpers (copy-static.mjs)
+│       └── test/                      # Main-process tests (*.test.mjs)
+│           ├── renderer/              # Vitest renderer tests
+│           ├── e2e/                   # Playwright end-to-end test
+│           ├── fixtures/              # Fake worker and smoke fixtures
 │           └── helpers/
 ├── workers/
-│   └── agent/
-│       ├── bitbot_worker/
-│       │   ├── session/               # Task lifecycle and cancellation
-│       │   ├── providers/             # Fake, Gemini Live, and Ollama adapters
-│       │   ├── transport/             # Control messages and binary media
-│       │   └── tools/                 # Diagram and other tool proposals
-│       ├── tests/                     # Python worker tests
-│       └── voice/                     # Voice pipeline documentation
+│   └── agent/                         # Python worker
+│       ├── bitbot_worker/             # worker.py, protocol.py, media.py, live.py and its adapters
+│       ├── tests/                     # Worker unit tests
+│       └── voice/                     # Voice pipeline notes
 ├── packages/
-│   ├── contracts/
-│   │   ├── schema/                    # Message, diagram, and connector schemas
-│   │   └── src/                       # Shared validators
-│   └── integrations/
-│       └── src/
-│           ├── host/                  # Connector discovery, permissions, execution
-│           └── transports/            # MCP over HTTP and stdio
-├── tests/
+│   ├── contracts/                     # Message, diagram and plugin manifest schemas, shared validators
+│   └── integrations/                  # MCP connector host and its HTTP and stdio transports
+├── tests/                             # Root test suite (npm test)
 │   ├── contracts/                     # Cross-language protocol tests
 │   ├── integrations/                  # Connector host tests
 │   ├── repo/                          # Repository and tooling checks
-│   └── fixtures/                      # Shared synthetic messages and mock servers
+│   ├── e2e/                           # Notes on the end-to-end tests
+│   └── fixtures/                      # Synthetic messages, live scripts, mock MCP servers
 ├── docs/
-│   ├── architecture/                  # Process boundaries, IPC, media, and memory
-│   ├── design/                        # Product decisions and milestone handoffs
-│   └── superpowers/                   # Specs and implementation plans
-├── assets/
-│   └── icons/                         # App icons, with branding assets at assets/
-├── scripts/                           # Repository-wide review and diagnostics
-├── .github/                           # CI, releases, and contribution templates
-├── .agents/                           # Shared repository skills
-└── .claude/                           # Claude configuration
+│   ├── design.md                      # Product decisions and the implementation handoff
+│   ├── m1/                            # Milestone 1 architecture, media channel, UI spec, test plan
+│   ├── memory.md
+│   ├── windows-setup.md
+│   └── superpowers/                   # Specs and plans written with the Superpowers skills
+├── superpowers/                       # Earlier specs and plans (mic capture, speech playback)
+├── assets/                            # Branding, icons and the scripts that generate them
+├── scripts/                           # Open Code Review and timing helpers
+├── .github/                           # CI workflows, templates, labels
+├── .agents/skills/                    # Shared agent skills
+└── .claude/                           # Claude Code links to the shared skills
 ```
 
-Electron main owns authorization, cancellation, and desktop dispatch. The worker proposes actions through the shared contract. Desktop and worker tests live beside the code they exercise, while the root test suite covers shared contracts, integrations, and repository tooling. See the [design notes](design.md#implementation-handoff) and [current Electron main layout](../apps/desktop/main/README.md).
+Each workspace has a README that goes into more detail. [Electron main](../apps/desktop/main/README.md) lists every file in its five folders.
+
+## Where new code goes
+
+- **Electron main:** put new code in the folder that matches its job: `actions/`, `capture/`, `memory/`, `overlay/` or `session/`. Keep `main.ts` for wiring, and add a folder only for a new kind of job. `session/worker-bridge.ts` has no Electron import, so its tests can drive it with the fake worker. Keep it that way.
+- **PowerShell scripts:** keep them in `main/actions/`. The build copies `main/actions/*.ps1` and the packaged app unpacks only that path, so a script anywhere else is missing from the installer.
+- **IPC:** a new call goes in `shared/ipc.ts`, `preload/preload.ts` and an `ipcMain.handle` in main that checks every argument.
+- **Renderer:** put a new bar feature in its own folder under `renderer/src/`, as `canvas/`, `mic/` and `speech/` are.
+- **Worker:** put a new model adapter in `bitbot_worker/` next to `fake_live.py`, `gemini_live.py` and `ollama_live.py`, behind the `LiveSession` interface in `live.py`.
+- **Messages:** change the schema in `packages/contracts/schema` and the fixtures in `tests/fixtures/messages` in the same PR as the code that sends a new message.
+- **Tests:** desktop tests go in `apps/desktop/test`, renderer tests in `apps/desktop/test/renderer`, worker tests in `workers/agent/tests`, and anything that spans packages in the root `tests/`. Use synthetic inputs only.
+- **Docs:** add new pages under `docs/`. Don't move or rename an existing page in a layout change: many READMEs, `AGENTS.md` and `CLAUDE.md` link to `docs/design.md` and `docs/m1/`.
+
+## When an area grows
+
+These folders are not on `main`. Create one in the PR that needs it, and move only the files that belong in it.
+
+| Area | Add when | Folder |
+| --- | --- | --- |
+| Renderer | A feature needs more than one or two files, or `Bar.tsx` is split | `renderer/src/<feature>/`, for example `bar/` or `transcript/` |
+| Desktop tests | The test folder gets hard to scan | `test/<folder>/`, matching the `main/` folders |
+| Worker | Splitting `gemini_live.py` or `worker.py` leaves several modules for one job | `bitbot_worker/<job>/`, for example `providers/` |
+| Integrations | `host.mjs` is split | `src/host/` |
+
+Moving files changes import paths and can change what a build copies or packages. A move goes in its own PR, with no behaviour change, and the full test suites must pass on Ubuntu and Windows.
+
+See the [design notes](design.md#implementation-handoff) for the product decisions behind these boundaries.
