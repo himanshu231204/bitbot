@@ -459,7 +459,7 @@ class GeminiLiveSession:
             self._adk = (runner, sessions, session_id)
             return runner, user_id, session_id
 
-        blocking = {self.read_screen, self.recall_memory}
+        blocking = {self.read_screen, self.recall_memory, self.click_element}
         tools = []
         for method in (
             self.draw_diagram,
@@ -475,7 +475,9 @@ class GeminiLiveSession:
         ):
             tool = FunctionTool(method)
             # read_screen and recall_memory are quick lookups the model must
-            # wait for. The rest are proposals that main may take a while to
+            # wait for. click_element blocks too, so the model hears whether
+            # main verified the click before it says so or reads the screen
+            # again. The rest are proposals that main may take a while to
             # show, so the model keeps talking meanwhile (ADK live tools
             # guide). Set both explicitly: an unset behavior is left to the
             # model's default.

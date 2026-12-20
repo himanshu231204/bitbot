@@ -544,11 +544,12 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         # tree; proposals run in the background so speech keeps flowing.
         self.assertIs(tools["read_screen"].behavior, types.Behavior.BLOCKING)
         self.assertIs(tools["recall_memory"].behavior, types.Behavior.BLOCKING)
+        # A click waits for main's verified or not-confirmed answer.
+        self.assertIs(tools["click_element"].behavior, types.Behavior.BLOCKING)
         for name in (
             "draw_diagram",
             "show_annotation",
             "clear_annotations",
-            "click_element",
             "draw_on_screen",
             "remember_preference",
             "open_app",

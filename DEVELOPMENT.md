@@ -9,7 +9,7 @@ This guide explains how BitBot's code fits together and how to work on it day to
 | Shared contracts (`packages/contracts`) | v0 message, diagram and connector manifest schemas, plus a JavaScript validator |
 | Python worker (`workers/agent`) | Working: task bookkeeping, fake Live session, Gemini Live adapter through ADK, loopback media channel |
 | Electron desktop app (`apps/desktop`) | Bar, transcript, Stop, typed requests, screen and mic capture, speech playback, the editable diagram canvas, desktop drawing on Windows, memory, the cost estimate and API key setup. Opt-in desktop actions (`read_screen`, `click_element`, `open_app`, `edit_file`) are dispatched only by main. See [docs/m1](docs/m1/README.md) and [apps/desktop/main](apps/desktop/main/README.md) |
-| Overlay (`apps/desktop/overlay`) | Desktop drawing is live. The pointer overlay and agent cursor are built and tested but not yet connected to the app |
+| Overlay (`apps/desktop/overlay`) | Desktop drawing is live. The pointer overlay and agent cursor point at controls from `show_annotation`, behind `BITBOT_DESKTOP_ACTIONS=1` |
 | Integrations (`packages/integrations`) | MCP plugin host with manifest checks, per-tool permissions and retries. Not yet connected to the app; no Gmail or Buffer connector |
 | Local Gemma via Ollama | Worker session (`--session ollama`); the desktop cannot select it yet |
 
