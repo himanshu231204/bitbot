@@ -17,7 +17,7 @@ from bitbot_worker import protocol
 from .helpers import VALIDATOR, Harness, request
 
 try:
-    from bitbot_worker import gemini_live
+    from bitbot_worker import gemini_live, gemini_tools
     from bitbot_worker.gemini_live import GeminiLiveSession
     from google.adk.agents.live_request_queue import LiveRequest
     from google.adk.events import Event
@@ -332,8 +332,11 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
         await self.session.send_frame_image("f-5", b"x")
         call = asyncio.create_task(
             self.session.draw_diagram(
-                [gemini_live.DiagramNode(id="mic", label="Mic"), {"id": "model", "label": "Model"}],
-                [gemini_live.DiagramEdge(source="mic", target="model", label="audio")],
+                [
+                    gemini_tools.DiagramNode(id="mic", label="Mic"),
+                    {"id": "model", "label": "Model"},
+                ],
+                [gemini_tools.DiagramEdge(source="mic", target="model", label="audio")],
                 tool_context("fc-1"),
             )
         )
@@ -404,12 +407,12 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
     async def test_draw_on_screen_becomes_a_tool_call_in_contract_shape(self):
         await self.session.start_turn(2, "circle the run button")
         shapes = [
-            gemini_live.DrawShape(
+            gemini_tools.DrawShape(
                 kind="ellipse", x=100, y=120, width=80, height=60, label="Run", color="red"
             ),
-            gemini_live.DrawShape(kind="arrow", x=300, y=300, x2=180, y2=160),
-            gemini_live.DrawShape(kind="stroke", points=[[1, 1], [5, 9]]),
-            gemini_live.DrawShape(kind="text", x=500, y=500, text="Step 1"),
+            gemini_tools.DrawShape(kind="arrow", x=300, y=300, x2=180, y2=160),
+            gemini_tools.DrawShape(kind="stroke", points=[[1, 1], [5, 9]]),
+            gemini_tools.DrawShape(kind="text", x=500, y=500, text="Step 1"),
         ]
         task = asyncio.create_task(
             self.session.draw_on_screen(shapes, "replace", tool_context("fc-d"))
@@ -615,7 +618,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
             }
         )
         self.assertEqual(
-            gemini_live.diagram_from_args(args["nodes"], args["edges"]),
+            gemini_tools.diagram_from_args(args["nodes"], args["edges"]),
             {
                 "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
                 "edges": [{"from": "a", "to": "b"}],
@@ -693,7 +696,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                 await runner.events.put(audio_event(b"\x01" * 960))
                 call1 = asyncio.create_task(
                     session.draw_diagram(
-                        [gemini_live.DiagramNode(id="a", label="A")],
+                        [gemini_tools.DiagramNode(id="a", label="A")],
                         [],
                         tool_context("fc-1", "s-1"),
                     )
@@ -743,7 +746,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                 )
                 call2 = asyncio.create_task(
                     session.draw_diagram(
-                        [gemini_live.DiagramNode(id="b", label="B")],
+                        [gemini_tools.DiagramNode(id="b", label="B")],
                         [],
                         tool_context("fc-2", "s-1"),
                     )

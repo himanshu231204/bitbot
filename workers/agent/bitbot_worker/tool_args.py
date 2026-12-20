@@ -1,0 +1,277 @@
+"""Argument checks for the tools the model may call.
+
+Each check turns a tool call's arguments into the payload of the message the
+worker proposes to Electron main, or raises _BadArguments. Main still checks
+every proposal against the active task before it acts.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import Any
+
+from .diagram import diagram_problems
+
+MAX_RECALL_QUERY = 300
+
+# Element refs come from a read_screen snapshot, for example "e12".
+ELEMENT_REF = re.compile(r"e[0-9]{1,5}")  # use fullmatch: "$" accepts a final newline
+MAX_LABEL = 60
+MAX_EXPECT_NAME = 120
+MAX_APP = 60
+MAX_PATH = 260
+MAX_CONTENT = 65536
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+
+
+class _BadArguments(ValueError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def _diagram(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    diagram = args.get("diagram")
+    problems = diagram_problems(diagram)
+    if problems:
+        raise _BadArguments("invalid_diagram", "; ".join(problems))
+    return {"based_on_frame_id": frame_id, "diagram": diagram}
+
+
+def _read_screen(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    return {"based_on_frame_id": frame_id}
+
+
+def _show_annotation(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    snapshot_id, ref, label = args.get("snapshot_id"), args.get("ref"), args.get("label")
+    problems = []
+    if not isinstance(snapshot_id, str) or not snapshot_id:
+        problems.append("snapshot_id must name the read_screen snapshot")
+    if not isinstance(ref, str) or not ELEMENT_REF.fullmatch(ref):
+        problems.append(f"ref {ref!r} is not an element ref such as e12 from read_screen")
+    if not isinstance(label, str) or not label or len(label) > MAX_LABEL:
+        problems.append(f"label must be 1 to {MAX_LABEL} characters")
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {
+        "based_on_frame_id": frame_id,
+        "snapshot_id": snapshot_id,
+        "target": {"ref": ref},
+        "label": label,
+    }
+
+
+DRAW_COLORS = {"mint", "red", "yellow", "blue", "white"}
+MAX_DRAW_SHAPES = 24
+MAX_STROKE_POINTS = 64
+
+
+def _number_in(value: Any, low: float, high: float) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+
+
+def _point_ok(value: Any) -> bool:
+    return (
+        isinstance(value, list) and len(value) == 2 and all(_number_in(v, 0, 1000) for v in value)
+    )
+
+
+def draw_shape_problems(shape: Any) -> list[str]:
+    """Mirror of the draw_shape rules in message.v0.schema.json (coordinates 0 to 1000)."""
+    if not isinstance(shape, dict):
+        return ["a shape must be an object"]
+    kind = shape.get("kind")
+    allowed = {"kind", "color", "label"}
+    problems: list[str] = []
+    if kind == "arrow":
+        allowed |= {"from", "to"}
+        for end in ("from", "to"):
+            if not _point_ok(shape.get(end)):
+                problems.append(f"arrow {end} must be [x, y] between 0 and 1000")
+    elif kind in ("box", "ellipse", "highlight"):
+        allowed |= {"at", "size"}
+        if not _point_ok(shape.get("at")):
+            problems.append(f"{kind} at must be [x, y] between 0 and 1000")
+        size = shape.get("size")
+        if not (
+            isinstance(size, list) and len(size) == 2 and all(_number_in(v, 1, 1000) for v in size)
+        ):
+            problems.append(f"{kind} size must be [width, height] between 1 and 1000")
+    elif kind == "stroke":
+        allowed = {"kind", "color", "points"}
+        points = shape.get("points")
+        if not (
+            isinstance(points, list)
+            and 2 <= len(points) <= MAX_STROKE_POINTS
+            and all(_point_ok(pt) for pt in points)
+        ):
+            problems.append(f"stroke needs 2 to {MAX_STROKE_POINTS} points between 0 and 1000")
+    elif kind == "text":
+        allowed = {"kind", "color", "at", "text"}
+        if not _point_ok(shape.get("at")):
+            problems.append("text at must be [x, y] between 0 and 1000")
+        text = shape.get("text")
+        if not isinstance(text, str) or not text or len(text) > MAX_LABEL:
+            problems.append(f"text must be 1 to {MAX_LABEL} characters")
+    else:
+        return [f"shape kind {kind!r} is not arrow, box, ellipse, highlight, stroke or text"]
+    if "color" in shape and shape["color"] not in DRAW_COLORS:
+        problems.append("color must be mint, red, yellow, blue or white")
+    if "label" in shape and (
+        not isinstance(shape["label"], str) or not shape["label"] or len(shape["label"]) > MAX_LABEL
+    ):
+        problems.append(f"label must be 1 to {MAX_LABEL} characters")
+    extra = set(shape) - allowed
+    if extra:
+        problems.append(f"unexpected fields {sorted(extra)}")
+    return problems
+
+
+def _draw_on_screen(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    mode, shapes = args.get("mode", "replace"), args.get("shapes")
+    problems = []
+    if not frame_id:
+        problems.append("no screen frame has been seen yet, so there is nothing to draw on")
+    if mode not in ("replace", "add"):
+        problems.append("mode must be replace or add")
+    if not isinstance(shapes, list) or not 1 <= len(shapes) <= MAX_DRAW_SHAPES:
+        problems.append(f"shapes must hold 1 to {MAX_DRAW_SHAPES} shapes")
+    else:
+        for i, shape in enumerate(shapes):
+            problems += [f"shape {i}: {p}" for p in draw_shape_problems(shape)]
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {"based_on_frame_id": frame_id, "mode": mode, "shapes": shapes}
+
+
+def _clear_annotations(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    return {}
+
+
+def _click_element(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    snapshot_id, ref, expect_name = (
+        args.get("snapshot_id"),
+        args.get("ref"),
+        args.get("expect_name"),
+    )
+    problems = []
+    if not isinstance(snapshot_id, str) or not snapshot_id:
+        problems.append("snapshot_id must name the read_screen snapshot")
+    if not isinstance(ref, str) or not ELEMENT_REF.fullmatch(ref):
+        problems.append(f"ref {ref!r} is not an element ref such as e12 from read_screen")
+    if (
+        not isinstance(expect_name, str)
+        or not expect_name.strip()
+        or len(expect_name) > MAX_EXPECT_NAME
+    ):
+        problems.append(f"expect_name must be 1 to {MAX_EXPECT_NAME} characters")
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {
+        "based_on_frame_id": frame_id,
+        "snapshot_id": snapshot_id,
+        "target": {"ref": ref},
+        "expect": {"name": expect_name},
+    }
+
+
+INPUT_KEYS = ("Tab", "Shift+Tab", "Left", "Right", "Up", "Down", "Home", "End")
+INPUT_FORBIDDEN = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
+)
+
+
+def _desktop_input(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    snapshot_id, value = args.get("snapshot_id"), args.get("input")
+    if set(args) != {"snapshot_id", "input"} or not isinstance(snapshot_id, str) or not snapshot_id:
+        raise _BadArguments("invalid_arguments", "A current screen snapshot is required.")
+    if not isinstance(value, dict):
+        raise _BadArguments("invalid_arguments", "Input must be a supported object.")
+    kind = value.get("kind")
+    valid = False
+    if kind == "type_text":
+        text = value.get("text")
+        valid = (
+            set(value) == {"kind", "text"}
+            and isinstance(text, str)
+            and 1 <= len(text) <= 256
+            and not INPUT_FORBIDDEN.search(text)
+        )
+    elif kind == "press_key":
+        valid = set(value) == {"kind", "key"} and value.get("key") in INPUT_KEYS
+    elif kind == "scroll":
+        pages = value.get("pages")
+        valid = (
+            set(value) == {"kind", "direction", "pages"}
+            and value.get("direction") in ("up", "down")
+            and type(pages) is int
+            and 1 <= pages <= 3
+        )
+    if not valid:
+        raise _BadArguments("invalid_arguments", "Invalid or unsupported desktop input.")
+    return {"based_on_frame_id": frame_id, "snapshot_id": snapshot_id, "input": value}
+
+
+def _open_app(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    app = args.get("app")
+    if not isinstance(app, str):
+        raise _BadArguments("invalid_arguments", "app must be a name such as Notepad")
+    app = app.strip()
+    if not app:
+        raise _BadArguments("invalid_arguments", "app must not be empty")
+    if len(app) > MAX_APP:
+        raise _BadArguments("invalid_arguments", f"app must be 1 to {MAX_APP} characters")
+    return {"app": app}
+
+
+def _edit_file(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    path = args.get("path")
+    content = args.get("content")
+    problems: list[str] = []
+    if not isinstance(path, str):
+        problems.append("path must name a file in the shared folder")
+    else:
+        path = path.strip()
+        if not path:
+            problems.append("path must not be empty")
+        elif len(path) > MAX_PATH:
+            problems.append(f"path must be at most {MAX_PATH} characters")
+        elif _DRIVE_PREFIX.match(path) or path.startswith(("\\", "/")):
+            problems.append("path must be relative, not a drive, UNC or rooted path")
+        elif ".." in re.split(r"[\\/]", path):
+            # Same rule as message.v0.schema.json: no ".." path segment.
+            problems.append("path must stay inside the shared folder (no '..')")
+    if not isinstance(content, str):
+        problems.append("content must be text")
+    elif len(content) > MAX_CONTENT:
+        problems.append(f"content must be at most {MAX_CONTENT} characters")
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {"path": path, "content": content}
+
+
+def _recall_memory(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    query = args.get("query")
+    if not isinstance(query, str) or not query.strip() or len(query) > MAX_RECALL_QUERY:
+        raise _BadArguments(
+            "invalid_arguments", f"query must be 1 to {MAX_RECALL_QUERY} characters of text"
+        )
+    return {"query": query.strip()}
+
+
+# Tools the model may call, the message each becomes, and how its arguments are
+# checked. Every one is only a request: Electron main decides and answers with
+# tool_result.
+_TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, Any]]]] = {
+    "draw_diagram": ("diagram_proposal", _diagram),
+    "read_screen": ("read_screen", _read_screen),
+    "show_annotation": ("show_annotation", _show_annotation),
+    "clear_annotations": ("clear_annotations", _clear_annotations),
+    "click_element": ("click_element", _click_element),
+    "desktop_input": ("desktop_input", _desktop_input),
+    "open_app": ("open_app", _open_app),
+    "edit_file": ("edit_file", _edit_file),
+    "draw_on_screen": ("draw_on_screen", _draw_on_screen),
+    "recall_memory": ("recall_memory", _recall_memory),
+}

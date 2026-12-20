@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from bitbot_worker import protocol
-from bitbot_worker import worker as worker_module
+from bitbot_worker import protocol, tool_args
 from bitbot_worker.diagram import diagram_problems
 from bitbot_worker.fake_live import FakeLiveSession
 from bitbot_worker.live import LiveEvent
-from bitbot_worker.worker import _TOOLS, Worker, _BadArguments
+from bitbot_worker.tool_args import _TOOLS, _BadArguments
+from bitbot_worker.worker import Worker
 
 from .helpers import FIXTURES, VALIDATOR, Harness, request
 
@@ -43,7 +43,7 @@ class DrawOnScreenArgumentTests(unittest.TestCase):
     }
 
     def check(self, args):
-        return worker_module._draw_on_screen(args, "f-1")
+        return tool_args._draw_on_screen(args, "f-1")
 
     def test_good_shapes_pass_through_with_the_frame(self):
         self.assertEqual(
@@ -67,7 +67,7 @@ class DrawOnScreenArgumentTests(unittest.TestCase):
             "box",
         ]
         for shape in bad:
-            with self.assertRaises(worker_module._BadArguments, msg=str(shape)):
+            with self.assertRaises(tool_args._BadArguments, msg=str(shape)):
                 self.check({"mode": "replace", "shapes": [shape]})
 
     def test_empty_too_many_or_unframed_requests_are_refused(self):
@@ -78,10 +78,10 @@ class DrawOnScreenArgumentTests(unittest.TestCase):
             {"mode": "append", "shapes": [one]},
             {"mode": "replace"},
         ):
-            with self.assertRaises(worker_module._BadArguments):
+            with self.assertRaises(tool_args._BadArguments):
                 self.check(args)
-        with self.assertRaises(worker_module._BadArguments):
-            worker_module._draw_on_screen({"mode": "replace", "shapes": [one]}, None)
+        with self.assertRaises(tool_args._BadArguments):
+            tool_args._draw_on_screen({"mode": "replace", "shapes": [one]}, None)
 
 
 class ClickElementArgumentTests(unittest.TestCase):
@@ -91,7 +91,7 @@ class ClickElementArgumentTests(unittest.TestCase):
         self.assertEqual(message_type, "click_element")
 
     def test_good_click_passes_through_in_contract_shape(self):
-        payload = worker_module._click_element(
+        payload = tool_args._click_element(
             {"snapshot_id": "s-4", "ref": "e12", "expect_name": "Turn off"},
             "f-2",
         )
@@ -118,7 +118,7 @@ class ClickElementArgumentTests(unittest.TestCase):
             {"snapshot_id": "s-1", "ref": "e1"},
         ):
             with self.assertRaises(_BadArguments, msg=str(args)):
-                worker_module._click_element(args, None)
+                tool_args._click_element(args, None)
 
 
 class DesktopInputTests(unittest.TestCase):
@@ -151,9 +151,9 @@ class DesktopInputTests(unittest.TestCase):
             {"kind": "scroll", "direction": "up", "pages": 1.5},
         ):
             with self.subTest(value=value), self.assertRaises(_BadArguments):
-                worker_module._desktop_input({"snapshot_id": "s", "input": value}, "f")
+                tool_args._desktop_input({"snapshot_id": "s", "input": value}, "f")
         with self.assertRaises(_BadArguments):
-            worker_module._desktop_input({"input": {"kind": "press_key", "key": "Tab"}}, "f")
+            tool_args._desktop_input({"input": {"kind": "press_key", "key": "Tab"}}, "f")
 
 
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
