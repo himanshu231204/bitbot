@@ -18,12 +18,12 @@ BitBot is an open-source, voice-first assistant for Windows. You talk while you 
 
 > **v0.3.0 developer preview.** It runs from source with Node.js and Python; there is no installer or signed build yet. The default fake session needs no API key and receives neither Gemini API-key environment variable. Gemini Live is opt-in (`BITBOT_SESSION=gemini_live`; the bar asks for your own Gemini API key and keeps it in Windows secure storage) and has not yet been checked end to end on Windows hardware. See the [changelog](CHANGELOG.md) for known limits.
 >
-> **Early development.** The desktop app has a testable fake session, screen and microphone capture, speech playback, and an editable diagram canvas. On-screen pointing and native Windows actions are planned. See [Show me where](ROADMAP.md#m2-show-me-where) and [Do it for me](ROADMAP.md#m3-do-it-for-me).
+> **Early development.** BitBot talks, draws diagrams and draws on the desktop today. Clicking, opening apps and editing files work behind opt-in settings and have not been checked on a real Windows PC. Pointing at a control and connectors are built in parts but not yet connected to the app. [What BitBot can do today](#what-bitbot-can-do-today) has the details.
 
 ## How it works
 
 <p align="center">
-<img src="assets/architecture.svg" alt="BitBot architecture: you speak and share the screen with the Electron app, which talks to a Python worker over JSON lines and a media socket; the worker talks to Gemini Live. The overlay, desktop actions and connectors are planned." width="100%" />
+<img src="assets/architecture.svg" alt="BitBot architecture: you speak and share the screen with the Electron app, which talks to a Python worker over JSON lines and a media socket; the worker talks to Gemini Live. Electron main draws on the desktop and runs opt-in desktop actions; connectors to Gmail and Buffer are planned." width="100%" />
 </p>
 
 - **Electron main** (`apps/desktop`) runs the bar, captures the desktop at up to 1 frame per second and the mic at 16 kHz, and checks every message from the worker against the active task.
@@ -32,9 +32,32 @@ BitBot is an open-source, voice-first assistant for Windows. You talk while you 
 - **Memory** is optional and off by default. BitBot keeps the conversation across Stop while the app runs, and with "Remember conversations" on it saves short text notes in a local SQLite file that only Electron main opens. Memory text is sent to Google for embeddings only while that setting is on. See [docs/memory.md](docs/memory.md).
 - **Clicking** is an early, opt-in preview (`BITBOT_DESKTOP_ACTIONS=1`, Windows only). Electron main checks each proposed click against the active task and a fresh read of the window, moves the real mouse, and reports success only when the screen shows the expected change. See [apps/desktop](apps/desktop/README.md#clicking-for-you-off-by-default).
 - **Bounded write actions:** `open_app` opens an allowlisted app by name (no shells, script hosts or uninstallers) and `edit_file` edits one file in a folder you choose, after you confirm. Both run only in Electron main under a separate actions consent asked at the start of Gemini sessions, and the model only proposes. See [apps/desktop/main](apps/desktop/main/README.md#bounded-write-actions-31).
-- **Planned:** a click-through overlay that points on screen, more actions in Windows apps and the browser, and connectors such as Gmail and Buffer through MCP.
+- **Drawing on the desktop:** on Windows, diagrams and the model's marks (arrows, circles, boxes, text) are painted in click-through overlay windows that screen capture leaves out. See [apps/desktop/overlay](apps/desktop/overlay/README.md).
+- **Planned:** pointing at a control with the BitBot cursor, takeover and review before risky steps, typing and scrolling, and connectors such as Gmail and Buffer through the MCP host in `packages/integrations`.
 
 The design decisions behind this (the Skydive comparison, the live loop, framework choice, interruption and privacy rules) are in [docs/design.md](docs/design.md).
+
+## What BitBot can do today
+
+This is the state of `main` on 20 December 2026. "Tested in CI" means automated tests on GitHub's Ubuntu and Windows runners, not a check on a real PC.
+
+| Capability | Status | How to turn it on |
+| --- | --- | --- |
+| Voice and text bar with transcript and Stop | Works with the fake session; tested in CI | `npm start -w @bitbot/desktop` |
+| Gemini Live: hears the mic, sees the screen, speaks back | Built; not yet run end to end on Windows hardware | `BITBOT_SESSION=gemini_live`, then your own Gemini API key, kept in Windows secure storage |
+| Editable diagram canvas | Works; tested in CI | On by default where desktop drawing is off or fails |
+| Diagrams and marks drawn on the desktop (`draw_diagram`, `draw_on_screen`) | Works on Windows; tested in CI | On by default on Windows; `BITBOT_DESKTOP_DRAW=0` uses the canvas instead |
+| Memory | The conversation is kept across Stop while the app runs; saved recaps are off by default | **Remember conversations**, confirmed in a dialog. See [docs/memory.md](docs/memory.md) |
+| Running cost estimate and session limit | Built; an estimate, not a billing cap | `BITBOT_SESSION_LIMIT_USD` |
+| Read the window's controls (`read_screen`) | Works on Windows; tested in CI | `BITBOT_DESKTOP_ACTIONS=1` |
+| Click a control with the real mouse, then check it worked (`click_element`) | Works on Windows in CI; Gemini cannot ask for a click yet | `BITBOT_DESKTOP_ACTIONS=1` |
+| Open an allowlisted app (`open_app`) and edit a file in a folder you choose (`edit_file`) | Built; not run on Windows hardware | Actions consent at the start of a Gemini session, or `BITBOT_DESKTOP_ACTIONS=1` |
+| Point at a control with the BitBot cursor (`show_annotation`) | Overlay and gliding cursor built; not connected, so the app refuses pointing for now | Not available yet ([#30](https://github.com/himanshu231204/bitbot/issues/30)) |
+| Connectors through MCP | Plugin host built in `packages/integrations`; not connected to the app, no Gmail or Buffer yet | Not available yet |
+| Offline session with Gemma through Ollama | Worker only; the desktop cannot pick it yet | `python -m bitbot_worker --session ollama` |
+| Windows installer | Not started | Run from source |
+
+The model only proposes. Electron main checks every action against the active task and a fresh read of the screen, and Stop cancels anything still waiting or running.
 
 ## Quick start
 
@@ -61,15 +84,15 @@ You don't need Windows, an API key or a microphone to help. The contracts and th
 
 ## Roadmap
 
-| Milestone | Goal |
-| --- | --- |
-| M1: Voice and canvas | Say an idea, hear a short explanation and get an editable diagram |
-| M2: Show me where | Highlight a control in the current Windows app. See [the overlay issue](https://github.com/himanshu231204/bitbot/issues/30) and [the VS Code acceptance test](https://github.com/himanshu231204/bitbot/issues/34). |
-| M3: Do it for me | Scoped desktop, browser and PowerShell actions. [Verify a native Windows click end to end](https://github.com/himanshu231204/bitbot/issues/78). |
-| M4: Live mode hardening | Consent, privacy pauses, cost limits and long sessions |
-| M5: Connectors | Gmail and Buffer through a plugin host for MCP servers |
-| M6: Offline mode | A local fallback through Ollama, and benchmarks |
-| M7: Windows installer | A signed installer with the worker bundled |
+| Milestone | Goal | Where it stands |
+| --- | --- | --- |
+| M1: Voice and canvas | Say an idea, hear a short explanation and get an editable diagram | Built and tested in CI; the real Gemini Live run on Windows is left |
+| M2: Show me where | Highlight a control in the current Windows app. See [the overlay issue](https://github.com/himanshu231204/bitbot/issues/30) and [the VS Code acceptance test](https://github.com/himanshu231204/bitbot/issues/34). | Desktop drawing, pointer overlay and agent cursor built; pointing is not connected yet |
+| M3: Do it for me | Scoped desktop, browser and PowerShell actions. [Verify a native Windows click end to end](https://github.com/himanshu231204/bitbot/issues/78). | First verified click, `open_app` and `edit_file` behind opt-in settings; takeover, review and typing left |
+| M4: Live mode hardening | Consent, privacy pauses, cost limits and long sessions | Cost estimate and limit, memory and key storage built; privacy pauses and long sessions left |
+| M5: Connectors | Gmail and Buffer through a plugin host for MCP servers | Plugin host built; Gmail and Buffer left |
+| M6: Offline mode | A local fallback through Ollama, and benchmarks | Ollama session in the worker; desktop setting and benchmarks left |
+| M7: Windows installer | A signed installer with the worker bundled | Not started |
 
 Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 

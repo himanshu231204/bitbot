@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- README: a new "What BitBot can do today" table and a status column in the roadmap, so the docs match what is on `main`. The architecture picture, `DEVELOPMENT.md`, `ROADMAP.md`, `docs/skydive-parity.md` and the desktop README now show desktop drawing, opt-in desktop actions and the MCP host as built, and pointing and connectors as not yet connected.
 - Agent instructions: `AGENTS.md` now lists the commands, the architecture, the rules CI enforces and the git rules, for Claude Code, Codex and other coding agents (#120).
 
 ## [0.3.0] - 2026-12-20

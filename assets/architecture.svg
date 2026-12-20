@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-label="BitBot architecture: you speak and share the screen with the Electron app, which talks to a Python worker over JSON lines and a media socket; the worker talks to Gemini Live. Overlay, actions and connectors are planned.">
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-label="BitBot architecture: you speak and share the screen with the Electron app, which talks to a Python worker over JSON lines and a media socket; the worker talks to Gemini Live. Electron main draws on the desktop and runs opt-in desktop actions; connectors to Gmail and Buffer are planned.">
 <title>How BitBot fits together</title>
 <defs>
 <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -40,16 +40,16 @@
 <text x="1354" y="308" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">Sees frames</text>
 <text x="1354" y="338" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">Speaks back</text>
 <text x="1354" y="368" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">Calls tools</text>
-<rect x="400" y="540" width="410" height="180" rx="18" fill="#08110e" stroke="#9db3ab" stroke-width="2.5" stroke-dasharray="10 8"/>
+<rect x="400" y="540" width="410" height="180" rx="18" fill="#08110e" stroke="#6ef0b4" stroke-width="2"/>
 <text x="424" y="582" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#e8f3ef" text-anchor="start">Overlay and canvas</text>
 <text x="424" y="610" font-family="'JetBrains Mono', Consolas, 'DejaVu Sans Mono', monospace" font-size="17" font-weight="400" fill="#9db3ab" text-anchor="start">apps/desktop/overlay</text>
-<text x="424" y="648" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">Point, ring and label on screen</text>
+<text x="424" y="648" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">Desktop drawing, guide cursor</text>
 <text x="424" y="678" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">Editable diagram canvas</text>
-<rect x="860" y="540" width="370" height="180" rx="18" fill="#08110e" stroke="#9db3ab" stroke-width="2.5" stroke-dasharray="10 8"/>
+<rect x="860" y="540" width="370" height="180" rx="18" fill="#08110e" stroke="#6ef0b4" stroke-width="2"/>
 <text x="884" y="582" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#e8f3ef" text-anchor="start">Actions and connectors</text>
-<text x="884" y="610" font-family="'JetBrains Mono', Consolas, 'DejaVu Sans Mono', monospace" font-size="17" font-weight="400" fill="#9db3ab" text-anchor="start">packages/integrations</text>
-<text x="884" y="648" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">Windows apps, browser, PowerShell</text>
-<text x="884" y="678" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">Gmail and Buffer through MCP</text>
+<text x="884" y="610" font-family="'JetBrains Mono', Consolas, 'DejaVu Sans Mono', monospace" font-size="17" font-weight="400" fill="#9db3ab" text-anchor="start">main + packages/integrations</text>
+<text x="884" y="648" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">Click, open apps, edit files</text>
+<text x="884" y="678" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">MCP host; Gmail, Buffer planned</text>
 <rect x="400" y="760" width="830" height="70" rx="16" fill="#08110e" stroke="#6ef0b4" stroke-width="2"/>
 <text x="424" y="803" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#e8f3ef" text-anchor="start">Shared contracts</text>
 <text x="620" y="803" font-family="'JetBrains Mono', Consolas, 'DejaVu Sans Mono', monospace" font-size="17" font-weight="400" fill="#9db3ab" text-anchor="start">packages/contracts: JSON Schemas both sides check</text>
@@ -63,8 +63,8 @@
 <text x="875.0" y="358.0" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#9db3ab" text-anchor="middle">media socket</text>
 <line x1="1230" y1="320" x2="1330" y2="320" stroke="#6ef0b4" stroke-width="3" marker-start="url(#head-start)" marker-end="url(#head)"/>
 <text x="1280.0" y="308.0" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#9db3ab" text-anchor="middle">live</text>
-<line x1="605" y1="470" x2="605" y2="540" stroke="#9db3ab" stroke-width="3" stroke-dasharray="10 8" marker-end="url(#head-planned)"/>
-<line x1="760" y1="470" x2="900" y2="540" stroke="#9db3ab" stroke-width="3" stroke-dasharray="10 8" marker-end="url(#head-planned)"/>
+<line x1="605" y1="470" x2="605" y2="540" stroke="#6ef0b4" stroke-width="3" marker-end="url(#head)"/>
+<line x1="760" y1="470" x2="900" y2="540" stroke="#6ef0b4" stroke-width="3" marker-end="url(#head)"/>
 <line x1="1300" y1="590" x2="1360" y2="590" stroke="#6ef0b4" stroke-width="3"/>
 <text x="1375" y="597" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#e8f3ef" text-anchor="start">built</text>
 <line x1="1300" y1="635" x2="1360" y2="635" stroke="#9db3ab" stroke-width="3" stroke-dasharray="10 8"/>
