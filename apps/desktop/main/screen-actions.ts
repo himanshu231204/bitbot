@@ -67,6 +67,10 @@ const cancelled: ClickResult = {
 export class ScreenActions {
   private latest: Snapshot | null = null;
   private busy = false;
+  /** Aborted by cancel(): Stop, a new task, a pause or lost consent. */
+  private gate = new AbortController();
+  /** Only the newest read may set or clear the snapshot. */
+  private readGeneration = 0;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -78,14 +82,31 @@ export class ScreenActions {
   /** Stop, a new task or lost consent: no earlier read may be clicked. */
   cancel(): void {
     this.latest = null;
+    this.readGeneration += 1;
+    this.gate.abort();
+    this.gate = new AbortController();
     this.options.reader.invalidate();
   }
 
-  async read(taskId: string, signal: AbortSignal): Promise<ReadResult> {
-    if (!this.options.enabled())
-      return { ok: false, detail: "BitBot can read the screen only while you share it." };
+  /** The caller's signal, also aborted by cancel(). */
+  private guard(signal: AbortSignal): AbortSignal {
+    return AbortSignal.any([signal, this.gate.signal]);
+  }
+
+  async read(taskId: string, callerSignal: AbortSignal): Promise<ReadResult> {
+    const notSharing = { ok: false, detail: "BitBot can read the screen only while you share it." };
+    if (!this.options.enabled()) return notSharing;
+    const signal = this.guard(callerSignal);
+    const generation = ++this.readGeneration;
     const snapshot = await this.options.reader.capture(signal);
     if (signal.aborted) return { ok: false, detail: "Stopped." };
+    // Sharing may have been paused while the read ran: publish nothing.
+    if (!this.options.enabled()) {
+      if (generation === this.readGeneration) this.latest = null;
+      return notSharing;
+    }
+    if (generation !== this.readGeneration)
+      return { ok: false, detail: "A newer screen read replaced this one." };
     if (!snapshot) {
       this.latest = null;
       return { ok: false, detail: "The window in front could not be read." };
@@ -103,7 +124,11 @@ export class ScreenActions {
     return { ok: true, snapshot_id: snapshot.id, detail: detail || "No controls were found." };
   }
 
-  async click(taskId: string, proposal: ClickProposal, signal: AbortSignal): Promise<ClickResult> {
+  async click(
+    taskId: string,
+    proposal: ClickProposal,
+    callerSignal: AbortSignal,
+  ): Promise<ClickResult> {
     if (!this.options.enabled())
       return blocked("BitBot can click only while you share the screen and clicking is on.");
     if (this.busy) return blocked("BitBot is already clicking something.");
@@ -118,6 +143,7 @@ export class ScreenActions {
     const expected = proposal.expect.name;
     if (snapshot.names.has(expected))
       return blocked(`"${expected}" is already showing, so a click could not be checked.`);
+    const signal = this.guard(callerSignal);
     if (signal.aborted) return cancelled;
     this.busy = true;
     try {
@@ -128,6 +154,10 @@ export class ScreenActions {
       );
       if (signal.aborted) return cancelled;
       if (!target) return blocked("The window or control changed, so nothing was clicked.");
+      if (target.visibleNames.includes(expected))
+        return blocked(`"${expected}" is already showing, so a click could not be checked.`);
+      if (!this.options.enabled())
+        return blocked("Screen sharing is paused, so nothing was clicked.");
       const result = await this.options.driver.click(target, signal);
       if (signal.aborted) return cancelled;
       if (!result.ok)
@@ -161,11 +191,20 @@ export class ScreenActions {
   ): Promise<"verified" | "not_verified" | "cancelled"> {
     const deadline = this.now() + (this.options.verifyTimeoutMs ?? VERIFY_TIMEOUT_MS);
     for (;;) {
-      if (signal.aborted) return "cancelled";
-      const names = await this.options.reader.namesIn(target.windowId, target.processId, signal);
-      if (signal.aborted) return "cancelled";
+      // A pause stops the checking: no reads of a screen the user stopped sharing.
+      if (signal.aborted || !this.options.enabled()) return "cancelled";
+      const remaining = deadline - this.now();
+      if (remaining <= 0) return "not_verified";
+      // Each read gets only what is left of the window, and is stopped after it.
+      const readSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.ceil(remaining))]);
+      const names = await this.options.reader.namesIn(
+        target.windowId,
+        target.processId,
+        readSignal,
+      );
+      if (signal.aborted || !this.options.enabled()) return "cancelled";
+      if (this.now() > deadline) return "not_verified";
       if (names?.includes(expected)) return "verified";
-      if (this.now() >= deadline) return "not_verified";
       await this.sleep(this.options.verifyIntervalMs ?? VERIFY_INTERVAL_MS);
     }
   }

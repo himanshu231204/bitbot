@@ -48,7 +48,14 @@ public static class BitBotInput {
 '@
     # Physical pixels everywhere, matching UI Automation's bounding rectangles.
     [void][BitBotInput]::SetProcessDpiAwarenessContext([IntPtr](-4))
-    $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    # Node writes UTF-8; the console code page may not be, so read the raw stream.
+    $stdin = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), (New-Object System.Text.UTF8Encoding($false)))
+    $request = $stdin.ReadToEnd() | ConvertFrom-Json
+    # The reader's normalisation, so the same control compares equal here.
+    function Get-Label($value) {
+        if ($null -eq $value) { return '' }
+        return ([string]$value -replace '[\x00-\x1f\x7f]', ' ').Trim()
+    }
     $types = @('Button', 'CheckBox', 'ComboBox', 'Hyperlink', 'MenuItem', 'RadioButton', 'TabItem', 'ListItem', 'TreeItem', 'Slider', 'SplitButton', 'ToolBar')
     $move = $request.move
     if (-not ($request.windowId -is [string] -and $request.windowId -match '^[1-9]\d{0,19}$') -or
@@ -91,7 +98,7 @@ public static class BitBotInput {
     if ($null -eq $found) { throw 'Target' }
     $current = $found.Current
     $type = $current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
-    if ($current.IsPassword -or $current.IsOffscreen -or $type -ne $request.type -or $current.Name -ne $request.name) { throw 'Target' }
+    if ($current.IsPassword -or $current.IsOffscreen -or $type -ne $request.type -or (Get-Label $current.Name) -ne $request.name) { throw 'Target' }
     $rect = $current.BoundingRectangle
     if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { throw 'Target' }
     $endX = [int][Math]::Round($rect.X + $rect.Width / 2)
@@ -119,9 +126,14 @@ public static class BitBotInput {
     }
     [void][BitBotInput]::SetCursorPos($endX, $endY)
 
-    # Re-check right before pressing: the window and control must not have moved.
+    # Re-check right before pressing: the window and control must not have moved
+    # or changed into something else during the move.
     if (-not (Test-Front)) { throw 'Focus' }
-    $after = $found.Current.BoundingRectangle
+    $now = $found.Current
+    $nowType = $now.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    if ($now.IsPassword -or $now.IsOffscreen -or $nowType -ne $request.type -or
+        (Get-Label $now.Name) -ne $request.name) { throw 'Target' }
+    $after = $now.BoundingRectangle
     if ($after.IsEmpty -or $endX -lt $after.X -or $endX -gt $after.X + $after.Width -or
         $endY -lt $after.Y -or $endY -gt $after.Y + $after.Height) { throw 'Target' }
 
@@ -129,9 +141,18 @@ public static class BitBotInput {
     if ($found.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
         $pattern.Invoke()
         '{"ok":true,"method":"invoke"}'
-    } elseif ([BitBotInput]::Click()) {
-        '{"ok":true,"method":"mouse"}'
-    } else { throw 'Input' }
+    } else {
+        # A raw click lands on whatever is at the point, so it must be the target
+        # (or a part of it, such as its text), never a control covering it.
+        $hit = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($endX, $endY)))
+        $ours = $false
+        for ($level = 0; $level -lt 6 -and $null -ne $hit; $level++) {
+            if (($hit.GetRuntimeId() -join '.') -eq $request.runtimeId) { $ours = $true; break }
+            $hit = $walker.GetParent($hit)
+        }
+        if (-not $ours) { throw 'Target' }
+        if ([BitBotInput]::Click()) { '{"ok":true,"method":"mouse"}' } else { throw 'Input' }
+    }
 } catch {
     '{"ok":false}'
 }

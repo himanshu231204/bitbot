@@ -45,7 +45,7 @@ See [docs/m1/architecture.md](../../docs/m1/architecture.md) for the rules each 
 
 ## Clicking for you (off by default)
 
-On Windows, `BITBOT_DESKTOP_ACTIONS=1` lets the worker read the controls of the window in front (`read_screen`) and propose a click on one of them (`click_element`, #78). It still needs screen-sharing consent for the session. Electron main decides every click in `main/screen-actions.ts`:
+On Windows, `BITBOT_DESKTOP_ACTIONS=1` lets the worker read the controls of the window in front (`read_screen`) and propose a click on one of them (`click_element`, #78). It still needs screen-sharing consent for the session. The flag turns on the click path in Electron main only: no worker the app starts can propose a click yet (the Python worker does not offer `click_element`, live or fake). Today it is exercised by the bridge tests' scripted worker and, on Windows, by `npm run smoke -w @bitbot/desktop`, which clicks a native test window. Pausing screen sharing stops any read or click already under way. Electron main decides every click in `main/screen-actions.ts`:
 
 - The proposal must name the latest read, made for the same task, at most 10 seconds ago. One read allows one click.
 - A fresh read must find the same window in front, the same process and the same control. Otherwise nothing moves and the answer is `blocked`.

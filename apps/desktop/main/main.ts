@@ -547,6 +547,7 @@ function createBridge(
   const closeMedia = () => {
     mic.disconnect();
     flushSpeech();
+    screenActions?.cancel();
     setScreenPausedFlag(false);
     if (capture) {
       capture.stop();
@@ -563,6 +564,8 @@ function createBridge(
     if (paused) {
       if (getScreenState() === "off") return;
       setScreenPausedFlag(true);
+      // A read or click already under way stops, and no earlier read can be used.
+      screenActions?.cancel();
       stopDesktopCapture("paused");
       sendMediaState();
       return;

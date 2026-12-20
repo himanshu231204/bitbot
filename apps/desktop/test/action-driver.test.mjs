@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import {
   PowerShellActionDriver,
@@ -126,4 +127,34 @@ test("both PowerShell hosts are unpacked from the app archive and copied to dist
   const forge = createRequire(import.meta.url)("../forge.config.js");
   assert.equal(forge.packagerConfig.asar.unpack, "**/dist/main/*.ps1");
   assert.ok(existsSync(new URL("../dist/main/uia-click.ps1", import.meta.url)));
+});
+
+// The host itself runs only on Windows; these pin the safety checks it must keep.
+const hostSource = readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "main", "uia-click.ps1"),
+  "utf8",
+);
+
+test("the host reads its request as UTF-8, not the console code page", () => {
+  assert.match(hostSource, /OpenStandardInput\(\)/);
+  assert.match(hostSource, /UTF8Encoding/);
+  assert.equal(/\[Console\]::In\.ReadToEnd/.test(hostSource), false);
+});
+
+test("the host compares names the way the reader normalises them", () => {
+  assert.match(hostSource, /function Get-Label/);
+  assert.match(hostSource, /-replace '\[\\x00-\\x1f\\x7f\]', ' '\)\.Trim\(\)/);
+});
+
+test("the host checks the control again after the move, before pressing", () => {
+  const afterMove = hostSource.slice(hostSource.indexOf("Re-check right before pressing"));
+  assert.match(afterMove, /IsPassword/);
+  assert.match(afterMove, /IsOffscreen/);
+  assert.match(afterMove, /Get-Label \$now\.Name/);
+});
+
+test("the mouse fallback presses only if the target is the control under the pointer", () => {
+  const fallback = hostSource.slice(hostSource.indexOf("InvokePattern]::Pattern"));
+  assert.match(fallback, /AutomationElement\]::FromPoint/);
+  assert.ok(fallback.indexOf("FromPoint") < fallback.indexOf("[BitBotInput]::Click()"));
 });

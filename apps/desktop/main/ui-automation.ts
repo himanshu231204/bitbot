@@ -41,6 +41,8 @@ export interface NativeTarget {
   windowId: string;
   processId: number;
   runtimeId: string;
+  /** Exact (uncapped) control names in the same fresh read. */
+  visibleNames: string[];
 }
 export interface UiaSnapshot {
   id: string;
@@ -286,6 +288,7 @@ export class UiaReader {
       windowId: observation.windowId,
       processId: observation.processId,
       runtimeId: target.runtimeId,
+      visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
     };
   }
 

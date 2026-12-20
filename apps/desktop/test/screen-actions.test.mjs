@@ -247,3 +247,152 @@ test("a driver failure is reported as failed", async () => {
   const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
   assert.deepEqual([result.ok, result.outcome], [false, "failed"]);
 });
+
+test("pausing during a read discards it, so no control names are published", async () => {
+  let sharing = true;
+  const screen = { value: window([button("Turn on")]) };
+  let release;
+  const reader = new UiaReader(async () => {
+    await new Promise((r) => (release = r));
+    return screen.value;
+  });
+  const actions = new ScreenActions({
+    reader,
+    driver: { click: async () => ({ ok: true, method: "invoke" }) },
+    enabled: () => sharing,
+  });
+  const pending = actions.read("t-1", signal());
+  await new Promise((r) => setTimeout(r, 5));
+  sharing = false;
+  actions.cancel();
+  release();
+  const read = await pending;
+  assert.equal(read.ok, false);
+  assert.equal(read.snapshot_id, undefined);
+  assert.equal(read.detail.includes("Turn on"), false);
+});
+
+test("sharing paused after the read was published still blocks the click", async () => {
+  let sharing = true;
+  const clicks = [];
+  const { actions } = setup({
+    enabled: () => sharing,
+    click: async (target) => {
+      clicks.push(target);
+      return { ok: true, method: "invoke" };
+    },
+  });
+  const read = await actions.read("t-1", signal());
+  sharing = false;
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "blocked");
+  assert.equal(clicks.length, 0);
+});
+
+test("cancel() during the move aborts the driver's signal", async () => {
+  let driverSignal;
+  const { actions } = setup({
+    click: (target, s) => {
+      driverSignal = s;
+      return new Promise((resolve) => s.addEventListener("abort", () => resolve({ ok: false })));
+    },
+  });
+  const read = await actions.read("t-1", signal());
+  const pending = actions.click("t-1", proposal(read.snapshot_id), signal());
+  while (!driverSignal) await new Promise((r) => setTimeout(r, 2));
+  actions.cancel();
+  const result = await pending;
+  assert.equal(driverSignal.aborted, true);
+  assert.equal(result.outcome, "cancelled");
+});
+
+test("pausing during verification stops checking and never reports verified", async () => {
+  let sharing = true;
+  const { actions, screen } = setup({
+    click: async (_t, _s, scr) => {
+      sharing = false;
+      scr.value = window([button("Turn off")]);
+      return { ok: true, method: "invoke" };
+    },
+    enabled: () => sharing,
+  });
+  const read = await actions.read("t-1", signal());
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.notEqual(result.outcome, "verified");
+  assert.equal(screen.value.controls[0].name, "Turn off");
+});
+
+test("an older read finishing late does not clear a newer snapshot", async () => {
+  const screen = { value: window([button("Turn on")]) };
+  const gates = [];
+  const reader = new UiaReader(async () => {
+    const value = screen.value;
+    if (gates.length < 1) await new Promise((r) => gates.push(r));
+    return value;
+  });
+  const actions = new ScreenActions({
+    reader,
+    driver: {
+      click: async () => {
+        screen.value = window([button("Turn off")]);
+        return { ok: true, method: "invoke" };
+      },
+    },
+    enabled: () => true,
+    verifyIntervalMs: 5,
+    verifyTimeoutMs: 300,
+  });
+  const older = actions.read("t-1", signal());
+  await new Promise((r) => setTimeout(r, 5));
+  const newer = await actions.read("t-1", signal());
+  assert.equal(newer.ok, true);
+  gates[0]();
+  const late = await older;
+  assert.equal(late.ok, false);
+  const result = await actions.click("t-1", proposal(newer.snapshot_id), signal());
+  assert.equal(result.outcome, "verified");
+});
+
+test("the expected name showing in the fresh pre-click read blocks the click", async () => {
+  const clicks = [];
+  const { actions, screen } = setup({
+    click: async (target) => {
+      clicks.push(target);
+      return { ok: true, method: "invoke" };
+    },
+  });
+  const read = await actions.read("t-1", signal());
+  // Between the worker's read and the click, the expected name appeared elsewhere.
+  screen.value = window([button("Turn on"), button("Turn off", "7.2")]);
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "blocked");
+  assert.equal(clicks.length, 0);
+});
+
+test("a verification read that outlasts the window is cut off and not verified", async () => {
+  let reads = 0;
+  const screen = { value: window([button("Turn on")]) };
+  let readSignal;
+  const reader = new UiaReader(async (s) => {
+    reads += 1;
+    if (reads <= 2) return screen.value; // the worker's read and the pre-click read
+    readSignal = s;
+    return new Promise((resolve) => s?.addEventListener("abort", () => resolve(null)));
+  });
+  const actions = new ScreenActions({
+    reader,
+    driver: { click: async () => ({ ok: true, method: "invoke" }) },
+    enabled: () => true,
+    verifyTimeoutMs: 50,
+    verifyIntervalMs: 5,
+  });
+  const read = await actions.read("t-1", signal());
+  const started = performance.now();
+  // AbortSignal.timeout does not hold the event loop open; the app's does.
+  const keepAlive = setTimeout(() => {}, 2000);
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  clearTimeout(keepAlive);
+  assert.equal(result.outcome, "not_verified");
+  assert.equal(readSignal.aborted, true);
+  assert.ok(performance.now() - started < 1000);
+});
