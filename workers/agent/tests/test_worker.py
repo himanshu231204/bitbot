@@ -10,7 +10,7 @@ from bitbot_worker.fake_live import FakeLiveSession
 from bitbot_worker.live import LiveEvent
 from bitbot_worker.worker import _BadArguments, _TOOLS, Worker
 
-from .helpers import VALIDATOR, Harness, request
+from .helpers import FIXTURES, VALIDATOR, Harness, request
 
 FRAME = protocol.make(
     "frame",
@@ -181,6 +181,47 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.wait_for(lambda m: m["type"] == "complete")
         (clear,) = h.of("t-c", "clear_annotations")
         self.assertEqual(clear["payload"], {"call_id": "call-clear"})
+        self.assert_all_valid(h)
+
+    async def test_write_actions_flow_open_app_then_edit_file(self):
+        session = FakeLiveSession.from_file(FIXTURES / "live" / "write-actions-flow.json")
+        async with Harness(session) as h:
+            await h.send(request("t-1", "open Notepad"))
+            opened = await h.wait_for(lambda m: m["type"] == "open_app" and m["task_id"] == "t-1")
+            self.assertEqual(opened["payload"], {"call_id": "call-open", "app": "Notepad"})
+            await h.send(
+                protocol.make(
+                    "tool_result",
+                    "t-1",
+                    {"call_id": "call-open", "ok": True, "detail": "opened and verified"},
+                )
+            )
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-1")
+
+            await h.send(request("t-2", "edit notes.txt"))
+            edited = await h.wait_for(
+                lambda m: m["type"] == "edit_file" and m["task_id"] == "t-2"
+            )
+            self.assertEqual(
+                edited["payload"],
+                {"call_id": "call-edit", "path": "notes.txt", "content": "line one\nline two\n"},
+            )
+            await h.send(
+                protocol.make(
+                    "tool_result",
+                    "t-2",
+                    {"call_id": "call-edit", "ok": True, "detail": "18 bytes, 2 lines"},
+                )
+            )
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-2")
+
+        self.assertEqual(
+            h.session.tool_results,
+            [
+                ("call-open", True, "opened and verified", None),
+                ("call-edit", True, "18 bytes, 2 lines", None),
+            ],
+        )
         self.assert_all_valid(h)
 
     async def test_cancel_for_an_unknown_task_is_acknowledged_without_side_effects(self):
