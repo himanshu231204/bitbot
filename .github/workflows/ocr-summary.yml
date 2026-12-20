@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: "22.13.0"
+          node-version: "22.16.0"
       - name: Check the description
         run: |
           # The pull request that adds this check has no checker on its base yet.

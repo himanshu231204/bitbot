@@ -2,6 +2,7 @@
 
 python -m bitbot_worker --session fake --script FILE
 python -m bitbot_worker --session gemini_live [--model MODEL]
+python -m bitbot_worker --session ollama [--model NAME] [--ollama-host URL]
 """
 
 from __future__ import annotations
@@ -57,9 +58,12 @@ async def serve(session) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="bitbot_worker")
-    parser.add_argument("--session", choices=["fake", "gemini_live"], default="fake")
+    parser.add_argument("--session", choices=["fake", "gemini_live", "ollama"], default="fake")
     parser.add_argument("--script", help="fake session script (JSON), for --session fake")
-    parser.add_argument("--model", help="Gemini Live model ID, for --session gemini_live")
+    parser.add_argument("--model", help="model ID or Ollama tag, for gemini_live or ollama")
+    parser.add_argument(
+        "--ollama-host", help="local Ollama URL (loopback only), for --session ollama"
+    )
     args = parser.parse_args()
 
     if args.session == "fake":
@@ -68,6 +72,15 @@ def main() -> int:
         from .fake_live import FakeLiveSession
 
         session = FakeLiveSession.from_file(args.script)
+    elif args.session == "ollama":
+        from .ollama_live import DEFAULT_HOST, DEFAULT_MODEL, OllamaLiveSession
+
+        try:
+            session = OllamaLiveSession(
+                args.model or DEFAULT_MODEL, host=args.ollama_host or DEFAULT_HOST
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
     else:
         try:
             from .gemini_live import DEFAULT_MODEL, GeminiLiveSession

@@ -15,12 +15,19 @@ export const CHANNELS = {
   sendText: "bitbot:send-text",
   sessionState: "bitbot:session-state",
   screenStatus: "bitbot:screen-status",
+  costStatus: "bitbot:cost-status",
   setScreenPaused: "bitbot:set-screen-paused",
   playbackFlushed: "bitbot:playback-flushed",
   micStatus: "bitbot:mic-status",
   setMuted: "bitbot:set-muted",
   micAudio: "bitbot:mic-audio",
   micFailed: "bitbot:mic-failed",
+  memoryStatus: "bitbot:memory-status",
+  setMemoryEnabled: "bitbot:set-memory-enabled",
+  forgetMemory: "bitbot:forget-memory",
+  apiKeyStatus: "bitbot:api-key-status",
+  setApiKey: "bitbot:set-api-key",
+  removeApiKey: "bitbot:remove-api-key",
 } as const;
 
 /** Main → renderer events. */
@@ -28,6 +35,7 @@ export const EVENTS = {
   state: "bitbot:state",
   screen: "bitbot:screen",
   mediaNotice: "bitbot:media-notice",
+  cost: "bitbot:cost",
   transcript: "bitbot:transcript",
   speech: "bitbot:speech",
   diagram: "bitbot:diagram",
@@ -45,6 +53,18 @@ export interface AppInfo {
   electron: string;
   platform: string;
 }
+
+/**
+ * Whether a Gemini API key is saved. The key itself never crosses to the
+ * renderer: it can be sent to main once and never read back.
+ */
+export interface ApiKeyStatus {
+  /** A Gemini session is selected, so a key is needed. */
+  required: boolean;
+  configured: boolean;
+}
+
+export type SetApiKeyResult = { ok: true } | { ok: false; reason: string };
 
 /** Session state, as main sees it (docs/m1/architecture.md). */
 export type BridgeState = "idle" | "starting" | "listening" | "working" | "error";
@@ -70,6 +90,20 @@ export interface MediaNotice {
   event: MediaNoticeEvent;
   count: number;
   reason?: MediaNoticeReason;
+}
+
+/** The running cost estimate for this session. Main prices the worker's token counts. */
+export interface CostStatus {
+  inputTokens: number;
+  outputTokens: number;
+  /** US dollars, unrounded. Null when missing usage makes the session estimate incomplete. */
+  estimatedUsd: number | null;
+  /** waiting: no usage yet. tracking: usage arriving. unavailable: a completion had no new usage. */
+  tracking: "waiting" | "tracking" | "unavailable";
+  limitUsd: number | null;
+  limitReached: boolean;
+  /** When the reference rates were last checked (YYYY-MM-DD), not a quote for the current model. */
+  ratesCheckedOn: string;
 }
 
 export type MicState = "off" | "live" | "muted";
@@ -118,9 +152,17 @@ export interface BridgeError {
     | "unknown_tool"
     | "session_failed"
     | "mic_unavailable"
+    | "spend_limit"
+    | "api_key_missing"
     | "internal";
   message: string;
   recoverable: boolean;
+}
+
+/** Long-term memory (issue #92): whether "Remember conversations" is on, and how many memories are saved. */
+export interface MemoryStatus {
+  enabled: boolean;
+  count: number;
 }
 
 export type Unsubscribe = () => void;
@@ -134,6 +176,10 @@ export interface BitBotApi {
   setScreenPaused(paused: boolean): Promise<void>;
   /** Fire-and-forget notification after playback.flush() clears queued speech. */
   playbackFlushed(): void;
+  apiKeyStatus(): Promise<ApiKeyStatus>;
+  /** Save the key in the OS key store. There is no way to read it back. */
+  setApiKey(key: string): Promise<SetApiKeyResult>;
+  removeApiKey(): Promise<void>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;
@@ -145,10 +191,22 @@ export interface BitBotApi {
   sendMicAudio(chunk: ArrayBuffer): void;
   /** The renderer could not capture, or the mic stopped. */
   micFailed(reason: MicFailure): Promise<void>;
+  memoryStatus(): Promise<MemoryStatus>;
+  /**
+   * Turn "Remember conversations" on or off. Turning it on asks the user to
+   * confirm in a dialog that main shows. Resolves to the status afterwards,
+   * which is unchanged if the user said no.
+   */
+  setMemoryEnabled(enabled: boolean): Promise<MemoryStatus>;
+  /** Ask main to delete every saved memory, after the user confirms in a dialog main shows. */
+  forgetMemory(): Promise<MemoryStatus>;
   onMicStatus(cb: (status: MicStatus) => void): Unsubscribe;
   onState(cb: (state: BridgeState) => void): Unsubscribe;
   onScreenStatus(cb: (status: ScreenStatus) => void): Unsubscribe;
   onMediaNotice(cb: (notice: MediaNotice) => void): Unsubscribe;
+  /** The estimate so far, or null before a session has ever started. */
+  costStatus(): Promise<CostStatus | null>;
+  onCost(cb: (status: CostStatus) => void): Unsubscribe;
   onTranscript(cb: (event: TranscriptEvent) => void): Unsubscribe;
   onSpeech(cb: (event: TextEvent) => void): Unsubscribe;
   onSpeechAudio(cb: (event: SpeechAudioEvent) => void): Unsubscribe;

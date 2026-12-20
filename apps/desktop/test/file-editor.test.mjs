@@ -70,7 +70,6 @@ describe("FileEditor.editFile", () => {
     const editor = new FileEditor({
       workspaceRoot: () => null,
       confirm: async () => true,
-      isCurrentTask: () => true,
     });
     const r = await editor.editFile("notes.txt", "hi", () => true);
     assert.equal(r.ok, false);
@@ -83,7 +82,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const abs = join(root, "escape.txt");
       writeFileSync(abs, "outside");
@@ -101,7 +99,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("../escape.txt", "hi", () => true);
       assert.equal(r.ok, false);
@@ -127,11 +124,10 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("link.txt", "nope", () => true);
       assert.equal(r.ok, false);
-      assert.match(r.detail, /symlink|plain text/);
+      assert.match(r.detail, /shortcut|symlink|plain text/);
       assert.equal(read(join(root, "real.txt")).toString("utf8"), "real content");
     } finally {
       cleanup();
@@ -156,7 +152,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("linked/escape.txt", "nope", () => true);
       assert.equal(r.ok, false);
@@ -176,7 +171,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("real.txt", "nope", () => true);
       assert.equal(r.ok, false);
@@ -196,7 +190,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("bad.txt", "replacement", () => true);
       assert.equal(r.ok, false);
@@ -215,7 +208,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("bom.txt", "new\n", () => true);
       assert.equal(r.ok, true);
@@ -236,7 +228,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => false,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("notes.txt", "replacement\n", () => true);
       assert.equal(r.ok, false);
@@ -257,7 +248,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm,
-        isCurrentTask: () => current,
       });
       const p = editor.editFile("notes.txt", "replacement\n", () => current);
       await waitFor(() => calls.length === 1);
@@ -280,7 +270,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm,
-        isCurrentTask: () => true,
       });
       const p = editor.editFile("notes.txt", "replacement\n", () => true);
       await waitFor(() => calls.length === 1);
@@ -306,7 +295,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
         timing,
         now: () => 4242,
       });
@@ -335,7 +323,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("notes.txt", bigContent, () => true);
       assert.equal(r.ok, false);
@@ -358,7 +345,6 @@ describe("FileEditor.editFile", () => {
           summaries.push(summary);
           return true;
         },
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("notes.txt", "one\n", () => true);
       assert.equal(r.ok, true);
@@ -370,4 +356,83 @@ describe("FileEditor.editFile", () => {
       cleanup();
     }
   });
+});
+
+test("Stop while the confirmation is open closes it and writes nothing", async () => {
+  const { root, cleanup } = makeWorkspace();
+  try {
+    write(root, "notes.txt", Buffer.from("old\n"));
+    let confirmSignal = null;
+    const editor = new FileEditor({
+      workspaceRoot: () => root,
+      // Like Electron's dialog: an aborted signal closes the box as Discard.
+      confirm: (_summary, signal) =>
+        new Promise((resolve) => {
+          confirmSignal = signal;
+          signal.addEventListener("abort", () => resolve(false), { once: true });
+        }),
+    });
+    const stop = new AbortController();
+    const pending = editor.editFile("notes.txt", "new\n", () => !stop.signal.aborted, stop.signal);
+    await waitFor(() => confirmSignal !== null);
+    assert.equal(confirmSignal.aborted, false);
+    stop.abort();
+    const r = await pending;
+    assert.equal(r.ok, false);
+    assert.equal(confirmSignal.aborted, true, "the dialog's signal follows Stop");
+    assert.equal(read(join(root, "notes.txt")).toString("utf8"), "old\n");
+  } finally {
+    cleanup();
+  }
+});
+
+test("an already stopped edit asks nothing", async () => {
+  const { root, cleanup } = makeWorkspace();
+  try {
+    write(root, "notes.txt", Buffer.from("old\n"));
+    let asked = 0;
+    const editor = new FileEditor({
+      workspaceRoot: () => root,
+      confirm: async () => {
+        asked++;
+        return true;
+      },
+    });
+    const r = await editor.editFile("notes.txt", "new\n", () => true, AbortSignal.abort());
+    assert.equal(r.ok, false);
+    assert.equal(asked, 0);
+    assert.equal(read(join(root, "notes.txt")).toString("utf8"), "old\n");
+  } finally {
+    cleanup();
+  }
+});
+
+test("a file swapped for a link while the confirmation is open is not written", async () => {
+  const { utimesSync } = await import("node:fs");
+  const { root, cleanup } = makeWorkspace();
+  try {
+    const full = write(root, "notes.txt", Buffer.from("same\n"));
+    const decoy = write(root, "decoy.txt", Buffer.from("SAME\n"));
+    // Same size and the same whole-second times, so only the link check can tell.
+    utimesSync(full, 1_700_000_000, 1_700_000_000);
+    utimesSync(decoy, 1_700_000_000, 1_700_000_000);
+    const { calls, confirm, release } = controllableConfirm();
+    const editor = new FileEditor({ workspaceRoot: () => root, confirm });
+    const pending = editor.editFile("notes.txt", "replacement\n", () => true);
+    await waitFor(() => calls.length === 1);
+    unlinkSync(full);
+    try {
+      symlinkSync(decoy, full);
+    } catch (err) {
+      if (err.code === "EPERM" || err.code === "EACCES") return release(true);
+      throw err;
+    }
+    release(true);
+    const r = await pending;
+    assert.equal(r.ok, false, "the swapped target must be refused");
+    assert.equal(lstatSync(full).isSymbolicLink(), true, "the link was left in place");
+    assert.equal(read(decoy).toString("utf8"), "SAME\n");
+  } finally {
+    cleanup();
+  }
 });

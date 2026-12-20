@@ -54,6 +54,49 @@ test("parseAppShortcuts keeps plain exe targets with empty arguments that exist"
   ]);
 });
 
+test("parseAppShortcuts drops shells, script hosts, admin tools and uninstallers", () => {
+  const all = () => true;
+  const input = [
+    { name: "Command Prompt", targetPath: "C:\\Windows\\System32\\cmd.exe", arguments: "" },
+    {
+      name: "Windows PowerShell",
+      targetPath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      arguments: "",
+    },
+    {
+      name: "PowerShell 7",
+      targetPath: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+      arguments: "",
+    },
+    {
+      name: "Terminal",
+      targetPath: "C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe",
+      arguments: "",
+    },
+    { name: "Registry Editor", targetPath: "C:\\Windows\\regedit.exe", arguments: "" },
+    { name: "Script Host", targetPath: "C:\\Windows\\System32\\WScript.exe", arguments: "" },
+    { name: "Ubuntu", targetPath: "C:\\Windows\\System32\\wsl.exe", arguments: "" },
+    { name: "Uninstall Foo", targetPath: "C:\\Program Files\\Foo\\foo-helper.exe", arguments: "" },
+    { name: "Foo", targetPath: "C:\\Program Files\\Foo\\unins000.exe", arguments: "" },
+    {
+      name: "Services",
+      targetPath: "C:\\Windows\\System32\\services-viewer.exe",
+      arguments: "",
+      folder: "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools",
+    },
+    {
+      name: "Disk tool",
+      targetPath: "C:\\Tools\\disk.exe",
+      arguments: "",
+      folder: "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Windows Tools",
+    },
+    { name: "Paint", targetPath: "C:\\Windows\\System32\\mspaint.exe", arguments: "" },
+  ];
+  assert.deepEqual(parseAppShortcuts(input, [], all), [
+    { name: "Paint", targetPath: "C:\\Windows\\System32\\mspaint.exe" },
+  ]);
+});
+
 test("parseAppShortcuts appends builtins and dedups by target path", () => {
   const builtins = [app("Notepad", "C:\\Windows\\System32\\notepad.exe")];
   const input = [
@@ -135,6 +178,50 @@ test("launch spawns the resolved path with empty argv, target dir cwd, detached 
   }
 });
 
+test("a launched app gets only standard Windows variables, never keys or proxy settings", async () => {
+  const saved = { ...process.env };
+  Object.assign(process.env, {
+    SystemRoot: "C:\\Windows",
+    USERPROFILE: "C:\\Users\\a",
+    APPDATA: "C:\\Users\\a\\AppData\\Roaming",
+    LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local",
+    Path: "C:\\Windows\\System32;C:\\Tools",
+    NVIDIA_API_KEY: "secret-nvidia",
+    OPENAI_API_KEY: "secret-openai",
+    AWS_SECRET_ACCESS_KEY: "secret-aws",
+    HTTPS_PROXY: "http://proxy:3128",
+    NODE_OPTIONS: "--require evil.js",
+  });
+  try {
+    const spawnCalls = [];
+    const launcher = launcherWith(
+      [app("Notepad", "C:\\Windows\\System32\\notepad.exe")],
+      spawnCalls,
+      ["notepad.exe"],
+    );
+    const { app: notepad } = await launcher.resolve("Notepad");
+    await launcher.launch(notepad);
+    const env = spawnCalls[0].options.env;
+    for (const key of [
+      "NVIDIA_API_KEY",
+      "OPENAI_API_KEY",
+      "AWS_SECRET_ACCESS_KEY",
+      "HTTPS_PROXY",
+      "NODE_OPTIONS",
+    ]) {
+      assert.equal(env[key], undefined, `${key} must not reach the app`);
+    }
+    assert.equal(env.SystemRoot, "C:\\Windows");
+    assert.equal(env.USERPROFILE, "C:\\Users\\a");
+    assert.equal(env.APPDATA, "C:\\Users\\a\\AppData\\Roaming");
+    assert.equal(env.LOCALAPPDATA, "C:\\Users\\a\\AppData\\Local");
+    assert.equal(env.Path, "C:\\Windows\\System32;C:\\Tools");
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
+});
+
 test("already-running singleton verifies with exactly one spawn", async () => {
   const spawnCalls = [];
   const launcher = launcherWith(
@@ -178,6 +265,11 @@ test("11th launch in a session is refused over the per-session cap", async () =>
   }
   assert.equal(spawnCalls.length, 10);
 
-  assert.equal((await launcher.launch(notepad)).verified, false);
+  const capped = await launcher.launch(notepad);
+  assert.deepEqual(capped, { launched: false, verified: false }, "nothing ran");
   assert.equal(spawnCalls.length, 10);
+
+  launcher.resetCount();
+  assert.deepEqual(await launcher.launch(notepad), { launched: true, verified: true });
+  assert.equal(spawnCalls.length, 11);
 });

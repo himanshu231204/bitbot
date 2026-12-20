@@ -13,7 +13,10 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createInterface } from "node:readline";
 
+import { redactSecrets } from "./key-store";
+import { workerApiKeys } from "./worker-config";
 import type { FrameMetadata } from "./desktop-capture";
+import type { ClickOutcome, ClickProposal } from "./screen-actions";
 import type { ScreenToolResult } from "./screen-tools";
 import type { TimingLog, TimingRecordInput, TimingStage } from "./timing-log";
 import {
@@ -46,9 +49,54 @@ export interface Diagram {
   edges: { from: string; to: string; label?: string }[];
 }
 
+export interface DrawRequest {
+  taskId: string;
+  callId: string;
+  basedOnFrameId: string;
+  mode: "replace" | "add";
+  /** Already validated against the message schema. */
+  shapes: unknown[];
+}
+
 export interface MediaInfo {
   port: number;
   token: string;
+}
+
+/**
+ * Long-term memory, answered by main (issue #92). The bridge only asks; the
+ * service decides what is saved and found. Absent means memory is off.
+ */
+export interface MemoryHooks {
+  /** What the worker is told when a session starts. */
+  context(): MemoryContext;
+  recall(query: string): Promise<{ ok: boolean; detail: string }>;
+  /** The worker's proposal after a task. Resolves once main has decided. */
+  saveRecap(proposal: { summary?: string; preferences?: string[] }): Promise<unknown>;
+}
+
+/**
+ * Reading and clicking the screen, answered by main's ScreenActions (#78).
+ * The bridge only forwards proposals for the active task and aborts them on
+ * Stop or a new task. Absent means the screen tools are not available.
+ */
+export interface ScreenHooks {
+  read(
+    taskId: string,
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; detail: string; snapshot_id?: string }>;
+  click(
+    taskId: string,
+    proposal: ClickProposal,
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; outcome: ClickOutcome; detail: string }>;
+  /** Forget every screen read, so no earlier proposal can run. */
+  cancel(): void;
+}
+
+export interface MemoryContext {
+  enabled: boolean;
+  items: { kind: "recap" | "preference"; text: string }[];
 }
 
 export interface BridgeEvents {
@@ -56,11 +104,20 @@ export interface BridgeEvents {
   transcript(event: TranscriptEvent): void;
   speech(event: TextEvent): void;
   diagram(event: DiagramEvent): void;
+  /**
+   * The model proposes shapes to draw on the desktop. Main checks them against
+   * the frame and the monitors and answers; the result goes back to the model.
+   */
+  draw(request: DrawRequest): { ok: boolean; detail: string };
+  /** Remove everything drawn on the desktop (Stop, session end, failure, clear_annotations). */
+  clearDrawing(): void;
   error(error: BridgeError): void;
   /** Loopback media channel for the media client (#10). Never sent to the renderer. */
   media(info: MediaInfo): void;
   /** Fixed-enum worker diagnostic notices about media drops, discontinuities or reconnects. */
   mediaStatus(notice: MediaNotice): void;
+  /** New provider tokens since the last usage message (already schema-checked). */
+  usage(usage: { inputTokens: number; outputTokens: number }): void;
   /** Speech playback must drop queued audio now (Stop, new request, interrupted, failure). */
   flush(): void;
   completed(): void;
@@ -72,7 +129,7 @@ export interface BridgeEvents {
 /** A screen-tool proposal from the worker, validated against the active task. */
 export interface ScreenToolRequest {
   taskId: string;
-  type: "read_screen" | "show_annotation" | "clear_annotations" | "open_app" | "edit_file";
+  type: "open_app" | "edit_file";
   payload: Record<string, unknown>;
   signal: AbortSignal;
   /** True while this request's task is still the bridge's active task. */
@@ -88,13 +145,20 @@ export interface BridgeOptions {
   command: string;
   args: string[];
   cwd?: string;
-  env?: NodeJS.ProcessEnv;
+  /** The worker's environment, or a function read each time a worker starts. */
+  env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
+  /** Added to the session_failed message, e.g. how to fix a rejected API key. */
+  failureHint?: string;
   contracts: Contracts;
   events: Partial<BridgeEvents>;
   requireMedia?: boolean;
   /** Fail-closed gate for worker-proposed voice_turn messages. */
   canAcceptVoiceTurn?: () => boolean;
-  /** Injected screen-tools handler; absent = the fail-closed screen refusal. */
+  /** Long-term memory. Without it the bridge tells the worker that memory is off. */
+  memory?: MemoryHooks;
+  /** Screen reading and clicking. Without it both are refused as not available. */
+  screen?: ScreenHooks;
+  /** Opening apps and editing files (actions consent). Absent = both refused. */
   screenTools?: ScreenToolsHandler;
   /** Opt-in NDJSON timing logger for desktop and worker stages. */
   timing?: TimingLog;
@@ -123,16 +187,23 @@ const FROM_WORKER = new Set([
   "show_annotation",
   "clear_annotations",
   "open_app",
+  "edit_file",
+  "click_element",
+  "draw_on_screen",
+  "recall_memory",
+  "memory_recap",
   "complete",
   "interrupted",
   "error",
   "voice_turn",
   "media_status",
   "timing",
+  "usage",
 ]);
 
 export class WorkerBridge {
   private child: ChildProcess | null = null;
+  private workerSecrets: (string | undefined)[] = [];
   private stateValue: BridgeState = "idle";
   private active: string | null = null;
   /** The task that last completed, whose speech may still be arriving; cleared by Stop or a new task. */
@@ -141,10 +212,10 @@ export class WorkerBridge {
   private lastStoppedTask: string | null = null;
   private nextTask = 1;
   private stopping = false;
-  /** Aborted whenever the active task is cleared, replaced, cancelled or shutdown. */
-  private screenAbort: AbortController | null = null;
   private exited: Promise<void> = Promise.resolve();
   private pendingShutdown: Promise<void> | null = null;
+  /** Aborts the active task's screen read or click; replaced per task. */
+  private screenAbort: { taskId: string; controller: AbortController } | null = null;
   /** Messages dropped in the current session because they failed validation or were stale. */
   readonly dropped = { malformed: 0, invalid: 0, stale: 0 };
 
@@ -198,16 +269,22 @@ export class WorkerBridge {
   start(): void {
     if (this.child) return;
     this.stopping = false;
+    this.abortScreen();
     this.active = null;
     this.finished = null;
     this.lastStoppedTask = null;
-    this.abortScreenTask();
     Object.assign(this.dropped, { malformed: 0, invalid: 0, stale: 0 });
     this.setState("starting");
     const spawn = this.options.spawn ?? nodeSpawn;
+    const env = typeof this.options.env === "function" ? this.options.env() : this.options.env;
+    // The key may be replaced or removed in Settings while this worker is still running.
+    // Keep its exact spawn-time values for diagnostics (including late stderr).
+    const secrets = workerApiKeys(env ?? process.env);
+    this.workerSecrets = secrets;
+    const logWorker = (line: string) => this.options.events.log?.(redactSecrets(line, secrets));
     const child = spawn(this.options.command, this.options.args, {
       cwd: this.options.cwd,
-      env: this.options.env,
+      env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -218,12 +295,12 @@ export class WorkerBridge {
     createInterface({ input: child.stdout! }).on("line", (line) => {
       if (this.child === child) this.onLine(line);
     });
-    createInterface({ input: child.stderr! }).on("line", (line) => this.log(`worker: ${line}`));
+    createInterface({ input: child.stderr! }).on("line", (line) => logWorker(`worker: ${line}`));
     child.stdin!.on("error", () => {
       // The worker is gone; the close handler reports it.
     });
     child.once("error", (err) => {
-      this.log(`worker could not start: ${err.message}`);
+      logWorker(`worker could not start: ${err.message}`);
       this.fail(
         "session_failed",
         "The worker could not start. Check the Python setup, then start a new session.",
@@ -232,6 +309,7 @@ export class WorkerBridge {
     child.once("close", (code, signal) => {
       if (this.child !== child) return; // Shutdown gave up on it; a newer session may be running.
       this.child = null;
+      this.workerSecrets = [];
       if (this.stopping) {
         // Expected exit (shutdown, or fail() ending the worker). A failed session
         // stays in "error" until the user starts again; otherwise go idle.
@@ -255,13 +333,13 @@ export class WorkerBridge {
     if (this.stopping) return null; // Shutdown has started; the worker will not read it.
     // A new request silences the active or just-completed task's speech at once.
     this.options.events.flush?.();
+    this.abortScreen();
     if (this.active) this.write("cancel", this.active, { reason: "superseded" });
     // A new request also silences the last completed task's speech that is still arriving.
     this.finished = null;
     this.lastStoppedTask = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
-    this.beginScreenTask();
     this.setState("working");
     const tsMs = this.now();
     if (this.write("request", taskId, { input: { kind: "text", text: trimmed } })) {
@@ -303,13 +381,14 @@ export class WorkerBridge {
     // and cancels it in the worker so its live stream cannot carry into the next task.
     const taskId = this.active ?? this.finished;
     const wasActive = this.active !== null;
-    this.abortScreenTask();
     this.finished = null;
     if (taskId) {
       this.lastStoppedTask = taskId;
       this.recordTiming({ domain: "desktop", tsMs: this.now(), stage: "stop_detected", taskId });
     }
     this.options.events.flush?.();
+    this.options.events.clearDrawing?.();
+    this.abortScreen();
     if (!taskId) return;
     if (wasActive) {
       this.active = null;
@@ -349,10 +428,10 @@ export class WorkerBridge {
       return;
     }
     this.stopping = true;
+    this.abortScreen();
     this.active = null;
     this.finished = null;
     this.lastStoppedTask = null;
-    this.abortScreenTask();
     this.options.events.ending?.();
     this.options.events.flush?.();
     this.write("shutdown", null, {});
@@ -371,7 +450,10 @@ export class WorkerBridge {
         // Never let quitting hang on a worker that survives the first kill.
         this.log("worker survived the kill; force-killing it");
         child.kill("SIGKILL");
-        if (this.child === child) this.child = null;
+        if (this.child === child) {
+          this.child = null;
+          this.workerSecrets = [];
+        }
       }
     }
     // Only end this worker's session; never reset a session that replaced it.
@@ -433,6 +515,7 @@ export class WorkerBridge {
         }
         if (media) this.options.events.media?.(media);
         this.setState("listening");
+        this.sendMemoryContext();
         return;
       }
       case "cancel_ack":
@@ -443,8 +526,16 @@ export class WorkerBridge {
         return this.onMediaStatus(p);
       case "timing":
         return this.onTiming(msg.task_id, p);
+      case "usage":
+        this.options.events.usage?.({
+          inputTokens: p.input_tokens as number,
+          outputTokens: p.output_tokens as number,
+        });
+        return;
       case "error":
         return this.onError(msg);
+      case "memory_recap":
+        return this.onMemoryRecap(msg);
     }
     if (msg.task_id === null || msg.task_id !== this.active)
       return this.drop(msg, "not the active task");
@@ -463,20 +554,35 @@ export class WorkerBridge {
         return;
       case "diagram_proposal":
         return this.onDiagram(taskId, p);
-      case "read_screen":
-      case "show_annotation":
+      case "draw_on_screen":
+        return this.onDraw(taskId, p);
       case "clear_annotations":
+        if (this.options.events.clearDrawing) {
+          this.options.events.clearDrawing();
+          this.write("tool_result", taskId, { call_id: p.call_id as string, ok: true });
+          return;
+        }
+        return this.onScreenRequest(taskId, msg.type, p);
+      case "read_screen":
+        return this.onReadScreen(taskId, p);
+      case "click_element":
+        return this.onClick(taskId, p);
+      case "show_annotation":
+        return this.onScreenRequest(taskId, msg.type, p);
+      case "recall_memory":
+        return this.onRecallMemory(taskId, p);
       case "open_app":
       case "edit_file":
-        void this.onScreenRequest(taskId, msg.type, p);
+        void this.onAction(taskId, msg.type, p);
         return;
       case "interrupted":
         this.options.events.flush?.();
         return;
       case "complete":
+        // A finished task may not leave a click running behind it.
+        this.abortScreen();
         this.finished = taskId;
         this.active = null;
-        this.abortScreenTask();
         this.setState("listening");
         this.options.events.completed?.();
         return;
@@ -509,38 +615,126 @@ export class WorkerBridge {
     this.options.events.diagram?.({ taskId, basedOnFrameId, diagram });
   }
 
-  private screenRefusal(type: string): ScreenToolResult {
-    const what =
-      type === "read_screen"
-        ? "Reading the screen's controls"
-        : type === "show_annotation" || type === "clear_annotations"
-          ? "Pointing on screen"
-          : type === "open_app"
-            ? "Opening an app"
-            : "Editing a file";
+  private actionRefusal(type: string): ScreenToolResult {
+    const what = type === "open_app" ? "Opening an app" : "Editing a file";
     return { ok: false, detail: `${what} is not available yet in this version of BitBot.` };
   }
 
+  private onDraw(taskId: string, p: Record<string, unknown>): void {
+    const callId = p.call_id as string;
+    const draw = this.options.events.draw;
+    const result = draw
+      ? draw({
+          taskId,
+          callId,
+          basedOnFrameId: p.based_on_frame_id as string,
+          mode: p.mode as "replace" | "add",
+          shapes: p.shapes as unknown[],
+        })
+      : { ok: false, detail: "Drawing on the screen is not available in this version of BitBot." };
+    this.write("tool_result", taskId, { call_id: callId, ok: result.ok, detail: result.detail });
+  }
+
+  private screenSignal(taskId: string): AbortSignal {
+    if (this.screenAbort?.taskId !== taskId)
+      this.screenAbort = { taskId, controller: new AbortController() };
+    return this.screenAbort.controller.signal;
+  }
+
+  /** Stop, a new task or the end of the session: nothing read earlier may be clicked. */
+  private abortScreen(): void {
+    this.screenAbort?.controller.abort();
+    this.screenAbort = null;
+    this.options.screen?.cancel();
+  }
+
+  private answerScreen(taskId: string, payload: Record<string, unknown>): void {
+    if (this.stopping || taskId !== this.active) return;
+    this.write("tool_result", taskId, payload);
+  }
+
+  private onReadScreen(taskId: string, p: Record<string, unknown>): void {
+    const screen = this.options.screen;
+    if (!screen) return this.onScreenRequest(taskId, "read_screen", p);
+    const callId = p.call_id as string;
+    void screen.read(taskId, this.screenSignal(taskId)).then(
+      (r) =>
+        this.answerScreen(taskId, {
+          call_id: callId,
+          ok: r.ok,
+          detail: r.detail,
+          ...(r.ok && r.snapshot_id ? { snapshot_id: r.snapshot_id } : {}),
+        }),
+      () =>
+        this.answerScreen(taskId, {
+          call_id: callId,
+          ok: false,
+          detail: "The window in front could not be read.",
+        }),
+    );
+  }
+
+  private onClick(taskId: string, p: Record<string, unknown>): void {
+    const callId = p.call_id as string;
+    const screen = this.options.screen;
+    if (!screen) {
+      this.write("tool_result", taskId, {
+        call_id: callId,
+        ok: false,
+        outcome: "blocked",
+        detail: "Clicking is not available yet in this version of BitBot.",
+      });
+      return;
+    }
+    void screen.click(taskId, p as unknown as ClickProposal, this.screenSignal(taskId)).then(
+      (r) =>
+        this.answerScreen(taskId, {
+          call_id: callId,
+          ok: r.ok,
+          outcome: r.outcome,
+          detail: r.detail,
+        }),
+      () =>
+        this.answerScreen(taskId, {
+          call_id: callId,
+          ok: false,
+          outcome: "failed",
+          detail: "The click could not be completed.",
+        }),
+    );
+  }
+
   /**
-   * The model asked to read the screen's UI Automation tree or to point at a
-   * control. Main owns both. With no handler injected, refuse fail-closed
-   * with a reason the model can say out loud; with one, await it under the
-   * active task's abort signal and write its result back — unless the task
-   * was stopped, replaced or completed while the handler was running.
+   * Reading the screen without ScreenActions, or pointing at a control: not
+   * available yet, so refuse with a reason the model can say out loud.
    */
-  private async onScreenRequest(
-    taskId: string,
-    type: string,
-    p: Record<string, unknown>,
-  ): Promise<void> {
+  private onScreenRequest(taskId: string, type: string, p: Record<string, unknown>): void {
+    const what = type === "read_screen" ? "Reading the screen's controls" : "Pointing on screen";
+    this.write("tool_result", taskId, {
+      call_id: p.call_id as string,
+      ok: false,
+      detail: `${what} is not available yet in this version of BitBot.`,
+    });
+  }
+
+  /**
+   * The model proposed opening an app or editing a file. Main decides. With no
+   * handler injected, refuse fail-closed; with one, await it under the task's
+   * screen signal, which Stop, a new task, completion and shutdown abort, and
+   * write its result back only if the task is still the active one.
+   */
+  private async onAction(taskId: string, type: string, p: Record<string, unknown>): Promise<void> {
     const callId = p.call_id as string;
     const handler = this.options.screenTools;
     if (!handler) {
-      const refusal = this.screenRefusal(type);
-      this.write("tool_result", taskId, { call_id: callId, ok: false, detail: refusal.detail });
+      this.write("tool_result", taskId, {
+        call_id: callId,
+        ok: false,
+        detail: this.actionRefusal(type).detail,
+      });
       return;
     }
-    const signal = this.screenSignal();
+    const signal = this.screenSignal(taskId);
     let result: ScreenToolResult;
     try {
       result = await handler({
@@ -548,31 +742,87 @@ export class WorkerBridge {
         type: type as ScreenToolRequest["type"],
         payload: p,
         signal,
-        isCurrentTask: () => this.active === taskId,
+        isCurrentTask: () => this.active === taskId && !signal.aborted,
       });
     } catch {
-      result = this.screenRefusal(type);
+      result = this.actionRefusal(type);
     }
     // Stopped, superseded, completed or shut down while awaiting: write nothing.
-    if (this.active !== taskId || signal.aborted) return;
-    if (
-      !result ||
-      typeof result.ok !== "boolean" ||
-      typeof result.detail !== "string" ||
-      (result.snapshotId !== undefined &&
-        (typeof result.snapshotId !== "string" || result.snapshotId === ""))
-    ) {
-      result = this.screenRefusal(type);
+    if (this.stopping || this.active !== taskId || signal.aborted) return;
+    if (!result || typeof result.ok !== "boolean" || typeof result.detail !== "string") {
+      result = this.actionRefusal(type);
     }
-    const payload: Record<string, unknown> = {
-      call_id: callId,
-      ok: result.ok,
-      detail: result.detail,
-    };
-    if (typeof result.snapshotId === "string" && result.snapshotId !== "") {
-      payload.snapshot_id = result.snapshotId;
+    this.write("tool_result", taskId, { call_id: callId, ok: result.ok, detail: result.detail });
+  }
+
+  /**
+   * The model asked main to search saved memories. Answer with tool_result;
+   * the answer is dropped if the task was stopped or replaced meanwhile.
+   */
+  private onRecallMemory(taskId: string, p: Record<string, unknown>): void {
+    const callId = p.call_id as string;
+    const memory = this.options.memory;
+    if (!memory) {
+      this.write("tool_result", taskId, {
+        call_id: callId,
+        ok: false,
+        detail: "Memory is turned off, so nothing is saved or recalled.",
+      });
+      return;
     }
-    this.write("tool_result", taskId, payload);
+    void memory.recall(p.query as string).then(
+      (result) => this.answerRecall(taskId, callId, result),
+      () =>
+        this.answerRecall(taskId, callId, {
+          ok: false,
+          detail: "Memory could not be searched right now.",
+        }),
+    );
+  }
+
+  private answerRecall(
+    taskId: string,
+    callId: string,
+    result: { ok: boolean; detail: string },
+  ): void {
+    if (this.stopping || taskId !== this.active) return;
+    this.write("tool_result", taskId, { call_id: callId, ok: result.ok, detail: result.detail });
+  }
+
+  /**
+   * The worker proposes a memory for a task. A finished task still counts
+   * (its recap follows its complete message) until Stop or the next request.
+   * Main's memory service decides whether anything is saved.
+   */
+  private onMemoryRecap(msg: Message): void {
+    if (msg.task_id === null || (msg.task_id !== this.active && msg.task_id !== this.finished))
+      return this.drop(msg, "memory_recap for a task that is not current");
+    const memory = this.options.memory;
+    if (!memory) return;
+    const payload: { summary?: string; preferences?: string[] } = {};
+    if (typeof msg.payload.summary === "string") payload.summary = msg.payload.summary;
+    if (Array.isArray(msg.payload.preferences))
+      payload.preferences = msg.payload.preferences as string[];
+    memory.saveRecap(payload).catch(() => this.log("memory: could not save a recap"));
+  }
+
+  /**
+   * Tell the worker whether memory is on and which saved memories to show the
+   * model. Sent once the session is ready, and again when the user changes
+   * the setting during a session.
+   */
+  sendMemoryContext(): boolean {
+    if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
+      return false;
+    const context = this.options.memory?.context() ?? { enabled: false, items: [] };
+    return this.write("memory_context", null, { enabled: context.enabled, items: context.items });
+  }
+
+  /** The user chose Forget everything: the worker drops its short-term memory too. */
+  sendMemoryForget(): boolean {
+    if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
+      return false;
+    return this.write("memory_forget", null, {});
   }
 
   private onVoiceTurn(msg: Message): void {
@@ -585,12 +835,12 @@ export class WorkerBridge {
     if (reason === "speech" && this.stateValue !== "listening")
       return this.drop(msg, "speech voice_turn while working");
     this.options.events.flush?.();
+    this.abortScreen();
     if (this.active) this.write("cancel", this.active, { reason: "superseded" });
     this.finished = null;
     this.lastStoppedTask = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
-    this.beginScreenTask();
     this.setState("working");
     const tsMs = this.now();
     if (this.write("request", taskId, { input: { kind: "voice", turn_seq: turnSeq } })) {
@@ -641,7 +891,9 @@ export class WorkerBridge {
       this.log("worker reported session_failed");
       this.fail(
         "session_failed",
-        "The live session could not run. Start a new session to try again.",
+        `The live session could not run. Start a new session to try again.${
+          this.options.failureHint ? ` ${this.options.failureHint}` : ""
+        }`,
       );
       return;
     }
@@ -654,11 +906,12 @@ export class WorkerBridge {
   }
 
   private fail(code: BridgeError["code"], message: string): void {
-    this.abortScreenTask();
+    this.abortScreen();
     this.active = null;
     this.finished = null;
     this.lastStoppedTask = null;
     this.options.events.flush?.();
+    this.options.events.clearDrawing?.();
     this.setState("error");
     this.options.events.error?.({ code, message, recoverable: true });
     const child = this.child;
@@ -700,24 +953,6 @@ export class WorkerBridge {
     return true;
   }
 
-  /** Start a fresh screen signal for a new active task, aborting the old task's. */
-  private beginScreenTask(): void {
-    this.screenAbort?.abort();
-    this.screenAbort = new AbortController();
-  }
-
-  private abortScreenTask(): void {
-    this.screenAbort?.abort();
-    this.screenAbort = null;
-  }
-
-  private screenSignal(): AbortSignal {
-    if (!this.screenAbort || this.screenAbort.signal.aborted) {
-      this.screenAbort = new AbortController();
-    }
-    return this.screenAbort.signal;
-  }
-
   private setState(state: BridgeState): void {
     if (state === this.stateValue) return;
     this.stateValue = state;
@@ -733,7 +968,7 @@ export class WorkerBridge {
   }
 
   private log(line: string): void {
-    this.options.events.log?.(line);
+    this.options.events.log?.(redactSecrets(line, this.workerSecrets));
   }
 }
 

@@ -1,39 +1,32 @@
 /**
- * Main-side screen tools (#31): answers the model's read_screen request from
- * the read-only UI Automation reader and points at resolved controls with
- * the overlay (#30), both gated on this session's screen consent.
+ * Main-side write actions (#31): answers the worker's `open_app` and
+ * `edit_file` proposals under this session's separate actions consent.
+ * Reading the screen and pointing stay with ScreenActions and the pointer
+ * overlay; this class never touches the UI Automation reader.
  *
- * Main is the authority: the gate is checked here, before the reader is
- * touched, and every failure is a fixed speakable refusal — never a snapshot
- * the user did not consent to share.
+ * Main is the authority: every check runs here, and every failure is a fixed
+ * speakable refusal.
  */
 
-import type { OverlayLike } from "./overlay";
 import type { TimingLog } from "./timing-log";
-import { MAX_CONTROLS, type UiaReader } from "./ui-automation";
 import type { AppLauncherLike } from "./app-launcher";
 import type { FileEditor } from "./file-editor";
 
 export interface ScreenToolResult {
   ok: boolean;
   detail: string;
-  snapshotId?: string;
 }
 
-const NOT_AVAILABLE =
-  "Reading the screen's controls is not available yet in this version of BitBot.";
-const COULD_NOT_READ = "BitBot could not read the controls on screen right now.";
-const NOT_ALLOWED = "BitBot is not allowed to point at the screen right now.";
-const COULD_NOT_POINT = "BitBot could not point at that control.";
-const STALE = "That control is no longer there, so nothing is being pointed at.";
 const ACTIONS_NOT_ALLOWED = "BitBot is not allowed to open apps in this session.";
 const APP_NOT_FOUND = (name: string) => `I don't have an app called "${name}" in my allowlist.`;
 const APP_AMBIGUOUS = (name: string) =>
   `More than one app matches "${name}", so I won't open either.`;
 const OPEN_CAP = "BitBot has reached its session limit for opening apps.";
+const OPEN_STOPPED = "That request was stopped, so no app was opened.";
+const OPEN_NOT_STARTED =
+  "BitBot could not open that app: it may have reached its session limit for opening apps.";
 const OPEN_VERIFIED = (name: string) => `opened ${name} and verified it is in front`;
 const OPEN_UNVERIFIED = (name: string) => `opened ${name} but could not verify it is in front`;
-const MAX_LABEL = 80;
 const OPEN_APP_CAP = 10;
 const EDIT_NOT_ALLOWED = "BitBot is not allowed to edit files in this session.";
 const EDIT_NO_EDITOR = "BitBot cannot edit files in this session.";
@@ -47,9 +40,6 @@ export class ScreenTools {
 
   constructor(
     private readonly deps: {
-      reader: UiaReader;
-      canRead: () => boolean;
-      overlay?: OverlayLike;
       timing?: Pick<TimingLog, "record">;
       now?: () => number;
       canActions?: () => boolean;
@@ -57,110 +47,6 @@ export class ScreenTools {
       editor?: FileEditor;
     },
   ) {}
-
-  /**
-   * Capture the foreground window's controls under the consent/pause gate.
-   * On success `detail` is the JSON encoding the worker forwards unchanged:
-   * `{"elements":[{"ref","name","type","bounds"}...],"truncated":boolean}`,
-   * and `snapshotId` names the snapshot those refs belong to.
-   */
-  async readScreen(signal?: AbortSignal): Promise<ScreenToolResult> {
-    if (!this.deps.canRead()) return { ok: false, detail: NOT_AVAILABLE };
-    let snapshot;
-    try {
-      snapshot = await this.deps.reader.capture(signal);
-    } catch {
-      return { ok: false, detail: COULD_NOT_READ };
-    }
-    if (!snapshot) return { ok: false, detail: COULD_NOT_READ };
-    // Consent or pause may have flipped while the host was reading.
-    if (!this.deps.canRead()) {
-      this.deps.reader.invalidate();
-      return { ok: false, detail: NOT_AVAILABLE };
-    }
-    const elements = snapshot.elements.map((e) => ({
-      ref: e.ref,
-      name: e.name,
-      type: e.type,
-      bounds: { ...e.bounds },
-    }));
-    return {
-      ok: true,
-      detail: JSON.stringify({ elements, truncated: elements.length >= MAX_CONTROLS }),
-      snapshotId: snapshot.id,
-    };
-  }
-
-  /**
-   * Point at one control from a live snapshot. The ref is re-resolved
-   * against the current window first — a stale snapshot, a changed window
-   * or a same-named replacement control all refuse, show nothing, and drop
-   * the snapshot. Ref shape and label length are re-checked here even
-   * though the worker enforces its own limits.
-   */
-  async showAnnotation(
-    snapshotId: string,
-    ref: string,
-    label: string,
-    signal?: AbortSignal,
-  ): Promise<ScreenToolResult> {
-    const overlay = this.deps.overlay;
-    const trimmed = typeof label === "string" ? label.trim() : "";
-    if (
-      !overlay ||
-      typeof snapshotId !== "string" ||
-      snapshotId === "" ||
-      typeof ref !== "string" ||
-      !/^e\d+$/.test(ref) ||
-      trimmed.length < 1 ||
-      trimmed.length > MAX_LABEL
-    ) {
-      return { ok: false, detail: COULD_NOT_POINT };
-    }
-    if (!this.deps.canRead()) return { ok: false, detail: NOT_ALLOWED };
-    let element;
-    try {
-      element = await this.deps.reader.resolve(snapshotId, ref, signal);
-    } catch {
-      element = null;
-    }
-    if (!element || signal?.aborted) {
-      this.deps.reader.invalidate();
-      overlay.clear();
-      return { ok: false, detail: STALE };
-    }
-    // Consent or pause may have flipped while the host was re-reading.
-    if (!this.deps.canRead()) {
-      this.deps.reader.invalidate();
-      overlay.clear();
-      return { ok: false, detail: NOT_ALLOWED };
-    }
-    try {
-      overlay.show({ ...element.bounds }, trimmed);
-    } catch {
-      return { ok: false, detail: COULD_NOT_POINT };
-    }
-    try {
-      this.deps.timing?.record({
-        domain: "desktop",
-        tsMs: this.deps.now ? this.deps.now() : performance.now(),
-        stage: "overlay_display",
-      });
-    } catch {
-      // Timing must never fail an action.
-    }
-    return { ok: true, detail: "A ring is being shown on that control." };
-  }
-
-  /** Remove every ring and label. Always ok, even when nothing is shown. */
-  clearAnnotations(): ScreenToolResult {
-    try {
-      this.deps.overlay?.clear();
-    } catch {
-      // Always ok: a failing overlay clear must not refuse.
-    }
-    return { ok: true, detail: "Annotations removed." };
-  }
 
   /**
    * Open an allowlisted app by name under the actions consent. The name is
@@ -171,8 +57,16 @@ export class ScreenTools {
    * retries into duplicate launches. Unknown, ambiguous and over-cap names
    * are refused with a speakable detail.
    */
-  async openApp(appName: string): Promise<ScreenToolResult> {
+  async openApp(
+    appName: string,
+    isCurrentTask: () => boolean = () => true,
+    signal?: AbortSignal,
+  ): Promise<ScreenToolResult> {
+    // Checked on entry and again right before the launch: Stop, a new task or
+    // a revoked grant while the name resolves opens nothing.
+    const allowed = () => !!this.deps.canActions?.() && isCurrentTask() && !signal?.aborted;
     if (!this.deps.canActions?.()) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
+    if (!allowed()) return { ok: false, detail: OPEN_STOPPED };
     if (this.busy) return { ok: false, detail: EDIT_BUSY };
     const launcher = this.deps.launcher;
     if (!launcher) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
@@ -184,7 +78,9 @@ export class ScreenTools {
         return { ok: false, detail: APP_AMBIGUOUS(appName) };
       }
       if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
-      const { verified } = await launcher.launch(resolution.app);
+      if (!allowed()) return { ok: false, detail: OPEN_STOPPED };
+      const { launched, verified } = await launcher.launch(resolution.app);
+      if (!launched) return { ok: false, detail: OPEN_NOT_STARTED };
       this.launchCount++;
       try {
         this.deps.timing?.record({
@@ -212,6 +108,7 @@ export class ScreenTools {
     relPath: string,
     content: string,
     isCurrentTask: () => boolean,
+    signal?: AbortSignal,
   ): Promise<ScreenToolResult> {
     if (!this.deps.canActions?.()) return { ok: false, detail: EDIT_NOT_ALLOWED };
     const editor = this.deps.editor;
@@ -219,7 +116,7 @@ export class ScreenTools {
     if (this.busy) return { ok: false, detail: EDIT_BUSY };
     this.busy = true;
     try {
-      return await editor.editFile(relPath, content, isCurrentTask);
+      return await editor.editFile(relPath, content, isCurrentTask, signal);
     } finally {
       this.busy = false;
     }
@@ -228,15 +125,6 @@ export class ScreenTools {
   /** Reset the per-session action launch budget; main calls this when a session begins. */
   resetLaunchCount(): void {
     this.launchCount = 0;
-  }
-
-  /**
-   * Drop the live snapshot and any ring; refs from it must never be
-   * honoured again. Main calls this on Stop, new task, completion, pause
-   * and session end.
-   */
-  invalidate(): void {
-    this.deps.reader.invalidate();
-    this.deps.overlay?.clear();
+    this.deps.launcher?.resetCount?.();
   }
 }

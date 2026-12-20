@@ -6,9 +6,11 @@ import asyncio
 import unittest
 
 from bitbot_worker import protocol
+from bitbot_worker import worker as worker_module
+from bitbot_worker.diagram import diagram_problems
 from bitbot_worker.fake_live import FakeLiveSession
 from bitbot_worker.live import LiveEvent
-from bitbot_worker.worker import _BadArguments, _TOOLS, Worker
+from bitbot_worker.worker import _TOOLS, Worker, _BadArguments
 
 from .helpers import FIXTURES, VALIDATOR, Harness, request
 
@@ -27,6 +29,59 @@ FRAME = protocol.make(
         ],
     },
 )
+
+
+class DrawOnScreenArgumentTests(unittest.TestCase):
+    GOOD = {
+        "mode": "add",
+        "shapes": [
+            {"kind": "box", "at": [10, 20], "size": [30, 40], "label": "Here"},
+            {"kind": "arrow", "from": [0, 0], "to": [1000, 1000], "color": "red"},
+            {"kind": "stroke", "points": [[1, 2], [3, 4]]},
+            {"kind": "text", "at": [5, 5], "text": "Step 1"},
+        ],
+    }
+
+    def check(self, args):
+        return worker_module._draw_on_screen(args, "f-1")
+
+    def test_good_shapes_pass_through_with_the_frame(self):
+        self.assertEqual(
+            self.check(self.GOOD),
+            {"based_on_frame_id": "f-1", "mode": "add", "shapes": self.GOOD["shapes"]},
+        )
+
+    def test_every_bad_shape_is_refused(self):
+        bad = [
+            {"kind": "spiral"},
+            {"kind": "box", "at": [1, 1], "size": [0, 5]},
+            {"kind": "box", "at": [1, 1001], "size": [5, 5]},
+            {"kind": "box", "at": [True, 1], "size": [5, 5]},
+            {"kind": "box", "at": [1, 1], "size": [5, 5], "color": "#f00"},
+            {"kind": "box", "at": [1, 1], "size": [5, 5], "label": "x" * 61},
+            {"kind": "box", "at": [1, 1], "size": [5, 5], "extra": 1},
+            {"kind": "stroke", "points": [[1, 1]]},
+            {"kind": "stroke", "points": [[1, 1]] * 65},
+            {"kind": "text", "at": [1, 1], "text": ""},
+            {"kind": "arrow", "from": [1, 1]},
+            "box",
+        ]
+        for shape in bad:
+            with self.assertRaises(worker_module._BadArguments, msg=str(shape)):
+                self.check({"mode": "replace", "shapes": [shape]})
+
+    def test_empty_too_many_or_unframed_requests_are_refused(self):
+        one = self.GOOD["shapes"][0]
+        for args in (
+            {"mode": "replace", "shapes": []},
+            {"mode": "replace", "shapes": [one] * 25},
+            {"mode": "append", "shapes": [one]},
+            {"mode": "replace"},
+        ):
+            with self.assertRaises(worker_module._BadArguments):
+                self.check(args)
+        with self.assertRaises(worker_module._BadArguments):
+            worker_module._draw_on_screen({"mode": "replace", "shapes": [one]}, None)
 
 
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -56,6 +111,41 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.wait_for(lambda m: m["type"] == "complete")
         self.assertEqual(len(h.of("t-en", "diagram_proposal")), 1)
         self.assertIsNone(h.of("t-en", "diagram_proposal")[0]["payload"]["based_on_frame_id"])
+
+    async def _diagram_for(self, task_id: str, text: str):
+        async with Harness() as h:
+            await h.send(request(task_id, text))
+            await h.wait_for(lambda m: m["type"] == "complete")
+        self.assert_all_valid(h)
+        self.assertEqual(h.of(task_id, "error"), [])
+        proposals = h.of(task_id, "diagram_proposal")
+        self.assertEqual(len(proposals), 1)
+        diagram = proposals[0]["payload"]["diagram"]
+        self.assertEqual(diagram_problems(diagram), [])
+        return diagram
+
+    async def test_hinglish_login_flow_keeps_ids_and_edge_label(self):
+        diagram = await self._diagram_for("t-login", "Login se dashboard tak ka flow banao")
+        self.assertEqual([n["id"] for n in diagram["nodes"]], ["login", "auth", "dashboard"])
+        self.assertEqual(
+            [(e["from"], e["to"]) for e in diagram["edges"]],
+            [("login", "auth"), ("auth", "dashboard")],
+        )
+        self.assertEqual(diagram["edges"][0]["label"], "credentials")
+
+    async def test_english_pull_request_flow_has_labelled_edges(self):
+        diagram = await self._diagram_for("t-pr", "Draw how a pull request gets merged")
+        self.assertEqual([n["label"] for n in diagram["nodes"]][-1], "Merge")
+        self.assertEqual([e.get("label") for e in diagram["edges"]], ["push", None, "approved"])
+
+    async def test_six_node_diagram_is_accepted(self):
+        diagram = await self._diagram_for("t-six", "Show the release pipeline")
+        self.assertEqual(len(diagram["nodes"]), 6)
+        self.assertEqual(len(diagram["edges"]), 5)
+
+    async def test_edge_label_in_hindi_survives_unchanged(self):
+        diagram = await self._diagram_for("t-hi", "Draw it with a hindi label on the arrows")
+        self.assertEqual([e["label"] for e in diagram["edges"]], ["अनुरोध भेजो", "जवाब मिला"])
 
     async def test_voice_request_has_no_typed_transcript(self):
         async with Harness() as h:
@@ -199,9 +289,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-1")
 
             await h.send(request("t-2", "edit notes.txt"))
-            edited = await h.wait_for(
-                lambda m: m["type"] == "edit_file" and m["task_id"] == "t-2"
-            )
+            edited = await h.wait_for(lambda m: m["type"] == "edit_file" and m["task_id"] == "t-2")
             self.assertEqual(
                 edited["payload"],
                 {"call_id": "call-edit", "path": "notes.txt", "content": "line one\nline two\n"},
@@ -601,6 +689,32 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         arrived = [m for m in h.of(None, "timing") if m["payload"]["stage"] == "frame_arrived"]
         self.assertEqual([m["payload"]["frame_id"] for m in arrived], ["f-1", "f-2"])
         self.assert_all_valid(h)
+
+    async def test_usage_events_become_session_level_usage_messages(self):
+        async with Harness() as h:
+            await h.session.emit_event(LiveEvent(0, "usage", input_tokens=120, output_tokens=40))
+            await h.session.emit_event(LiveEvent(0, "usage", input_tokens=0, output_tokens=5))
+            await h.wait_for(lambda m: m["type"] == "usage" and m["payload"]["output_tokens"] == 5)
+        usage = h.of(None, "usage")
+        self.assertEqual(
+            [u["payload"] for u in usage],
+            [
+                {"input_tokens": 120, "output_tokens": 40},
+                {"input_tokens": 0, "output_tokens": 5},
+            ],
+        )
+        self.assert_all_valid(h)
+
+    async def test_negative_usage_counts_are_dropped(self):
+        async with Harness() as h:
+            await h.session.emit_event(LiveEvent(0, "usage", input_tokens=-1, output_tokens=3))
+            await h.session.emit_event(LiveEvent(0, "usage", input_tokens=1, output_tokens=2))
+            await h.wait_for(lambda m: m["type"] == "usage")
+        self.assertEqual(
+            [u["payload"] for u in h.of(None, "usage")],
+            [{"input_tokens": 1, "output_tokens": 2}],
+        )
+        self.assertEqual(h.worker.dropped_events, 1)
 
     async def test_media_status_and_timing_events_validate_against_schema(self):
         async with Harness() as h:

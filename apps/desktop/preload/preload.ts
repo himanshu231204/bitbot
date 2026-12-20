@@ -8,13 +8,17 @@
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
+  ApiKeyStatus,
   AppInfo,
   BitBotApi,
   BridgeState,
+  CostStatus,
   MediaNotice,
+  MemoryStatus,
   MicFailure,
   MicStatus,
   ScreenStatus,
+  SetApiKeyResult,
   SpeechAudioEvent,
   Unsubscribe,
 } from "../shared/ipc";
@@ -26,16 +30,24 @@ const STOP_TASK = "bitbot:stop-task";
 const SEND_TEXT = "bitbot:send-text";
 const SESSION_STATE = "bitbot:session-state";
 const SCREEN_STATUS = "bitbot:screen-status";
+const COST_STATUS = "bitbot:cost-status";
 const SET_SCREEN_PAUSED = "bitbot:set-screen-paused";
 const PLAYBACK_FLUSHED = "bitbot:playback-flushed";
 const MIC_STATUS = "bitbot:mic-status";
 const SET_MUTED = "bitbot:set-muted";
 const MIC_AUDIO = "bitbot:mic-audio";
 const MIC_FAILED = "bitbot:mic-failed";
+const MEMORY_STATUS = "bitbot:memory-status";
+const SET_MEMORY_ENABLED = "bitbot:set-memory-enabled";
+const FORGET_MEMORY = "bitbot:forget-memory";
+const API_KEY_STATUS = "bitbot:api-key-status";
+const SET_API_KEY = "bitbot:set-api-key";
+const REMOVE_API_KEY = "bitbot:remove-api-key";
 
 const STATE = "bitbot:state";
 const SCREEN = "bitbot:screen";
 const MEDIA_NOTICE = "bitbot:media-notice";
+const COST = "bitbot:cost";
 const TRANSCRIPT = "bitbot:transcript";
 const SPEECH = "bitbot:speech";
 const DIAGRAM = "bitbot:diagram";
@@ -58,6 +70,9 @@ const api: BitBotApi = {
   screenStatus: () => ipcRenderer.invoke(SCREEN_STATUS) as Promise<ScreenStatus>,
   setScreenPaused: (paused) => ipcRenderer.invoke(SET_SCREEN_PAUSED, paused) as Promise<void>,
   playbackFlushed: () => ipcRenderer.send(PLAYBACK_FLUSHED),
+  apiKeyStatus: () => ipcRenderer.invoke(API_KEY_STATUS) as Promise<ApiKeyStatus>,
+  setApiKey: (key) => ipcRenderer.invoke(SET_API_KEY, key) as Promise<SetApiKeyResult>,
+  removeApiKey: () => ipcRenderer.invoke(REMOVE_API_KEY) as Promise<void>,
   startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,
@@ -66,10 +81,16 @@ const api: BitBotApi = {
   setMuted: (muted) => ipcRenderer.invoke(SET_MUTED, muted) as Promise<void>,
   sendMicAudio: (chunk: ArrayBuffer) => ipcRenderer.send(MIC_AUDIO, chunk),
   micFailed: (reason: MicFailure) => ipcRenderer.invoke(MIC_FAILED, reason) as Promise<void>,
+  memoryStatus: () => ipcRenderer.invoke(MEMORY_STATUS) as Promise<MemoryStatus>,
+  setMemoryEnabled: (enabled) =>
+    ipcRenderer.invoke(SET_MEMORY_ENABLED, enabled) as Promise<MemoryStatus>,
+  forgetMemory: () => ipcRenderer.invoke(FORGET_MEMORY) as Promise<MemoryStatus>,
   onMicStatus: (cb) => on(MIC, cb),
   onState: (cb) => on(STATE, cb),
   onScreenStatus: (cb) => on<ScreenStatus>(SCREEN, cb),
   onMediaNotice: (cb) => on<MediaNotice>(MEDIA_NOTICE, cb),
+  costStatus: () => ipcRenderer.invoke(COST_STATUS) as Promise<CostStatus | null>,
+  onCost: (cb) => on<CostStatus>(COST, cb),
   onTranscript: (cb) => on(TRANSCRIPT, cb),
   onSpeech: (cb) => on(SPEECH, cb),
   onSpeechAudio: (cb) => on<SpeechAudioEvent>(SPEECH_AUDIO, cb),
