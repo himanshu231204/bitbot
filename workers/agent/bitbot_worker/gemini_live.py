@@ -135,7 +135,13 @@ such as "Notepad"; Electron main decides whether to launch it. When the user
 asks to change a file in the shared folder, call edit_file with the relative
 path and the full new contents, and say what you are about to change before
 calling, since edits need the user's confirmation.
-You cannot click or type yet.
+When the user asks to click a control on screen, call read_screen first to get
+the controls of the window in front, then call click_element with that
+snapshot_id, the control's ref (such as e12), and expect_name: the exact name
+of a control that should newly appear after the click. Electron main checks the
+task, consent and a fresh read before moving the mouse; if it says blocked, not
+available or not confirmed, tell the user plainly.
+You cannot type text yet.
 """
 
 
@@ -453,13 +459,14 @@ class GeminiLiveSession:
             self._adk = (runner, sessions, session_id)
             return runner, user_id, session_id
 
-        blocking = {self.read_screen, self.recall_memory}
+        blocking = {self.read_screen, self.recall_memory, self.click_element}
         tools = []
         for method in (
             self.draw_diagram,
             self.read_screen,
             self.show_annotation,
             self.clear_annotations,
+            self.click_element,
             self.draw_on_screen,
             self.recall_memory,
             self.remember_preference,
@@ -468,7 +475,9 @@ class GeminiLiveSession:
         ):
             tool = FunctionTool(method)
             # read_screen and recall_memory are quick lookups the model must
-            # wait for. The rest are proposals that main may take a while to
+            # wait for. click_element blocks too, so the model hears whether
+            # main verified the click before it says so or reads the screen
+            # again. The rest are proposals that main may take a while to
             # show, so the model keeps talking meanwhile (ADK live tools
             # guide). Set both explicitly: an unset behavior is left to the
             # model's default.
@@ -1070,6 +1079,19 @@ class GeminiLiveSession:
     async def clear_annotations(self, tool_context) -> dict:
         """Remove every ring, label and drawing BitBot is showing on screen."""
         return await self._ask_desktop("clear_annotations", {}, tool_context)
+
+    async def click_element(
+        self, snapshot_id: str, ref: str, expect_name: str, tool_context
+    ) -> dict:
+        """Propose clicking one control from a read_screen snapshot. Main checks and verifies it.
+
+        Args:
+          snapshot_id: The snapshot_id returned by read_screen.
+          ref: The control's ref from that snapshot, for example e12.
+          expect_name: Exact name of a control expected to newly appear after the click.
+        """
+        args = {"snapshot_id": snapshot_id, "ref": ref, "expect_name": expect_name}
+        return await self._ask_desktop("click_element", args, tool_context)
 
     async def open_app(self, app: str, tool_context) -> dict:
         """Ask Electron main to open an app by name. The model only proposes; main decides.

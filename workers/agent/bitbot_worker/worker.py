@@ -33,6 +33,7 @@ RECAP_MODEL_CHARS = 250
 # Element refs come from a read_screen snapshot, for example "e12".
 ELEMENT_REF = re.compile(r"e[0-9]{1,5}")  # use fullmatch: "$" accepts a final newline
 MAX_LABEL = 60
+MAX_EXPECT_NAME = 120
 MAX_APP = 60
 MAX_PATH = 260
 MAX_CONTENT = 65536
@@ -163,6 +164,33 @@ def _clear_annotations(args: dict[str, Any], frame_id: str | None) -> dict[str, 
     return {}
 
 
+def _click_element(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    snapshot_id, ref, expect_name = (
+        args.get("snapshot_id"),
+        args.get("ref"),
+        args.get("expect_name"),
+    )
+    problems = []
+    if not isinstance(snapshot_id, str) or not snapshot_id:
+        problems.append("snapshot_id must name the read_screen snapshot")
+    if not isinstance(ref, str) or not ELEMENT_REF.fullmatch(ref):
+        problems.append(f"ref {ref!r} is not an element ref such as e12 from read_screen")
+    if (
+        not isinstance(expect_name, str)
+        or not expect_name.strip()
+        or len(expect_name) > MAX_EXPECT_NAME
+    ):
+        problems.append(f"expect_name must be 1 to {MAX_EXPECT_NAME} characters")
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {
+        "based_on_frame_id": frame_id,
+        "snapshot_id": snapshot_id,
+        "target": {"ref": ref},
+        "expect": {"name": expect_name},
+    }
+
+
 def _open_app(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
     app = args.get("app")
     if not isinstance(app, str):
@@ -263,6 +291,7 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "read_screen": ("read_screen", _read_screen),
     "show_annotation": ("show_annotation", _show_annotation),
     "clear_annotations": ("clear_annotations", _clear_annotations),
+    "click_element": ("click_element", _click_element),
     "open_app": ("open_app", _open_app),
     "edit_file": ("edit_file", _edit_file),
     "draw_on_screen": ("draw_on_screen", _draw_on_screen),

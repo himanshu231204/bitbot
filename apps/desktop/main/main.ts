@@ -23,6 +23,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import path from "node:path";
@@ -59,6 +60,7 @@ import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
 import {
   actionsPrompt,
   consentPrompt,
+  desktopClickPrompt,
   memoryEnablePrompt,
   memoryForgetPrompt,
   type Consent,
@@ -78,7 +80,10 @@ import { MicSession } from "./mic";
 import { createOverlayWindow } from "./overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
-import { ScreenActions } from "./screen-actions";
+import { ScreenActions, type PointerTarget } from "./screen-actions";
+import { PointerOverlay } from "./pointer-overlay";
+import { mapTarget } from "./pointer-geometry";
+import type { PointerDisplay } from "./pointer-types";
 import { StopKeys, windowsEscapeWatch } from "./stop-keys";
 import { runPowerShellScript } from "./powershell-host";
 import { UiaReader, appShortcutsScriptPath, foregroundProcessScriptPath } from "./ui-automation";
@@ -409,6 +414,90 @@ function overlayDisplays(): OverlayDisplay[] {
   }));
 }
 
+function pointerDisplays(): PointerDisplay[] {
+  return screen.getAllDisplays().map((display) => ({
+    id: String(display.id),
+    dip: display.bounds,
+    physical: screen.dipToScreenRect(null, display.bounds),
+    scaleFactor: display.scaleFactor,
+  }));
+}
+
+let pointerOverlay: PointerOverlay | null = null;
+let pointerGeneration = 0;
+let pointerLayout = "";
+
+function desktopPointer(): PointerTarget {
+  const layoutKey = (ds: readonly PointerDisplay[]) =>
+    ds
+      .map(
+        (d) =>
+          `${d.id}:${d.dip.x},${d.dip.y},${d.dip.width}x${d.dip.height}:${d.physical.x},${d.physical.y},${d.physical.width}x${d.physical.height}:${d.scaleFactor}`,
+      )
+      .join("|");
+  const getOverlay = () => {
+    if (!pointerOverlay) {
+      pointerOverlay = new PointerOverlay({
+        createWindow: (options) => new BrowserWindow(options),
+        ipc: ipcMain,
+        onUnavailable: () => {
+          pointerLayout = "";
+        },
+      });
+    }
+    return pointerOverlay;
+  };
+  return {
+    async show(target, label, signal) {
+      const displays = pointerDisplays();
+      const placement = mapTarget(target.element.bounds, displays);
+      if (!placement) {
+        return {
+          ok: false,
+          detail: "That control is off-screen or spans monitors, so BitBot could not point at it.",
+        };
+      }
+      const overlay = getOverlay();
+      const key = layoutKey(displays);
+      if (key !== pointerLayout) {
+        pointerGeneration += 1;
+        overlay.rebuild(displays, pointerGeneration);
+        pointerLayout = key;
+      }
+      pointerGeneration += 1;
+      const result = await overlay.show(
+        {
+          kind: "show",
+          commandId: randomUUID(),
+          generation: pointerGeneration,
+          placement,
+          label,
+          speed: "balanced",
+        },
+        signal,
+      );
+      if (result.ok) {
+        return { ok: true, detail: `Pointing at ${JSON.stringify(target.element.name)}.` };
+      }
+      const reasons: Record<typeof result.reason, string> = {
+        unavailable: "The pointer overlay is not available right now.",
+        invalid_target: "That control is outside the visible monitor area.",
+        stale_frame: "The screen changed, so BitBot did not point.",
+        stale_target: "That control changed, so BitBot did not point.",
+        not_authorized: "Pointing is not allowed right now.",
+        superseded: "Stopped, so BitBot cleared the pointer.",
+        timeout: "The pointer overlay took too long to appear.",
+      };
+      return { ok: false, detail: reasons[result.reason] };
+    },
+    clear() {
+      if (!pointerOverlay) return;
+      pointerGeneration += 1;
+      pointerOverlay.clear(pointerGeneration);
+    },
+  };
+}
+
 /** Pressing this while something is drawn on the desktop removes it (registered only then). */
 const CLEAR_DRAWING_KEY = "CommandOrControl+Alt+Shift+C";
 
@@ -581,6 +670,7 @@ function createBridge(
   setScreenPausedFlag: (paused: boolean) => void,
   mic: MicSession,
   consent: () => Consent,
+  canClick: () => boolean,
   timingLog: TimingLog,
   memory: MemoryService,
   limitUsd: number | null,
@@ -771,10 +861,23 @@ function createBridge(
     ? new ScreenActions({
         reader: new UiaReader(),
         driver: new PowerShellActionDriver(),
+        pointer: desktopPointer(),
         enabled: () => consent().screen && shareTarget !== null && !isScreenPaused(),
+        canClick,
         timing: timingLog,
       })
     : null;
+  if (screenActions) {
+    const clearPointer = () => screenActions.clearPointer();
+    screen.on("display-added", clearPointer);
+    screen.on("display-removed", clearPointer);
+    screen.on("display-metrics-changed", clearPointer);
+    bar.once("closed", () => {
+      screen.removeListener("display-added", clearPointer);
+      screen.removeListener("display-removed", clearPointer);
+      screen.removeListener("display-metrics-changed", clearPointer);
+    });
+  }
   // Stop from any app while a task runs: a global shortcut, and on Windows a
   // double Escape seen system-wide. Both use the bar's Stop path (#98).
   const stopKeys = new StopKeys({
@@ -826,7 +929,10 @@ function createBridge(
         send(EVENTS.diagram, { ...event, onDesktop });
       },
       draw: (request) => getDesktopDrawing().draw(request),
-      clearDrawing: () => desktopDrawing?.clear(),
+      clearDrawing: () => {
+        desktopDrawing?.clear();
+        screenActions?.clearPointer();
+      },
       mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
       usage: ({ inputTokens, outputTokens }) => {
@@ -839,6 +945,7 @@ function createBridge(
       ending: () => {
         stopKeys.disarm();
         desktopDrawing?.clear();
+        screenActions?.clearPointer();
         closeMedia();
       },
       // Never sent to the renderer: the token is a session secret.
@@ -874,6 +981,7 @@ function registerIpc(
   let consent: Consent = { screen: false, mic: false };
   // The actions grant (#31) lasts for one session and is never saved.
   let actionsConsent = false;
+  let clickConsent = false;
   let workspaceRoot: string | null = null;
   let screenPaused = false;
   const shareTarget = screenShareTarget();
@@ -923,6 +1031,18 @@ function registerIpc(
   // Only the bar's own page may call these.
   const fromBar = (event: IpcMainInvokeEvent) =>
     !bar.isDestroyed() && event.sender === bar.webContents;
+
+  const confirm = async (prompt: { message: string; detail: string; buttons: string[] }) => {
+    const { response } = await dialog.showMessageBox(bar, {
+      type: "question",
+      message: prompt.message,
+      detail: prompt.detail,
+      buttons: prompt.buttons,
+      defaultId: 0,
+      cancelId: 0,
+    });
+    return response === 1 && !bar.isDestroyed();
+  };
 
   ipcMain.handle(CHANNELS.setBarView, (event, view: unknown) => {
     if (!fromBar(event) || !isBarView(view) || bar.isMaximized() || bar.isFullScreen()) return;
@@ -997,6 +1117,7 @@ function registerIpc(
         },
         mic,
         () => consent,
+        () => clickConsent,
         timingLog,
         memory,
         limitUsd,
@@ -1023,6 +1144,12 @@ function registerIpc(
       if (!asked || bar.isDestroyed()) return;
       grant = asked;
     }
+    clickConsent =
+      DESKTOP_ACTIONS &&
+      answer.screen &&
+      grant.actionsConsent &&
+      (await confirm(desktopClickPrompt()));
+    if (bar.isDestroyed()) return;
     actionsConsent = grant.actionsConsent;
     workspaceRoot = grant.workspaceRoot;
     screenTools.resetLaunchCount();
@@ -1073,6 +1200,7 @@ function registerIpc(
   ipcMain.handle(CHANNELS.endSession, async (event) => {
     if (!fromBar(event)) return;
     actionsConsent = false;
+    clickConsent = false;
     workspaceRoot = null;
     await handle?.bridge.shutdown();
   });
@@ -1097,19 +1225,6 @@ function registerIpc(
   ipcMain.handle(CHANNELS.memoryStatus, (event): MemoryStatus =>
     fromBar(event) ? memory.status() : { enabled: false, count: 0 },
   );
-  // Main asks the user itself, so a compromised page cannot turn memory on or
-  // wipe it without a click in a native dialog.
-  const confirm = async (prompt: { message: string; detail: string; buttons: string[] }) => {
-    const { response } = await dialog.showMessageBox(bar, {
-      type: "question",
-      message: prompt.message,
-      detail: prompt.detail,
-      buttons: prompt.buttons,
-      defaultId: 0,
-      cancelId: 0,
-    });
-    return response === 1 && !bar.isDestroyed();
-  };
   ipcMain.handle(
     CHANNELS.setMemoryEnabled,
     async (event, enabled: unknown): Promise<MemoryStatus> => {
@@ -1217,6 +1332,9 @@ if (handleSquirrelEvent(() => app.quit())) {
     app.on("before-quit", (event) => {
       const bridge = ipc.bridge();
       if (quitting || !bridge || bridge.state === "idle") {
+        pointerOverlay?.dispose();
+        pointerOverlay = null;
+        pointerLayout = "";
         timingLog.close();
         memory.close();
         return;
@@ -1224,6 +1342,9 @@ if (handleSquirrelEvent(() => app.quit())) {
       event.preventDefault();
       quitting = true;
       void bridge.shutdown().finally(() => {
+        pointerOverlay?.dispose();
+        pointerOverlay = null;
+        pointerLayout = "";
         timingLog.close();
         memory.close();
         app.quit();
