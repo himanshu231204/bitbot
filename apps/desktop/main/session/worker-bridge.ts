@@ -976,9 +976,11 @@ export class WorkerBridge {
     if (!this.options.canAcceptVoiceTurn?.()) return this.drop(msg, "voice_turn not allowed");
     if (reason === "speech" && this.stateValue !== "listening")
       return this.drop(msg, "speech voice_turn while working");
+    if (reason === "barge_in" && !this.canPlay(msg.payload.interrupted_task_id as string))
+      return this.drop(msg, "barge-in for a stopped or superseded task");
     this.options.events.flush?.();
     this.abortScreen();
-    if (this.active) this.write("cancel", this.active, { reason: "superseded" });
+    if (this.active) this.write("cancel", this.active, { reason: "barge_in" });
     this.finished = null;
     this.lastStoppedTask = null;
     const taskId = `t-${this.nextTask++}`;

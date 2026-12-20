@@ -55,12 +55,21 @@ class _EventsMixin:
         self._turn_first_audio_sent = False
         self._turn_first_tool_sent = False
 
-    def _open_voice_turn(self, reason: str, out: list[LiveEvent]) -> None:
+    def _open_voice_turn(self, out: list[LiveEvent]) -> None:
+        # Keep the old stream cancellable until main adopts the interruption.
+        # A zero turn is still unowned and must fail the worker ownership check.
+        interrupted = self._interrupted_turn
+        self._interrupted_turn = None
+        self._turn = None
+        self._completed_turn = interrupted
+        self._in_text = ""
+        self._out_text = ""
+        reason = "barge_in" if interrupted is not None else "speech"
         self._next_voice_seq += 1
         seq = self._next_voice_seq
         self._voice_turn_seq = seq
         self._reset_turn_timing()
-        out.append(LiveEvent(0, "voice_turn", turn_seq=seq, reason=reason))
+        out.append(LiveEvent(interrupted or 0, "voice_turn", turn_seq=seq, reason=reason))
         if self._timing_enabled:
             out.append(
                 LiveEvent(
@@ -147,18 +156,15 @@ class _EventsMixin:
 
         if has_activity:
             self._reconnect_attempts = 0
-            if self._barge_in_pending and self._media_state_set and self._mic_state == "live":
-                self._barge_in_pending = False
-                self._turn = None
-                self._completed_turn = None
-                self._voice_turn_seq = None
-                self._in_text = ""
-                self._out_text = ""
-                self._open_voice_turn("barge_in", out)
+            if (
+                self._interrupted_turn is not None
+                and self._media_state_set
+                and self._mic_state == "live"
+            ):
+                self._open_voice_turn(out)
             elif self._turn is None and self._voice_turn_seq is None:
                 if self._media_state_set and self._mic_state == "live":
-                    self._completed_turn = None
-                    self._open_voice_turn("speech", out)
+                    self._open_voice_turn(out)
                 else:
                     return out
 
@@ -235,13 +241,14 @@ class _EventsMixin:
         if getattr(event, "interrupted", None):
             self._out_text = ""
             if self._media_state_set and self._mic_state == "live":
-                self._barge_in_pending = True
+                self._interrupted_turn = turn
             out.append(LiveEvent(turn, "interrupted", turn_seq=turn_seq))
         if getattr(event, "turn_complete", None):
             self._out_text = ""
             self._in_text = ""
             out.append(LiveEvent(turn, "turn_complete", turn_seq=turn_seq))
-            self._completed_turn = self._turn
+            if self._turn is not None:
+                self._completed_turn = self._turn
             self._turn = None
             self._voice_turn_seq = None
             self._reset_turn_timing()

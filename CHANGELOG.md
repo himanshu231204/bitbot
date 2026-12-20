@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 - Add an opt-in Windows visual desktop controller using RobotJS pointer positioning and guarded native Windows input/window/range APIs, with frame-bound targets and per-action approval.
+- Prevent delayed voice interruptions from cancelling a newer request or restarting work after Stop (#148).
 
 - Add state-aware Windows accessibility controls for checkbox, selection and expand/collapse operations, with fresh target checks and independent verification.
 - Opt-in direct Playwright SDK browser tools for navigation, page reading, confirmed clicks and text fill, scrolling, and tabs in an isolated browser context (#40 preview).

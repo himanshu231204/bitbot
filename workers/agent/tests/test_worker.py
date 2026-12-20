@@ -725,7 +725,20 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(h.worker.dropped_events, 8)
             self.assert_all_valid(h)
 
-    async def test_barge_in_voice_turn_survives_superseded_cancel(self):
+    async def test_delayed_barge_in_keeps_original_owner_after_replacement(self):
+        async with Harness() as h:
+            await h.send(request("a", "slow explanation please"))
+            await h.send(request("b", "slow explanation please"))
+            await h.session.emit_voice_turn(
+                1, [{"kind": "audio", "pcm_bytes": 480}], reason="barge_in", interrupted_turn=1
+            )
+            await h.session.emit_event(LiveEvent(2, "speech", text="still B"))
+            await h.wait_for(lambda m: m["payload"].get("text") == "still B")
+            self.assertEqual(h.of(None, "voice_turn"), [])
+            self.assertEqual(h.audio_out, [])
+            self.assertNotIn(1, h.worker._pending_voice)
+
+    async def test_barge_in_voice_turn_survives_barge_in_cancel(self):
         async with Harness() as h:
             await h.send(protocol.make("media_state", None, {"mic": "live", "screen": "active"}))
             await h.send(request("t-1", "slow explanation please"))
@@ -737,16 +750,19 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                     {"kind": "turn_complete"},
                 ],
                 reason="barge_in",
+                interrupted_turn=1,
             )
             vt = await h.wait_for(lambda m: m["type"] == "voice_turn")
-            self.assertEqual(vt["payload"], {"turn_seq": 1, "reason": "barge_in"})
-            await h.send(protocol.make("cancel", "t-1", {"reason": "superseded"}))
+            self.assertEqual(vt["payload"]["interrupted_task_id"], "t-1")
+            self.assertEqual(vt["payload"]["reason"], "barge_in")
+            self.assertEqual(vt["payload"]["turn_seq"], 1)
+            await h.send(protocol.make("cancel", "t-1", {"reason": "barge_in"}))
             await h.send(
                 protocol.make("request", "t-2", {"input": {"kind": "voice", "turn_seq": 1}})
             )
             await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-2")
 
-        self.assertEqual(h.of("t-1", "cancel_ack")[0]["payload"]["reason"], "superseded")
+        self.assertEqual(h.of("t-1", "cancel_ack")[0]["payload"]["reason"], "barge_in")
         self.assertEqual(h.of("t-1", "complete"), [])
         self.assertEqual(h.of("t-2", "transcript")[0]["payload"]["text"], "hold on")
         self.assert_all_valid(h)

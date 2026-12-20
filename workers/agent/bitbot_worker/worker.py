@@ -411,20 +411,22 @@ class Worker:
     async def _cancel(self, task_id: str, reason: str) -> None:
         # Deactivate first, so nothing the session produces from here on can
         # be emitted for this task, then ask the session to stop.
+        owns_stream = task_id == (self.active_task or self._completed_task)
         if task_id == self.active_task:
             self.active_task = None
             self._active_voice_seq = None
             self._completed_task = None
             self._finished.add(task_id)
             self._notes.pop(task_id, None)
-            await self.session.interrupt(self._task_turn[task_id])
         elif self.active_task is None and task_id == self._completed_task:
             # Stop can arrive after turn_complete while buffered speech is still
             # playing; retire that turn's stream before the next request.
             self._completed_task = None
+        # Only an accepted barge-in continues on the same provider stream.
+        if reason != "barge_in" and owns_stream:
             await self.session.interrupt(self._task_turn[task_id])
         self._open_writes = {c: t for c, t in self._open_writes.items() if t != task_id}
-        if reason != "superseded":
+        if reason != "barge_in" and (owns_stream or self.active_task is None):
             self._drop_pending_voice_turns()
         self.emit("cancel_ack", task_id, {"reason": reason})
 
@@ -524,6 +526,17 @@ class Worker:
         ):
             self.dropped_events += 1
             return
+        payload: dict[str, Any] = {"turn_seq": event.turn_seq, "reason": event.reason}
+        if event.reason == "barge_in":
+            owner = self._turn_task.get(event.turn)
+            if owner is None or owner != (self.active_task or self._completed_task):
+                self.dropped_events += 1
+                self._retire_voice_seq(event.turn_seq)
+                discard = getattr(self.session, "discard_voice_turn", None)
+                if callable(discard):
+                    discard(event.turn_seq)
+                return
+            payload["interrupted_task_id"] = owner
         while len(self._pending_voice) >= MAX_PENDING_VOICE_TURNS:
             _, evicted = self._pending_voice.popitem(last=False)
             self._retire_voice_seq(evicted.turn_seq)
@@ -539,7 +552,7 @@ class Worker:
             started_at_ms=time.monotonic() * 1000.0,
         )
         self._latest_pending_voice_seq = event.turn_seq
-        self.emit("voice_turn", None, {"turn_seq": event.turn_seq, "reason": event.reason})
+        self.emit("voice_turn", None, payload)
 
     def _buffer_voice_event(self, turn_seq: int, event: LiveEvent) -> None:
         pending = self._pending_voice[turn_seq]

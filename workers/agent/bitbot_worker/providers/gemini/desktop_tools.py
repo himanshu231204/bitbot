@@ -245,19 +245,13 @@ class _DesktopToolsMixin:
         turn = self._turn
         turn_seq = 0
         if (
-            self._barge_in_pending
+            self._interrupted_turn is not None
             and self._media_state_set
             and self._mic_state == "live"
             and not self._reconnecting
         ):
-            self._barge_in_pending = False
-            self._turn = None
-            self._completed_turn = None
-            self._voice_turn_seq = None
-            self._in_text = ""
-            self._out_text = ""
             out: list[LiveEvent] = []
-            self._open_voice_turn("barge_in", out)
+            self._open_voice_turn(out)
             for item in out:
                 await self._events.put(item)
             turn = 0
@@ -267,9 +261,8 @@ class _DesktopToolsMixin:
                 turn = 0
                 turn_seq = self._voice_turn_seq
             elif self._media_state_set and self._mic_state == "live" and not self._reconnecting:
-                self._completed_turn = None
                 out = []
-                self._open_voice_turn("speech", out)
+                self._open_voice_turn(out)
                 for item in out:
                     await self._events.put(item)
                 turn = 0

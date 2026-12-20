@@ -105,7 +105,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         self._voice_turn_seq: int | None = None
         self._adopted_voice_seq: int | None = None
         self._next_voice_seq = 0
-        self._barge_in_pending = False
+        self._interrupted_turn: int | None = None
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._pending_turn_seq: dict[str, int] = {}
         self._in_text = ""
@@ -321,7 +321,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         self._completed_turn = None
         self._voice_turn_seq = None
         self._adopted_voice_seq = None
-        self._barge_in_pending = False
+        self._interrupted_turn = None
         self._reconnecting = False
         self._reconnect_owner = None
         self._audio_queue.clear()
@@ -379,7 +379,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
                 self._queue.send_audio_stream_end()
             if self._turn is None and self._voice_turn_seq is not None:
                 self.discard_voice_turn(self._voice_turn_seq)
-            self._barge_in_pending = False
+            self._interrupted_turn = None
 
         if screen != "active":
             await self._cancel_frame_flush()
@@ -419,14 +419,14 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
                 return
             self._turn = turn
             self._completed_turn = None
-            self._barge_in_pending = False
+            self._interrupted_turn = None
             self._voice_turn_seq = None
             return
 
         self._adopted_voice_seq = None
         self._voice_turn_seq = None
         self._completed_turn = None
-        self._barge_in_pending = False
+        self._interrupted_turn = None
         self._reset_turn_timing()
         if self._queue is None:
             try:
@@ -507,7 +507,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         self._completed_turn = None
         self._voice_turn_seq = None
         self._adopted_voice_seq = None
-        self._barge_in_pending = False
+        self._interrupted_turn = None
         self._reconnecting = False
         self._reconnect_owner = None
         self._resumption_handle = None
@@ -623,7 +623,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
             self._out_text = ""
             self._voice_turn_seq = None
             self._adopted_voice_seq = None
-            self._barge_in_pending = False
+            self._interrupted_turn = None
             self._reset_turn_timing()
             old_queue.close()
             self._reject_pending("live stream reconnected")

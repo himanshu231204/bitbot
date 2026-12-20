@@ -63,7 +63,7 @@ This is the state of `main` on 20 December 2026. "Tested in CI" means automated 
 | Offline session with Gemma through Ollama | Worker only; the desktop cannot pick it yet | `python -m bitbot_worker --session ollama` |
 | Windows installer | Not started | Run from source |
 
-The model only proposes. Electron main checks every action against the active task and a fresh read of the screen, and Stop cancels anything still waiting or running.
+The model only proposes. Electron main checks every action against the active task and a fresh read of the screen, and Stop cancels anything still waiting or running. A voice interruption identifies the reply it interrupted, so a delayed interruption cannot cancel a newer request.
 
 ## Quick start
 

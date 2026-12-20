@@ -170,12 +170,24 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         out("complete", t);
       }
       break;
+    case "late-barge-in":
+    case "completed-barge-in":
+      if (t === "t-1") {
+        if (scenario === "completed-barge-in") out("complete", t);
+        out("voice_turn", null, { turn_seq: 2, reason: "barge_in", interrupted_task_id: t });
+      } else {
+        out("speech", t, { text: msg.payload.input.text ?? "voice answer" });
+        out("complete", t);
+      }
+      break;
     case "barge-in":
       if (msg.payload.input.kind === "text") {
         out("speech", t, { text: "first answer" });
         // Propose a spoken barge-in while the typed task is still active.
-        out("voice_turn", null, { turn_seq: 2, reason: "barge_in" });
+        out("voice_turn", null, { turn_seq: 2, reason: "barge_in", interrupted_task_id: t });
       } else if (msg.payload.input.kind === "voice") {
+        // Replay the original interruption while the new voice task is active.
+        out("voice_turn", null, { turn_seq: 2, reason: "barge_in", interrupted_task_id: "t-1" });
         out("speech", t, { text: "barge-in answer" });
         out("complete", t);
       }

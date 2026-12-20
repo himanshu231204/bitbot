@@ -789,6 +789,57 @@ test("voice_turn is rejected when canAcceptVoiceTurn is false, omitted, or stopp
   assert.ok(bridge.dropped.stale >= 1, "voice_turn received during shutdown was dropped");
 });
 
+test("a delayed interruption of A cannot cancel typed replacement B", async () => {
+  const { bridge, seen, until } = await started("late-barge-in", {
+    canAcceptVoiceTurn: () => true,
+  });
+  bridge.sendText("A");
+  bridge.sendText("B");
+  // The fake worker echoes requests on stderr independently of speech on stdout.
+  await until(
+    () =>
+      seen.sent.some((m) => m.type === "request" && m.task_id === "t-2") &&
+      seen.speech.length > 0 &&
+      bridge.activeTask === null,
+  );
+  assert.deepEqual(
+    seen.speech.map((s) => s.text),
+    ["B"],
+  );
+  assert.equal(seen.flushes.length, 2);
+  assert.deepEqual(
+    seen.sent.filter((m) => m.type === "cancel").map((m) => m.task_id),
+    ["t-1"],
+  );
+  assert.equal(seen.sent.filter((m) => m.type === "request").length, 2);
+});
+
+test("Stop invalidates a queued barge-in", async () => {
+  const { bridge, seen, until } = await started("late-barge-in", {
+    canAcceptVoiceTurn: () => true,
+  });
+  bridge.sendText("A");
+  bridge.stopTask();
+  await until(
+    () =>
+      seen.sent.some((m) => m.type === "cancel") &&
+      (bridge.dropped.stale > 0 || seen.speech.length > 0),
+  );
+  assert.equal(bridge.activeTask, null);
+  assert.equal(seen.flushes.length, 2);
+  assert.equal(seen.sent.filter((m) => m.type === "request").length, 1);
+});
+
+test("barge-in may interrupt playback of the latest completed task", async () => {
+  const { bridge, seen, until } = await started("completed-barge-in", {
+    canAcceptVoiceTurn: () => true,
+  });
+  bridge.sendText("A");
+  await until(() => seen.speech.length > 0 && bridge.activeTask === null);
+  assert.equal(seen.speech[0].text, "voice answer");
+  assert.equal(bridge.canPlay("t-1"), false);
+});
+
 test("voice_turn with barge_in while working flushes playback, supersedes active task and starts voice task", async () => {
   const { bridge, seen, until } = await started("barge-in", {
     canAcceptVoiceTurn: () => true,
@@ -796,7 +847,7 @@ test("voice_turn with barge_in while working flushes playback, supersedes active
   const first = bridge.sendText("first typed");
   assert.equal(first, "t-1");
   await until(() => seen.speech.length === 2 && bridge.activeTask === null);
-  assert.ok(seen.flushes.length >= 2, "flushed for typed request and again for barge-in");
+  assert.equal(seen.flushes.length, 2, "replayed barge-in cannot flush the new voice task");
   assert.deepEqual(
     seen.speech.map((s) => [s.taskId, s.text]),
     [
@@ -809,7 +860,7 @@ test("voice_turn with barge_in while working flushes playback, supersedes active
     protocol_version: 0,
     type: "cancel",
     task_id: "t-1",
-    payload: { reason: "superseded" },
+    payload: { reason: "barge_in" },
   });
   const voiceReq = seen.sent.find((m) => m.type === "request" && m.task_id === "t-2");
   assert.deepEqual(voiceReq, {
