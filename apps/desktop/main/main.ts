@@ -93,6 +93,7 @@ import {
 } from "./actions/ui-automation";
 import { PowerShellActionDriver } from "./actions/action-driver";
 import { formatUsd, PRICING } from "../shared/pricing";
+import { SPEECH_SAMPLE_RATE } from "../shared/speech";
 import {
   MAX_TEXT_LENGTH,
   WorkerBridge,
@@ -686,9 +687,29 @@ function createBridge(
   const log = (line: string) =>
     console.error(`[bitbot] ${redactSecrets(line, [keyStore?.get(), shellKey()])}`);
 
+  // Stop from any app while a task runs or its speech still plays: a global
+  // shortcut, and on Windows a double Escape seen system-wide. Both use the
+  // bar's Stop path (#98).
+  const stopKeys = new StopKeys({
+    stop: () => bridge.stopTask(),
+    register: (key, callback) => globalShortcut.register(key, callback),
+    unregister: (key) => globalShortcut.unregister(key),
+    escapeWatch:
+      process.platform === "win32"
+        ? windowsEscapeWatch({ log: (line) => console.error(`[bitbot] ${line}`) })
+        : undefined,
+    log: (line) => console.error(`[bitbot] ${line}`),
+  });
+
   let playbackPending = false;
   const sendSpeechAudio = (event: SpeechAudioEvent) => {
-    if (event.kind === "chunk") playbackPending = true;
+    if (event.kind === "chunk") {
+      playbackPending = true;
+      // 16-bit mono PCM: keep Stop reachable until this chunk has played.
+      stopKeys.speaking((event.pcm.byteLength / 2 / SPEECH_SAMPLE_RATE) * 1000);
+    } else {
+      stopKeys.speechFlushed();
+    }
     send(EVENTS.speechAudio, event);
   };
   const flushSpeech = () => sendSpeechAudio({ kind: "flush" });
@@ -882,18 +903,6 @@ function createBridge(
       screen.removeListener("display-metrics-changed", clearPointer);
     });
   }
-  // Stop from any app while a task runs: a global shortcut, and on Windows a
-  // double Escape seen system-wide. Both use the bar's Stop path (#98).
-  const stopKeys = new StopKeys({
-    stop: () => bridge.stopTask(),
-    register: (key, callback) => globalShortcut.register(key, callback),
-    unregister: (key) => globalShortcut.unregister(key),
-    escapeWatch:
-      process.platform === "win32"
-        ? windowsEscapeWatch({ log: (line) => console.error(`[bitbot] ${line}`) })
-        : undefined,
-    log: (line) => console.error(`[bitbot] ${line}`),
-  });
   const bridge: WorkerBridge = new WorkerBridge({
     command,
     args,
