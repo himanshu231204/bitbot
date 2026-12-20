@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host.js";
 
 const MAX_CONTROLS = 80;
 const MAX_LABEL = 120;
@@ -163,27 +164,14 @@ export function uiaScriptPath(directory: string = __dirname): string {
 /** Fixed local host; no data from the model or renderer enters the command line. */
 export async function readWindowsUia(signal?: AbortSignal): Promise<unknown> {
   if (process.platform !== "win32" || signal?.aborted) return null;
-  const systemRoot = process.env.SystemRoot;
-  if (!systemRoot || !path.isAbsolute(systemRoot)) return null;
-  const executable = path.join(
-    systemRoot,
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe",
-  );
-  const script = uiaScriptPath();
-  // Do not inherit provider credentials into the observation host.
-  const env = {
-    SystemRoot: systemRoot,
-    WINDIR: systemRoot,
-    TEMP: process.env.TEMP,
-    TMP: process.env.TMP,
-  };
+  const executable = powershellExecutable();
+  // Standard Windows locations only: no provider credentials reach the host.
+  const env = powershellEnv();
+  if (!executable || !env) return null;
   return new Promise((resolve) => {
     execFile(
       executable,
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", script],
+      powershellArgs(uiaScriptPath()),
       {
         env,
         windowsHide: true,

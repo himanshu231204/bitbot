@@ -8,6 +8,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import type { NativeTarget } from "./ui-automation";
 import type { ActionDriver, DriverResult } from "./screen-actions";
+import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host.js";
 
 /** The drawn cursor's balanced speed: 200 to 550 ms, 2 px per ms between. */
 export const CLICK_MOVE = { minMs: 200, maxMs: 550, pxPerMs: 2 } as const;
@@ -22,28 +23,16 @@ export function clickScriptPath(directory: string = __dirname): string {
 }
 
 export function clickHostArgs(script: string): string[] {
-  return ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", script];
+  return powershellArgs(script);
 }
 
 /** Runs the fixed host with the request on stdin. Null on any failure. */
 export const windowsClickHost: ClickHost = (input, signal) => {
   if (process.platform !== "win32" || signal.aborted) return Promise.resolve(null);
-  const systemRoot = process.env.SystemRoot;
-  if (!systemRoot || !path.isAbsolute(systemRoot)) return Promise.resolve(null);
-  const executable = path.join(
-    systemRoot,
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe",
-  );
-  // Do not inherit provider credentials into the input host.
-  const env = {
-    SystemRoot: systemRoot,
-    WINDIR: systemRoot,
-    TEMP: process.env.TEMP,
-    TMP: process.env.TMP,
-  };
+  const executable = powershellExecutable();
+  // Standard Windows locations only: no provider credentials reach the host.
+  const env = powershellEnv();
+  if (!executable || !env) return Promise.resolve(null);
   return new Promise((resolve) => {
     const child = execFile(
       executable,

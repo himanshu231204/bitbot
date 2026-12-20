@@ -1,0 +1,69 @@
+import path from "node:path";
+
+type Env = Record<string, string | undefined>;
+
+/**
+ * Standard, non-secret Windows locations a PowerShell 5.1 helper needs to
+ * load its own modules. Everything else, provider keys and PATH included,
+ * stays out of the helper.
+ */
+const KEEP = [
+  "SystemDrive",
+  "TEMP",
+  "TMP",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "ProgramData",
+  "ProgramFiles",
+  "ProgramFiles(x86)",
+  "PROCESSOR_ARCHITECTURE",
+] as const;
+
+function systemRootOf(source: Env): string | null {
+  const root = source.SystemRoot;
+  return root && path.win32.isAbsolute(root) ? root : null;
+}
+
+/** The inbox Windows PowerShell, found only under SystemRoot. */
+export function powershellExecutable(source: Env = process.env): string | null {
+  const root = systemRootOf(source);
+  return root
+    ? path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    : null;
+}
+
+/**
+ * The helper's whole environment. PSModulePath is set to the inbox module
+ * folder: an inherited value (for example PowerShell 7's) stops 5.1 from
+ * loading its own modules, and an empty one leaves it guessing.
+ */
+export function powershellEnv(source: Env = process.env): Record<string, string> | null {
+  const root = systemRootOf(source);
+  if (!root) return null;
+  const env: Record<string, string> = { SystemRoot: root, WINDIR: root };
+  for (const name of KEEP) {
+    const value = source[name];
+    if (value) env[name] = value;
+  }
+  env.PSModulePath = path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "Modules");
+  return env;
+}
+
+/**
+ * Fixed command line; no model or renderer data enters it. Bypass applies to
+ * this one process, so a machine whose policy is Restricted (the Windows
+ * client default) can still run BitBot's own signed-off scripts.
+ */
+export function powershellArgs(script: string): string[] {
+  return [
+    "-NoLogo",
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-MTA",
+    "-File",
+    script,
+  ];
+}

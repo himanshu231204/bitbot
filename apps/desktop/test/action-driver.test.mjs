@@ -56,6 +56,8 @@ test("the host command line is fixed and carries no request data", () => {
     "-NoLogo",
     "-NoProfile",
     "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
     "-MTA",
     "-File",
     "C:\\app\\dist\\main\\uia-click.ps1",

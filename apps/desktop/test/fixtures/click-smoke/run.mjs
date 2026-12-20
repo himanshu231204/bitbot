@@ -14,6 +14,7 @@ const dist = fileURLToPath(new URL("../../../dist/main/", import.meta.url));
 const { UiaReader } = require(path.join(dist, "ui-automation.js"));
 const { ScreenActions } = require(path.join(dist, "screen-actions.js"));
 const { PowerShellActionDriver } = require(path.join(dist, "action-driver.js"));
+const { powershellArgs, powershellEnv } = require(path.join(dist, "powershell-host.js"));
 
 const log = (line) => console.log(`click smoke: ${line}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,34 +50,18 @@ function diagnose() {
   const front = `Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;using System.Text;public static class F{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);}'; $h=[F]::GetForegroundWindow(); $b=New-Object System.Text.StringBuilder 256; [void][F]::GetWindowText($h,$b,256); [uint32]$p=0; [void][F]::GetWindowThreadProcessId($h,[ref]$p); "front=$h title=$($b.ToString()) pid=$p"; Get-Process powershell -ErrorAction SilentlyContinue | ForEach-Object { "ps $($_.Id) $($_.MainWindowTitle)" }`;
   log(`foreground: ${run(["-NoLogo", "-NoProfile", "-Command", front])}`);
   // The reader exactly as BitBot starts it: fixed arguments, minimal environment.
-  const real = spawnSync(
-    powershell(),
-    [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-MTA",
-      "-File",
-      path.join(dist, "uia-snapshot.ps1"),
-    ],
-    {
-      encoding: "utf8",
-      timeout: 20_000,
-      env: {
-        SystemRoot: process.env.SystemRoot,
-        WINDIR: process.env.SystemRoot,
-        TEMP: process.env.TEMP,
-        TMP: process.env.TMP,
-      },
-    },
-  );
+  const real = spawnSync(powershell(), powershellArgs(path.join(dist, "uia-snapshot.ps1")), {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: powershellEnv(),
+  });
   log(
     `reader as BitBot runs it: status=${real.status} stdout=${(real.stdout ?? "").slice(0, 400)} stderr=${(real.stderr ?? "").slice(0, 800)}`,
   );
   log(
     `policy: ${run(["-NoLogo", "-NoProfile", "-Command", "Get-ExecutionPolicy -List | Out-String"])}`,
   );
-  const walk = `Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class G{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();}'; $root=[System.Windows.Automation.AutomationElement]::FromHandle([G]::GetForegroundWindow()); $w=[System.Windows.Automation.TreeWalker]::ControlViewWalker; function D($e,$d){ if($d -gt 6){return}; $c=$w.GetFirstChild($e); while($null -ne $c){ try { $k=$c.Current; "$('  '*$d)$($k.ControlType.ProgrammaticName) name=[$($k.Name)] off=$($k.IsOffscreen) rid=$($c.GetRuntimeId() -join '.')" } catch { "$('  '*$d)ERR $($_.Exception.Message)" }; D $c ($d+1); $c=$w.GetNextSibling($c) } }; "root=$($root.Current.ControlType.ProgrammaticName) [$($root.Current.Name)]"; D $root 1`;
+  const walk = `Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, UIAutomationClientsideProviders; [System.Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly([UIAutomationClientsideProviders.UIAutomationClientSideProviders].Assembly.GetName()); Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class G{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();}'; $root=[System.Windows.Automation.AutomationElement]::FromHandle([G]::GetForegroundWindow()); $w=[System.Windows.Automation.TreeWalker]::ControlViewWalker; function D($e,$d){ if($d -gt 6){return}; $c=$w.GetFirstChild($e); while($null -ne $c){ try { $k=$c.Current; "$('  '*$d)$($k.ControlType.ProgrammaticName) name=[$($k.Name)] off=$($k.IsOffscreen) rid=$($c.GetRuntimeId() -join '.')" } catch { "$('  '*$d)ERR $($_.Exception.Message)" }; D $c ($d+1); $c=$w.GetNextSibling($c) } }; "root=$($root.Current.ControlType.ProgrammaticName) [$($root.Current.Name)]"; D $root 1`;
   log(`tree:\n${run(["-NoLogo", "-NoProfile", "-MTA", "-Command", walk])}`);
 }
 

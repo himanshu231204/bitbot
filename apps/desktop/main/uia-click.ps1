@@ -7,6 +7,11 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+    # PowerShell does not load the client-side providers that describe Win32
+    # and Windows Forms controls; without them a button reads as a Pane.
+    Add-Type -AssemblyName UIAutomationClientsideProviders
+    [System.Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly(
+        [UIAutomationClientsideProviders.UIAutomationClientSideProviders].Assembly.GetName())
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
