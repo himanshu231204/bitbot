@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import {
   DOUBLE_ESCAPE_MS,
+  SPEECH_TAIL_MS,
   STOP_ACCELERATOR,
   StopKeys,
   windowsEscapeWatch,
@@ -260,4 +261,90 @@ test("a lost Escape watch does not claim the shortcut works", () => {
   started[0].child.emit("exit");
   assert.equal(logs.length, 1);
   assert.doesNotMatch(logs[0], /shortcut/i);
+});
+
+/** StopKeys with a fake clock and timers, for the speech hold. */
+function speechSetup() {
+  const clock = { now: 0 };
+  const timers = [];
+  let stops = 0;
+  const keys = new StopKeys({
+    stop: () => {
+      stops += 1;
+    },
+    register: () => true,
+    unregister: () => {},
+    now: () => clock.now,
+    setTimer: (fn, ms) => {
+      const timer = { fn, at: clock.now + ms, cleared: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimer: (timer) => {
+      timer.cleared = true;
+    },
+  });
+  const advance = (to) => {
+    clock.now = to;
+    for (const t of [...timers]) {
+      if (!t.cleared && t.at <= to) {
+        t.cleared = true;
+        t.fn();
+      }
+    }
+  };
+  return { keys, clock, advance, stops: () => stops };
+}
+
+test("the keys stay armed while BitBot is still speaking after the turn ends", () => {
+  const s = speechSetup();
+  s.keys.setActive(true);
+  s.keys.speaking(2000);
+  s.clock.now = 100;
+  s.keys.setActive(false);
+  assert.equal(s.keys.isArmed, true);
+  s.keys.escape(500);
+  s.keys.escape(600);
+  assert.equal(s.stops(), 1);
+});
+
+test("the speech hold ends once the queued speech has played", () => {
+  const s = speechSetup();
+  s.keys.setActive(true);
+  s.keys.speaking(1000);
+  s.keys.speaking(1000); // queued behind the first chunk: plays until 2000
+  s.keys.setActive(false);
+  s.advance(1900);
+  assert.equal(s.keys.isArmed, true);
+  s.advance(2000 + SPEECH_TAIL_MS);
+  assert.equal(s.keys.isArmed, false);
+});
+
+test("speech that arrives after the turn ended arms the keys on its own", () => {
+  const s = speechSetup();
+  s.keys.speaking(1500);
+  assert.equal(s.keys.isArmed, true);
+  s.advance(1500 + SPEECH_TAIL_MS);
+  assert.equal(s.keys.isArmed, false);
+});
+
+test("flushed speech ends the hold at once, but not a running task", () => {
+  const s = speechSetup();
+  s.keys.speaking(5000);
+  s.keys.speechFlushed();
+  assert.equal(s.keys.isArmed, false);
+  s.keys.setActive(true);
+  s.keys.speaking(5000);
+  s.keys.speechFlushed();
+  assert.equal(s.keys.isArmed, true);
+  s.keys.setActive(false);
+  assert.equal(s.keys.isArmed, false);
+});
+
+test("a task that starts while speech plays keeps the keys armed after the speech", () => {
+  const s = speechSetup();
+  s.keys.speaking(1000);
+  s.keys.setActive(true);
+  s.advance(1000 + SPEECH_TAIL_MS);
+  assert.equal(s.keys.isArmed, true);
 });
