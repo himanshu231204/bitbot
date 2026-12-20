@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Agent instructions: `AGENTS.md` now lists the commands, the architecture and the rules CI enforces, for Claude Code, Codex and other coding agents (#120).
+- Agent instructions: `AGENTS.md` now lists the commands, the architecture, the rules CI enforces and the git rules, for Claude Code, Codex and other coding agents (#120).
 
 ## [0.3.0] - 2026-12-20
 
