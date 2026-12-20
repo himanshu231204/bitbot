@@ -20,6 +20,62 @@ interface OwnedBrowser {
   close(): Promise<unknown>;
 }
 
+/** Private, loopback, link-local and shared-address IPv4 ranges. */
+function localIPv4(host: string): boolean {
+  const parts = host.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
+    return false;
+  const [a = -1, b = -1] = parts;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+function localIPv6(host: string): boolean {
+  const h = host.toLowerCase();
+  if (h === "::" || h === "::1") return true;
+  // fc00::/7 unique local, fe80::/10 link local.
+  if (/^f[cd][0-9a-f]{0,2}:/u.test(h) || /^fe[89ab][0-9a-f]?:/u.test(h)) return true;
+  // IPv4-mapped and IPv4-compatible addresses, which the URL parser writes as
+  // ::ffff:xxxx:xxxx and ::xxxx:xxxx.
+  const mapped = /^::(?:ffff:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(h);
+  if (mapped) {
+    const hi = parseInt(mapped[1] ?? "", 16);
+    const lo = parseInt(mapped[2] ?? "", 16);
+    return localIPv4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
+  return false;
+}
+
+/**
+ * True for a URL whose host names this computer or the local network:
+ * localhost, .local and single-label names, and private, loopback or
+ * link-local IP addresses. It does not resolve DNS, so a public name that
+ * points at a private address is not caught here.
+ */
+export function localRequestUrl(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/\.$/u, "");
+  } catch {
+    return true;
+  }
+  if (host.startsWith("[") && host.endsWith("]")) return localIPv6(host.slice(1, -1));
+  return (
+    !host.includes(".") ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    localIPv4(host)
+  );
+}
+
 export function browserUrl(url: unknown): string | null {
   if (
     typeof url !== "string" ||
@@ -33,7 +89,8 @@ export function browserUrl(url: unknown): string | null {
     return ["http:", "https:"].includes(parsed.protocol) &&
       parsed.hostname &&
       !parsed.username &&
-      !parsed.password
+      !parsed.password &&
+      !localRequestUrl(parsed.href)
       ? parsed.href
       : null;
   } catch {
@@ -106,7 +163,13 @@ export class BrowserTools {
     const safe = browserUrl(url);
     if (!safe) return Promise.resolve(refused());
     this.observed = null;
-    return this.run(signal, true, (page) => page.navigate(safe));
+    // A page that fails to load (an error status, a timeout or a blocked
+    // address) is a refusal: the browser and its other tabs stay open.
+    return this.run(signal, true, (page) =>
+      page.navigate(safe).catch((err: unknown) => {
+        throw err instanceof BrowserRefusal ? err : new BrowserRefusal("Navigation failed");
+      }),
+    );
   }
 
   async read(signal: AbortSignal): Promise<ScreenToolResult> {
@@ -227,7 +290,9 @@ export async function launchBrowser(): Promise<OwnedBrowser> {
     });
     await context.route("**/*", (route) => {
       const url = route.request().url();
-      if (!["http:", "https:"].includes(new URL(url).protocol)) return route.abort();
+      // Also covers redirects, navigation the page starts itself, and subresources.
+      if (!["http:", "https:"].includes(new URL(url).protocol) || localRequestUrl(url))
+        return route.abort();
       return route.continue();
     });
     let page: Page = await context.newPage();

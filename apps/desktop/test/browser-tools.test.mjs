@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BrowserTools } from "../dist/main/actions/browser-tools.js";
+import { BrowserTools, browserUrl, localRequestUrl } from "../dist/main/actions/browser-tools.js";
 
 const live = () => new AbortController().signal;
 function setup(options = {}) {
@@ -112,4 +112,62 @@ test("browser action requires matching fresh snapshot and confirmation", async (
   assert.equal((await tools.action(command, signal, next.snapshot_id)).ok, false);
   assert.deepEqual(calls, [command]);
   await tools.close();
+});
+
+test("a page that fails to load is refused without closing the browser", async () => {
+  let fail = false;
+  const { tools, calls } = setup({
+    navigate: () => {
+      if (fail) throw new Error("Navigation failed");
+      return "Example";
+    },
+  });
+  assert.equal((await tools.navigate("https://example.com/", live())).ok, true);
+  fail = true;
+  assert.equal((await tools.navigate("https://example.com/missing", live())).ok, false);
+  assert.equal(calls.includes("close"), false);
+  fail = false;
+  assert.equal((await tools.navigate("https://example.com/", live())).ok, true);
+  assert.equal(calls.filter((c) => c === "launch").length, 1);
+});
+
+test("local and private network addresses are refused", async () => {
+  const { tools, calls } = setup();
+  for (const url of [
+    "http://localhost:3000/",
+    "http://app.localhost/",
+    "http://printer.local/",
+    "http://127.0.0.1/",
+    "http://127.8.9.10/",
+    "http://0.0.0.0/",
+    "http://10.0.0.1/",
+    "http://172.16.0.1/",
+    "http://172.31.255.255/",
+    "http://192.168.1.1/",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://100.64.0.1/",
+    "http://[::1]/",
+    "http://[fd00::1]/",
+    "http://[fe80::1]/",
+    "http://[::ffff:192.168.1.1]/",
+    "http://[::ffff:7f00:1]/",
+    "http://[::127.0.0.1]/",
+    "http://2130706433/",
+    "http://0x7f.0.0.1/",
+    "http://router/",
+  ]) {
+    assert.equal(browserUrl(url), null, url);
+    assert.equal(localRequestUrl(url), true, url);
+    assert.equal((await tools.navigate(url, live())).ok, false, url);
+  }
+  assert.deepEqual(calls, []);
+  for (const url of [
+    "https://example.com/",
+    "http://172.32.0.1/",
+    "https://8.8.8.8/",
+    "http://[2001:db8::1]/",
+  ]) {
+    assert.notEqual(browserUrl(url), null, url);
+    assert.equal(localRequestUrl(url), false, url);
+  }
 });
