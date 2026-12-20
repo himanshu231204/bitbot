@@ -510,3 +510,21 @@ test("a folder whose real name starts with two dots is still inside the workspac
     cleanup();
   }
 });
+
+test("an existing file over 64 KiB is refused before it is read whole", async () => {
+  const { root, cleanup } = makeWorkspace();
+  try {
+    write(root, "big.log", Buffer.alloc(64 * 1024 + 1, 0x61));
+    let asked = 0;
+    const editor = new FileEditor({
+      workspaceRoot: () => root,
+      confirm: async () => (asked++, true),
+    });
+    const r = await editor.editFile("big.log", "short\n", () => true);
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /too large|64 KiB/);
+    assert.equal(asked, 0, "no confirmation for a file that is too large");
+  } finally {
+    cleanup();
+  }
+});

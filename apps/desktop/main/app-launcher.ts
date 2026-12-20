@@ -37,6 +37,10 @@ const LAUNCH_CAP = 10;
  */
 const DENIED_TARGETS = new Set([
   "bash.exe",
+  "git-bash.exe",
+  "git-cmd.exe",
+  "mintty.exe",
+  "sh.exe",
   "certutil.exe",
   "cmd.exe",
   "conhost.exe",
@@ -213,7 +217,9 @@ export class AppLauncher implements AppLauncherLike {
     const expected = path.basename(app.targetPath).toLowerCase();
     const deadline = Date.now() + (this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     while (Date.now() < deadline) {
-      const image = await this.deps.foregroundImage();
+      // Each probe is a PowerShell start with its own longer timeout; never let
+      // one carry verification past its deadline.
+      const image = await withinDeadline(this.deps.foregroundImage(), deadline);
       if (image && imageBaseName(image).toLowerCase() === expected) return { verified: true };
       await sleep(POLL_INTERVAL_MS);
     }
@@ -286,6 +292,16 @@ export function launchEnv(source: NodeJS.ProcessEnv = process.env): Record<strin
     if (value !== undefined && LAUNCH_ENV.has(key.toLowerCase())) env[key] = value;
   }
   return env;
+}
+
+function withinDeadline<T>(probe: Promise<T>, deadline: number): Promise<T | null> {
+  const left = deadline - Date.now();
+  if (left <= 0) return Promise.resolve(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), left);
+  });
+  return Promise.race([probe.catch(() => null), timeout]).finally(() => clearTimeout(timer));
 }
 
 function sleep(ms: number): Promise<void> {

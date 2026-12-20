@@ -338,6 +338,32 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await h.send(request("t-1", "double complete"))
         self.assertEqual(h.of("t-1", "error")[0]["payload"]["code"], "malformed_message")
 
+    async def test_write_result_after_the_turn_completes_still_reaches_the_model(self):
+        # edit_file and open_app are non-blocking: the turn usually ends while
+        # the user is still answering the confirmation.
+        session = FakeLiveSession.from_file(FIXTURES / "live" / "write-actions-flow.json")
+        async with Harness(session) as h:
+            await h.send(request("t-2", "edit notes.txt"))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-2")
+            await h.send(
+                protocol.make(
+                    "tool_result", "t-2", {"call_id": "call-edit", "ok": True, "detail": "edited"}
+                )
+            )
+            # A result for a call the finished task did not propose is still dropped.
+            await h.send(protocol.make("tool_result", "t-2", {"call_id": "call-other", "ok": True}))
+        self.assertEqual(h.session.tool_results, [("call-edit", True, "edited", None)])
+
+    async def test_write_result_after_stop_is_not_forwarded(self):
+        session = FakeLiveSession.from_file(FIXTURES / "live" / "write-actions-flow.json")
+        async with Harness(session) as h:
+            await h.send(request("t-2", "edit notes.txt"))
+            await h.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == "t-2")
+            await h.send(protocol.make("cancel", "t-2", {"reason": "stop"}))
+            await h.wait_for(lambda m: m["type"] == "cancel_ack")
+            await h.send(protocol.make("tool_result", "t-2", {"call_id": "call-edit", "ok": True}))
+        self.assertEqual(h.session.tool_results, [])
+
     async def test_tool_result_for_a_finished_task_is_not_forwarded(self):
         async with Harness() as h:
             await h.send(request("t-1", "Mic se model tak ka flow draw karo"))
@@ -1020,6 +1046,12 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(path=path), self.assertRaises(_BadArguments) as ctx:
                 build({"path": path, "content": "hi\n"}, None)
             self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+    def test_edit_file_double_dots_inside_a_name_are_accepted(self):
+        _, build = _TOOLS["edit_file"]
+        self.assertEqual(
+            build({"path": "notes..txt", "content": "hi\n"}, None)["path"], "notes..txt"
+        )
 
     def test_edit_file_nested_relative_path_is_accepted(self):
         _, build = _TOOLS["edit_file"]

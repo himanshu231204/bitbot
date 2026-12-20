@@ -291,3 +291,32 @@ test("open_app for a task that is no longer current opens nothing", async () => 
   assert.equal((await tools2.openApp("Notepad", () => true)).ok, false);
   assert.equal(launches, 0);
 });
+
+test("a launch from the last session that finishes late does not use the new session's budget", async () => {
+  let releaseLate;
+  let held = true;
+  const launcher = {
+    resolve: async () => ({ kind: "one", app: { name: "Notepad", targetPath: "C:\\n.exe" } }),
+    launch: async () => {
+      if (held) {
+        held = false;
+        await new Promise((r) => (releaseLate = r));
+      }
+      return { launched: true, verified: true };
+    },
+    resetCount: () => {},
+  };
+  const tools = new ScreenTools({ canActions: () => true, launcher });
+  const late = tools.openApp("Notepad");
+  await new Promise((r) => setTimeout(r, 10));
+  tools.resetLaunchCount(); // the session ended and a new one began
+  releaseLate();
+  await late;
+  for (let i = 0; i < 10; i++) {
+    const r = await tools.openApp("Notepad");
+    assert.equal(r.ok, true, `launch ${i + 1} of the new session: ${r.detail}`);
+  }
+  const over = await tools.openApp("Notepad");
+  assert.equal(over.ok, false);
+  assert.match(over.detail, /limit/);
+});

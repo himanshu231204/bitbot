@@ -11,8 +11,11 @@
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
+  constants,
   lstatSync,
-  readFileSync,
+  openSync,
+  readSync,
   realpathSync,
   renameSync,
   type Stats,
@@ -45,6 +48,8 @@ const OUTSIDE = "That file is outside the shared folder, so I won't edit it.";
 const NOT_FOUND = "I can't find that file in the shared folder.";
 const NOT_TEXT = "That file isn't plain text, so I won't overwrite it.";
 const CONTENT_TOO_LARGE = "That edit is too large (over 64 KiB), so I won't write it.";
+const FILE_TOO_LARGE =
+  "That file is too large (over 64 KiB) for me to rewrite, so I left it alone.";
 const HARD_LINK = "That file has other hard links, so renaming it would split them.";
 const EDIT_SYMLINK = "That file is a shortcut, so I won't edit it directly.";
 const EDIT_WRITE_FAILED = "I couldn't write the file right now.";
@@ -60,6 +65,26 @@ const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 /** Strict UTF-8 decode. Throws on invalid sequences. */
 function decodeUtf8(bytes: Buffer): string {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+/**
+ * Read at most `limit` bytes. Returns null when the file holds more, so a large
+ * or growing file is never loaded whole into main.
+ */
+function readBounded(file: string, limit: number): Buffer | null {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const buf = Buffer.alloc(limit + 1);
+    let n = 0;
+    while (n < buf.length) {
+      const read = readSync(fd, buf, n, buf.length - n, null);
+      if (read === 0) break;
+      n += read;
+    }
+    return n > limit ? null : buf.subarray(0, n);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Split text into lines the same way the confirmation summary counts them. */
@@ -141,13 +166,17 @@ export class FileEditor {
     if (!targetStat.isFile()) return { ok: false, detail: NOT_TEXT };
     if (targetStat.nlink > 1) return { ok: false, detail: HARD_LINK };
 
-    // 5. Existing content must decode as strict UTF-8 (with BOM handled).
-    let existing: Buffer;
+    // 5. Existing content is bounded (a short replacement must not pull a huge
+    //    log into main) and must decode as strict UTF-8 (with BOM handled).
+    if (targetStat.size > MAX_CONTENT_BYTES) return { ok: false, detail: FILE_TOO_LARGE };
+    let read: Buffer | null;
     try {
-      existing = readFileSync(target);
+      read = readBounded(target, MAX_CONTENT_BYTES);
     } catch {
       return { ok: false, detail: NOT_FOUND };
     }
+    if (read === null) return { ok: false, detail: FILE_TOO_LARGE };
+    const existing: Buffer = read;
     let oldText: string;
     let hasBom = false;
     try {
@@ -209,7 +238,8 @@ export class FileEditor {
       return { ok: false, detail: CHANGED_UNDERNEATH };
     }
     try {
-      if (!readFileSync(target).equals(existing)) return { ok: false, detail: CHANGED_UNDERNEATH };
+      const now = readBounded(target, MAX_CONTENT_BYTES);
+      if (now === null || !now.equals(existing)) return { ok: false, detail: CHANGED_UNDERNEATH };
     } catch {
       return { ok: false, detail: CHANGED_UNDERNEATH };
     }
