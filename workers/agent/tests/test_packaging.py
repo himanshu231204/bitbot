@@ -20,6 +20,15 @@ class PackagingTest(unittest.TestCase):
         }
         self.assertEqual(listed, found)
 
+    def test_every_folder_with_modules_is_a_package(self):
+        # setuptools leaves out a folder without __init__.py even if Python can import it.
+        missing = sorted(
+            str(folder.relative_to(ROOT))
+            for folder in {path.parent for path in (ROOT / "bitbot_worker").rglob("*.py")}
+            if not (folder / "__init__.py").exists()
+        )
+        self.assertEqual(missing, [])
+
 
 if __name__ == "__main__":
     unittest.main()
