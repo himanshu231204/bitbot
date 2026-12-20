@@ -154,3 +154,25 @@ test("the mouse fallback presses only if the target is the control under the poi
   assert.match(fallback, /AutomationElement\]::FromPoint/);
   assert.ok(fallback.indexOf("FromPoint") < fallback.indexOf("[BitBotInput]::Click()"));
 });
+
+test("bounded native input travels over stdin and rejects unknown host responses", async () => {
+  const focused = { windowId: "22", processId: 123, runtimeId: "42.7.1" };
+  const value = { kind: "type_text", text: "hello" };
+  const { host, calls } = hostReturning('{"ok":true}');
+  const driver = new PowerShellActionDriver(undefined, host);
+  assert.deepEqual(await driver.input(focused, value, live()), { ok: true });
+  assert.deepEqual(JSON.parse(calls[0].input), { ...focused, input: value });
+  assert.deepEqual(await driver.input(focused, { kind: "press_key", key: "Enter" }, live()), {
+    ok: false,
+  });
+  assert.equal(calls.length, 1);
+  assert.ok(existsSync(new URL("../dist/main/actions/uia-input.ps1", import.meta.url)));
+  assert.deepEqual(
+    await new PowerShellActionDriver(undefined, async () => '{"ok":1}').input(
+      focused,
+      value,
+      live(),
+    ),
+    { ok: false },
+  );
+});

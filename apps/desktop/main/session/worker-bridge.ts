@@ -16,7 +16,12 @@ import { createInterface } from "node:readline";
 import { redactSecrets } from "./key-store";
 import { workerApiKeys } from "./worker-config";
 import type { FrameMetadata } from "../capture/desktop-capture";
-import type { ClickOutcome, ClickProposal, PointProposal } from "../actions/screen-actions";
+import type {
+  ClickOutcome,
+  ClickProposal,
+  InputProposal,
+  PointProposal,
+} from "../actions/screen-actions";
 import type { ScreenToolResult } from "../actions/screen-tools";
 import type { TimingLog, TimingRecordInput, TimingStage } from "../timing-log";
 import {
@@ -88,6 +93,11 @@ export interface ScreenHooks {
   click(
     taskId: string,
     proposal: ClickProposal,
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; outcome: ClickOutcome; detail: string }>;
+  input?(
+    taskId: string,
+    proposal: InputProposal,
     signal: AbortSignal,
   ): Promise<{ ok: boolean; outcome: ClickOutcome; detail: string }>;
   /** Point at a control from a read_screen snapshot without clicking. */
@@ -198,6 +208,7 @@ const FROM_WORKER = new Set([
   "open_app",
   "edit_file",
   "click_element",
+  "desktop_input",
   "draw_on_screen",
   "recall_memory",
   "memory_recap",
@@ -583,6 +594,8 @@ export class WorkerBridge {
         return this.onReadScreen(taskId, p);
       case "click_element":
         return this.onClick(taskId, p);
+      case "desktop_input":
+        return this.onInput(taskId, p);
       case "show_annotation":
         return this.onPoint(taskId, p);
       case "recall_memory":
@@ -734,6 +747,36 @@ export class WorkerBridge {
           ok: false,
           outcome: "failed",
           detail: "The click could not be completed.",
+        }),
+    );
+  }
+
+  private onInput(taskId: string, p: Record<string, unknown>): void {
+    const callId = p.call_id as string;
+    const screen = this.options.screen;
+    if (!screen?.input) {
+      this.answerScreen(taskId, {
+        call_id: callId,
+        ok: false,
+        outcome: "blocked",
+        detail: "Native input is not available.",
+      });
+      return;
+    }
+    void screen.input(taskId, p as unknown as InputProposal, this.screenSignal(taskId)).then(
+      (r) =>
+        this.answerScreen(taskId, {
+          call_id: callId,
+          ok: r.ok,
+          outcome: r.outcome,
+          detail: r.detail,
+        }),
+      () =>
+        this.answerScreen(taskId, {
+          call_id: callId,
+          ok: false,
+          outcome: "failed",
+          detail: "Native input outcome is unknown. Do not repeat automatically.",
         }),
     );
   }

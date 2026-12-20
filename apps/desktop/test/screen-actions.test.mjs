@@ -619,8 +619,8 @@ test("point refuses stale, paused, missing-pointer or changed controls", async (
 });
 
 /** ScreenActions with a pointer that records its paint signal and clears. */
-function pointerSetup({ readDelayMs = 0 } = {}) {
-  const screen = { value: window([button("Turn on")]) };
+function pointerSetup({ readDelayMs = 0, focusedInput } = {}) {
+  const screen = { value: window([button("Turn on")], focusedInput ? { focusedInput } : {}) };
   const reader = new UiaReader(async () => {
     if (readDelayMs) await new Promise((r) => setTimeout(r, readDelayMs));
     return screen.value;
@@ -643,6 +643,7 @@ function pointerSetup({ readDelayMs = 0 } = {}) {
         screen.value = window([button("Turn off")]);
         return { ok: true, method: "invoke" };
       },
+      input: async () => ({ ok: true }),
     },
     pointer,
     enabled: () => true,
@@ -692,4 +693,180 @@ test("pointing and then clicking at once lets both finish", async () => {
   assert.equal((await pointed).ok, true);
   assert.equal((await clicked).outcome, "verified");
   actions.cancel();
+});
+
+test("pointing and then typing at once lets both finish", async () => {
+  const { actions, point } = pointerSetup({
+    readDelayMs: 20,
+    focusedInput: { runtimeId: "9.1", eligible: true },
+  });
+  const read = await actions.read("t-1", signal());
+  const pointed = point(read.snapshot_id, signal());
+  const typed = actions.input(
+    "t-1",
+    {
+      call_id: "c-i",
+      based_on_frame_id: null,
+      snapshot_id: read.snapshot_id,
+      input: { kind: "type_text", text: "hi" },
+    },
+    signal(),
+  );
+  assert.equal((await pointed).ok, true);
+  const typedResult = await typed;
+  assert.equal(typedResult.outcome, "not_verified", typedResult.detail);
+  actions.cancel();
+});
+
+function inputSetup(options = {}) {
+  const focus = { runtimeId: "9.1", eligible: true };
+  const screen = { value: window([button("Turn on")], { focusedInput: focus }) };
+  const sent = [];
+  const actions = new ScreenActions({
+    reader: new UiaReader(async () => {
+      options.onRead?.();
+      return screen.value;
+    }),
+    driver: {
+      click: async () => ({ ok: false }),
+      input: async (target, value, sig) => {
+        sent.push({ target, value });
+        return options.dispatch ? options.dispatch(sig) : { ok: true };
+      },
+    },
+    enabled: options.enabled ?? (() => true),
+    canClick: options.canClick ?? (() => true),
+    now: options.now,
+    timing: options.timing,
+  });
+  return { actions, screen, sent };
+}
+
+const inputProposal = (snapshotId, input = { kind: "type_text", text: "hello" }) => ({
+  call_id: "input-1",
+  based_on_frame_id: "f-1",
+  snapshot_id: snapshotId,
+  input,
+});
+
+test("an eligible focused input dispatches once, without claiming verification", async () => {
+  const { actions, sent } = inputSetup();
+  const read = await actions.read("task", signal());
+  assert.match(read.detail, /focused editor/i);
+  const result = await actions.input("task", inputProposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "not_verified");
+  assert.equal(result.ok, false);
+  assert.deepEqual(sent, [
+    {
+      target: { windowId: "22", processId: 123, runtimeId: "9.1" },
+      value: { kind: "type_text", text: "hello" },
+    },
+  ]);
+  assert.equal(result.detail.includes("hello"), false);
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(sent.length, 1);
+});
+
+test("input rejects forbidden keys, stale and foreign snapshots, focus changes and denied consent", async () => {
+  let now = 1000;
+  let allow = true;
+  const { actions, screen, sent } = inputSetup({ now: () => now, canClick: () => allow });
+  let read = await actions.read("task", signal());
+  assert.equal(
+    (await actions.input("other", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(
+    (
+      await actions.input(
+        "task",
+        inputProposal(read.snapshot_id, { kind: "press_key", key: "Enter" }),
+        signal(),
+      )
+    ).outcome,
+    "blocked",
+  );
+  read = await actions.read("task", signal());
+  now += 10001;
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  read = await actions.read("task", signal());
+  allow = false;
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  allow = true;
+  read = await actions.read("task", signal());
+  screen.value.focusedInput = { runtimeId: "9.2", eligible: true };
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(sent.length, 0);
+});
+
+test("Stop invalidates input and a queued second action cannot run", async () => {
+  let resolve;
+  const { actions, sent } = inputSetup({
+    dispatch: () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  });
+  const read = await actions.read("task", signal());
+  const pending = actions.input("task", inputProposal(read.snapshot_id), signal());
+  while (!resolve) await new Promise((r) => setImmediate(r));
+  const next = await actions.read("task", signal());
+  assert.equal(
+    (await actions.click("task", proposal(next.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  actions.cancel();
+  resolve({ ok: true });
+  assert.equal((await pending).outcome, "cancelled");
+  assert.equal(
+    (await actions.input("task", inputProposal(next.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(sent.length, 1);
+});
+
+test("native input rechecks freshness after asynchronous focus resolution", async () => {
+  let now = 1000;
+  let reads = 0;
+  const { actions, sent } = inputSetup({
+    now: () => now,
+    onRead: () => {
+      if (++reads === 2) now += 10001;
+    },
+  });
+  const read = await actions.read("task", signal());
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(sent.length, 0);
+});
+
+test("a timing log failure on input does not leave native input stuck as busy", async () => {
+  let failing = true;
+  const timing = {
+    record(event) {
+      if (failing && event.stage === "action_proposed") throw new Error("disk full");
+    },
+  };
+  const { actions, sent } = inputSetup({ timing });
+  const first = await actions.read("task", signal());
+  await actions.input("task", inputProposal(first.snapshot_id), signal()).catch(() => {});
+  failing = false;
+  const second = await actions.read("task", signal());
+  const result = await actions.input("task", inputProposal(second.snapshot_id), signal());
+  assert.equal(result.outcome, "not_verified");
+  assert.equal(sent.length, 1);
 });

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DiagramNode(BaseModel):
@@ -20,6 +20,18 @@ class DiagramEdge(BaseModel):
     source: str = Field(description="id of the node the arrow starts at")
     target: str = Field(description="id of the node the arrow points to")
     label: str = Field(default="", description="Optional text on the arrow")
+
+
+class DesktopInput(BaseModel):
+    """One bounded input operation; only fields for the selected kind are allowed."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["type_text", "press_key", "scroll"]
+    text: str | None = None
+    key: Literal["Tab", "Shift+Tab", "Left", "Right", "Up", "Down", "Home", "End"] | None = None
+    direction: Literal["up", "down"] | None = None
+    pages: int | None = None
 
 
 class DrawShape(BaseModel):

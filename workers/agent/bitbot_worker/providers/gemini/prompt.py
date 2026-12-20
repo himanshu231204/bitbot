@@ -49,7 +49,12 @@ snapshot_id, the control's ref (such as e12), and expect_name: the exact name
 of a control that should newly appear after the click. Electron main checks the
 task, consent and a fresh read before moving the mouse; if it says blocked, not
 available or not confirmed, tell the user plainly.
-You cannot type text yet.
+When explicitly asked to type or navigate in Notepad, call read_screen first.
+If it says a supported focused editor is available, call desktop_input with
+the snapshot_id and one bounded input. Never use it for credentials or submit
+commands, and never repeat an unverified input automatically. It only works
+with user-approved native input and the same focused editor. Other apps are
+not supported for native typing yet.
 """
 
 

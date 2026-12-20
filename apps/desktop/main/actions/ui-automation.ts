@@ -45,7 +45,13 @@ export interface NativeTarget {
   /** Exact (uncapped) control names in the same fresh read. */
   visibleNames: string[];
 }
+export interface FocusedInputTarget {
+  windowId: string;
+  processId: number;
+  runtimeId: string;
+}
 export interface UiaSnapshot {
+  inputAvailable: boolean;
   id: string;
   /** Target-window DPI awareness value, not a monitor-coordinate scale. */
   dpi: number;
@@ -65,6 +71,7 @@ interface Observation {
   dpi: number;
   bounds: UiaBounds;
   controls: Control[];
+  focusedInput: string | null;
 }
 type Source = (signal?: AbortSignal) => Promise<unknown>;
 
@@ -146,10 +153,19 @@ function parse(input: unknown): Observation | null {
       bounds: rectangle,
     });
   }
+  const focus = record(r.focusedInput);
+  const focusedInput =
+    focus?.eligible === true &&
+    typeof focus.runtimeId === "string" &&
+    focus.runtimeId.length <= 200 &&
+    /^-?\d+(\.-?\d+)*$/.test(focus.runtimeId)
+      ? focus.runtimeId
+      : null;
   return {
     windowId,
     processId,
     dpi,
+    focusedInput,
     bounds: windowBounds,
     controls: valid.filter((c) => !duplicates.has(c.runtimeId)).slice(0, MAX_CONTROLS),
   };
@@ -262,9 +278,41 @@ export class UiaReader {
     this.latest = { id, observation, refs };
     return {
       id,
+      inputAvailable: observation.focusedInput !== null,
       dpi: observation.dpi,
       bounds: { ...observation.bounds },
       elements: [...refs].map(([ref, c]) => publicElement(c, ref)),
+    };
+  }
+
+  /** Main-private focused input identity from the same eligible snapshot. */
+  async resolveInputTarget(
+    snapshotId: string,
+    signal?: AbortSignal,
+  ): Promise<FocusedInputTarget | null> {
+    const snapshot = this.latest;
+    if (
+      !snapshot ||
+      snapshot.id !== snapshotId ||
+      !snapshot.observation.focusedInput ||
+      signal?.aborted
+    )
+      return null;
+    const epoch = this.epoch;
+    const sequence = ++this.resolveSequence;
+    const observation = await this.read(signal);
+    if (epoch !== this.epoch || sequence !== this.resolveSequence || signal?.aborted) return null;
+    if (
+      !observation ||
+      observation.windowId !== snapshot.observation.windowId ||
+      observation.processId !== snapshot.observation.processId ||
+      observation.focusedInput !== snapshot.observation.focusedInput
+    )
+      return null;
+    return {
+      windowId: observation.windowId,
+      processId: observation.processId,
+      runtimeId: observation.focusedInput,
     };
   }
 

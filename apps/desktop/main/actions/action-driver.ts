@@ -6,8 +6,13 @@
  */
 import { execFile } from "node:child_process";
 import path from "node:path";
-import type { NativeTarget } from "./ui-automation";
-import type { ActionDriver, DriverResult } from "./screen-actions";
+import type { FocusedInputTarget, NativeTarget } from "./ui-automation";
+import {
+  validNativeInput,
+  type ActionDriver,
+  type DriverResult,
+  type NativeInput,
+} from "./screen-actions";
 import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host.js";
 
 /** The drawn cursor's balanced speed: 200 to 550 ms, 2 px per ms between. */
@@ -58,8 +63,46 @@ function parse(stdout: string | null): DriverResult {
   return { ok: false };
 }
 
+export const windowsInputHost: ClickHost = (input, signal) => {
+  if (process.platform !== "win32" || signal.aborted) return Promise.resolve(null);
+  const executable = powershellExecutable();
+  const env = powershellEnv();
+  if (!executable || !env) return Promise.resolve(null);
+  const script = path.join(path.dirname(clickScriptPath()), "uia-input.ps1");
+  return new Promise((resolve) => {
+    const child = execFile(
+      executable,
+      powershellArgs(script),
+      { env, windowsHide: true, timeout: 5000, maxBuffer: 4096, signal, encoding: "utf8" },
+      (error, stdout) => resolve(error || signal.aborted ? null : stdout),
+    );
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(input);
+  });
+};
+
 export class PowerShellActionDriver implements ActionDriver {
-  constructor(private readonly host: ClickHost = windowsClickHost) {}
+  constructor(
+    private readonly host: ClickHost = windowsClickHost,
+    private readonly inputHost: ClickHost = windowsInputHost,
+  ) {}
+
+  async input(
+    target: FocusedInputTarget,
+    value: NativeInput,
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; blocked?: boolean }> {
+    if (signal.aborted || !validNativeInput(value)) return { ok: false };
+    try {
+      const output = await this.inputHost(JSON.stringify({ ...target, input: value }), signal);
+      const answer = output ? JSON.parse(output) : null;
+      if (!signal.aborted && answer?.ok === false && answer?.blocked === true)
+        return { ok: false, blocked: true };
+      return { ok: !signal.aborted && answer?.ok === true };
+    } catch {
+      return { ok: false };
+    }
+  }
 
   async click(target: NativeTarget, signal: AbortSignal): Promise<DriverResult> {
     if (signal.aborted) return { ok: false };

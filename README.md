@@ -32,10 +32,11 @@ The floating BitBot bar uses the original mascot and starts compact; expand for 
 - **The Python worker** (`workers/agent`) runs Google ADK. It talks to Gemini Live, or to a scripted fake session so tests need no API key.
 - **Shared contracts** (`packages/contracts`) are versioned JSON Schemas that both sides validate, so a change to a message is a change to the schema first.
 - **Memory** is optional and off by default. BitBot keeps the conversation across Stop while the app runs, and with "Remember conversations" on it saves short text notes in a local SQLite file that only Electron main opens. Memory text is sent to Google for embeddings only while that setting is on. See [docs/memory.md](docs/memory.md).
-- **Pointing and clicking** are Windows previews (`BITBOT_DESKTOP_ACTIONS=1`). Gemini Live can point while you share the screen. To enable real clicks, allow actions at session start and choose **Allow clicks**. Electron main checks each proposal against the active task and a fresh read of the window. It reports a verified click when the expected control appears. See [apps/desktop](apps/desktop/README.md#clicking-for-you-off-by-default).
+- **Pointing and clicking** are Windows previews (`BITBOT_DESKTOP_ACTIONS=1`). Gemini Live can point while you share the screen. To enable real clicks, allow actions at session start and choose **Allow clicks and input**. Electron main checks each proposal against the active task and a fresh read of the window. It reports a verified click when the expected control appears. See [apps/desktop](apps/desktop/README.md#clicking-for-you-off-by-default).
 - **Bounded write actions:** `open_app` opens an allowlisted app by name (no shells, script hosts or uninstallers) and `edit_file` edits one file in a folder you choose, after you confirm. Both run only in Electron main under a separate actions consent asked at the start of Gemini sessions, and the model only proposes. See [apps/desktop/main](apps/desktop/main/README.md#bounded-write-actions-31).
 - **Drawing on the desktop:** on Windows, diagrams and the model's marks (arrows, circles, boxes, text) are painted in click-through overlay windows that screen capture leaves out. See [apps/desktop/overlay](apps/desktop/overlay/README.md).
-- **Planned:** takeover and review before risky steps, typing and scrolling, and connectors such as Gmail and Buffer through the MCP host in `packages/integrations`.
+- **Limited native input:** Notepad only, with a fresh eligible focused editor, explicit permission, one bounded text/navigation/scroll proposal at a time. A dispatched input is not a verified result. Other applications are not supported yet.
+- **Planned:** takeover and review before risky steps, broader typing and scrolling, and connectors such as Gmail and Buffer through the MCP host in `packages/integrations`.
 
 The design decisions behind this (the Skydive comparison, the live loop, framework choice, interruption and privacy rules) are in [docs/design.md](docs/design.md).
 
@@ -54,7 +55,7 @@ This is the state of `main` on 20 December 2026. "Tested in CI" means automated 
 | Running cost estimate and session limit | Built; an estimate, not a billing cap | `BITBOT_SESSION_LIMIT_USD` |
 | Read the window's controls (`read_screen`) | Works on Windows; tested in CI | `BITBOT_DESKTOP_ACTIONS=1` |
 | Point at a control (`show_annotation`) | Wired to Gemini Live; real-monitor and DPI checks pending ([#30](https://github.com/himanshu231204/bitbot/issues/30)) | `BITBOT_DESKTOP_ACTIONS=1` and screen sharing |
-| Click a control with the real mouse, then check it worked (`click_element`) | Native driver exercised in Windows CI; live Gemini hardware check pending | `BITBOT_DESKTOP_ACTIONS=1`, screen sharing, actions consent and **Allow clicks** |
+| Click a control with the real mouse, then check it worked (`click_element`) | Native driver exercised in Windows CI; live Gemini hardware check pending | `BITBOT_DESKTOP_ACTIONS=1`, screen sharing, actions consent and **Allow clicks and input** |
 | Open an allowlisted app (`open_app`) and edit a file in a folder you choose (`edit_file`) | Built; not run on Windows hardware | Actions consent at the start of a Gemini session, or `BITBOT_DESKTOP_ACTIONS=1` |
 | Connectors through MCP | Plugin host built in `packages/integrations`; not connected to the app, no Gmail or Buffer yet | Not available yet |
 | Offline session with Gemma through Ollama | Worker only; the desktop cannot pick it yet | `python -m bitbot_worker --session ollama` |

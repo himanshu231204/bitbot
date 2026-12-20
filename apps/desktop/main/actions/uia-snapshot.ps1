@@ -83,7 +83,16 @@ public static class BitBotForeground {
         [BitBotForeground]::GetDpiForWindow($hwnd) -ne $dpi -or -not $finalBounds -or
         $windowBounds.x -ne $finalBounds.x -or $windowBounds.y -ne $finalBounds.y -or
         $windowBounds.width -ne $finalBounds.width -or $windowBounds.height -ne $finalBounds.height) { throw 'Unavailable' }
-    @{ windowId = $hwnd.ToInt64().ToString(); processId = $processId; dpi = $dpi; bounds = $windowBounds; controls = @($controls.ToArray()) } | ConvertTo-Json -Depth 5 -Compress
+    $focusedInput = $null
+    $policy = Join-Path $PSScriptRoot 'uia-input-policy.ps1'
+    if (Test-Path -LiteralPath $policy) {
+        . $policy
+        $focusedInput = Get-BitBotFocusedInput $hwnd $processId
+    }
+    [uint32]$focusPid = 0
+    [void][BitBotForeground]::GetWindowThreadProcessId($hwnd, [ref]$focusPid)
+    if ([BitBotForeground]::GetForegroundWindow() -ne $hwnd -or $focusPid -ne $processId) { throw 'Unavailable' }
+    @{ windowId = $hwnd.ToInt64().ToString(); processId = $processId; dpi = $dpi; bounds = $windowBounds; controls = @($controls.ToArray()); focusedInput = $focusedInput } | ConvertTo-Json -Depth 5 -Compress
 } catch {
     # Fixed failure only, never emit native exception text or private observation data.
     'null'

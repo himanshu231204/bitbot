@@ -260,7 +260,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
             self._adk = (runner, sessions, session_id)
             return runner, user_id, session_id
 
-        blocking = {self.read_screen, self.recall_memory, self.click_element}
+        blocking = {self.read_screen, self.recall_memory, self.click_element, self.desktop_input}
         tools = []
         for method in (
             self.draw_diagram,
@@ -268,6 +268,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
             self.show_annotation,
             self.clear_annotations,
             self.click_element,
+            self.desktop_input,
             self.draw_on_screen,
             self.recall_memory,
             self.remember_preference,

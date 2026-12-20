@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Add an opt-in Windows native input pilot for focused Notepad text insertion, navigation keys and page scrolling with fresh focus checks and Stop cancellation.
+
 ### Changed
 
 - Moved the Gemini Live worker modules into `bitbot_worker/providers/gemini/` without changing behaviour: `gemini_live.py` is now `providers/gemini/live.py`, and `gemini_media.py`, `gemini_desktop_tools.py`, `gemini_events.py`, `gemini_prompt.py` and `gemini_tools.py` dropped their prefix the same way. The worker wheel now lists the new packages, and a test checks that every package is listed.

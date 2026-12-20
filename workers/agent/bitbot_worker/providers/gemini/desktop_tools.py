@@ -14,6 +14,7 @@ from typing import Any
 from ...live import LiveEvent
 from .prompt import _one_line
 from .tools import (
+    DesktopInput,
     DiagramEdge,
     DiagramNode,
     DrawShape,
@@ -132,6 +133,20 @@ class _DesktopToolsMixin:
         """
         args = {"snapshot_id": snapshot_id, "ref": ref, "expect_name": expect_name}
         return await self._ask_desktop("click_element", args, tool_context)
+
+    async def desktop_input(self, snapshot_id: str, input: DesktopInput, tool_context) -> dict:
+        """Request one input in the supported focused local editor from read_screen.
+
+        Args:
+          snapshot_id: The latest snapshot with an eligible focused editor.
+          input: type_text (1–256 printable characters, no newline), press_key
+            (navigation only), or scroll (up/down, one to three pages).
+        A dispatched result is not verified; do not repeat it automatically.
+        """
+        value = input.model_dump(exclude_none=True) if isinstance(input, DesktopInput) else input
+        return await self._ask_desktop(
+            "desktop_input", {"snapshot_id": snapshot_id, "input": value}, tool_context
+        )
 
     async def open_app(self, app: str, tool_context) -> dict:
         """Ask Electron main to open an app by name. The model only proposes; main decides.
