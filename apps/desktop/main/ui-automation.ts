@@ -169,7 +169,7 @@ export async function readWindowsUia(signal?: AbortSignal): Promise<unknown> {
   const env = powershellEnv();
   if (!executable || !env) return null;
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       executable,
       powershellArgs(uiaScriptPath()),
       {
@@ -189,6 +189,8 @@ export async function readWindowsUia(signal?: AbortSignal): Promise<unknown> {
         }
       },
     );
+    // An open stdin can keep powershell.exe waiting for input; send none.
+    child.stdin?.end();
   });
 }
 

@@ -6,9 +6,17 @@ try {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
     # PowerShell does not load the client-side providers that describe Win32
     # and Windows Forms controls; without them a button reads as a Pane.
+    # In Windows PowerShell 5.1 the first registration often throws and the
+    # second succeeds (microsoft/Windows-Containers#47). Without providers,
+    # controls that speak UI Automation themselves still read, so carry on.
     Add-Type -AssemblyName UIAutomationClientsideProviders
-    [System.Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly(
-        [UIAutomationClientsideProviders.UIAutomationClientSideProviders].Assembly.GetName())
+    $bitbotProviders = [UIAutomationClientsideProviders.UIAutomationClientSideProviders].Assembly.GetName()
+    foreach ($bitbotTry in 1..2) {
+        try {
+            [System.Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly($bitbotProviders)
+            break
+        } catch { }
+    }
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
