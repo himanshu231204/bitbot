@@ -517,6 +517,18 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 gemini_tools.DesktopInput(**invalid)
 
+    async def test_browser_tool_correlates_result(self):
+        await self.session.start_turn(2, "open example")
+        call = asyncio.create_task(
+            self.session.browser_navigate("https://example.com/", tool_context("fc-web"))
+        )
+        (ask,) = await self.next_events(1)
+        self.assertEqual(
+            (ask.name, ask.args), ("browser_navigate", {"url": "https://example.com/"})
+        )
+        await self.session.send_tool_result("fc-web", True, "Loaded")
+        self.assertEqual(await asyncio.wait_for(call, 1), {"ok": True, "detail": "Loaded"})
+
     async def test_open_app_proposal_reaches_ask_desktop_and_returns_desktop_result(self):
         await self.session.start_turn(2, "open notepad")
         call = asyncio.create_task(self.session.open_app("Notepad", tool_context("fc-o")))
@@ -581,6 +593,9 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
                 "clear_annotations",
                 "click_element",
                 "desktop_input",
+                "browser_navigate",
+                "browser_read_page",
+                "browser_action",
                 "draw_on_screen",
                 "recall_memory",
                 "remember_preference",
@@ -595,6 +610,8 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         # A click waits for main's verified or not-confirmed answer.
         self.assertIs(tools["click_element"].behavior, types.Behavior.BLOCKING)
         self.assertIs(tools["desktop_input"].behavior, types.Behavior.BLOCKING)
+        self.assertIs(tools["browser_navigate"].behavior, types.Behavior.BLOCKING)
+        self.assertIs(tools["browser_read_page"].behavior, types.Behavior.BLOCKING)
         for name in (
             "draw_diagram",
             "show_annotation",

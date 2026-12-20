@@ -148,7 +148,7 @@ export interface BridgeEvents {
 /** A screen-tool proposal from the worker, validated against the active task. */
 export interface ScreenToolRequest {
   taskId: string;
-  type: "open_app" | "edit_file";
+  type: "open_app" | "edit_file" | "browser_navigate" | "browser_read_page" | "browser_action";
   payload: Record<string, unknown>;
   signal: AbortSignal;
   /** True while this request's task is still the bridge's active task. */
@@ -209,6 +209,9 @@ const FROM_WORKER = new Set([
   "edit_file",
   "click_element",
   "desktop_input",
+  "browser_navigate",
+  "browser_read_page",
+  "browser_action",
   "draw_on_screen",
   "recall_memory",
   "memory_recap",
@@ -600,6 +603,11 @@ export class WorkerBridge {
         return this.onPoint(taskId, p);
       case "recall_memory":
         return this.onRecallMemory(taskId, p);
+      case "browser_navigate":
+      case "browser_read_page":
+      case "browser_action":
+        void this.onBrowserAction(taskId, msg.type, p);
+        return;
       case "open_app":
       case "edit_file":
         void this.onAction(taskId, msg.type, p);
@@ -815,6 +823,37 @@ export class WorkerBridge {
    * screen signal, which Stop, a new task, completion and shutdown abort, and
    * write its result back only if the task is still the active one.
    */
+  private async onBrowserAction(
+    taskId: string,
+    type: ScreenToolRequest["type"],
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const signal = this.screenSignal(taskId);
+    const call_id = payload.call_id as string;
+    const handler = this.options.screenTools;
+    let result: ScreenToolResult = { ok: false, detail: "Browser tools are unavailable." };
+    try {
+      if (handler && !signal.aborted && this.active === taskId) {
+        result = await handler({
+          taskId,
+          type,
+          payload,
+          signal,
+          isCurrentTask: () => !signal.aborted && this.active === taskId,
+        });
+      }
+    } catch {
+      result = { ok: false, detail: "Browser operation failed." };
+    }
+    if (!signal.aborted)
+      this.answerScreen(taskId, {
+        call_id,
+        ok: result.ok,
+        detail: result.detail,
+        ...(result.snapshot_id ? { snapshot_id: result.snapshot_id } : {}),
+      });
+  }
+
   private async onAction(taskId: string, type: string, p: Record<string, unknown>): Promise<void> {
     const callId = p.call_id as string;
     const handler = this.options.screenTools;
