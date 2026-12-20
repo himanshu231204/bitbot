@@ -18,7 +18,8 @@ from .test_gemini_live import FAKE_KEY, StubRunner
 
 try:
     from bitbot_worker import gemini_live
-    from bitbot_worker.gemini_live import GeminiLiveSession, build_instruction
+    from bitbot_worker.gemini_live import GeminiLiveSession
+    from bitbot_worker.gemini_prompt import build_instruction
     from google.adk.events import Event
     from google.adk.events.event_actions import EventActions
     from google.genai import types
