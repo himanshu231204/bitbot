@@ -35,6 +35,9 @@ TOOL_RESULT_TIMEOUT_S = 15.0
 READ_SCREEN_TIMEOUT_S = 3.0
 # recall_memory waits for main's search, which may call the embedding API (5 s limit).
 RECALL_TIMEOUT_S = 8.0
+# An edit waits for the user to answer main's Apply/Discard dialog, which main
+# closes after 120 s, so the worker waits longer than that.
+EDIT_FILE_TIMEOUT_S = 150.0
 MAX_MEMORY_LINE = 600
 APP_NAME = "bitbot"
 MAX_WORKER_AUDIO_CHUNKS = 10
@@ -1084,7 +1087,7 @@ class GeminiLiveSession:
           content: The full new file contents.
         """
         return await self._ask_desktop(
-            "edit_file", {"path": path, "content": content}, tool_context
+            "edit_file", {"path": path, "content": content}, tool_context, EDIT_FILE_TIMEOUT_S
         )
 
     async def recall_memory(self, query: str, tool_context) -> dict:

@@ -27,8 +27,14 @@ import type { TimingLog } from "./timing-log";
 export interface FileEditorDeps {
   /** The session's chosen workspace folder (absolute, main-only). Null until chosen. */
   workspaceRoot: () => string | null;
-  /** Native confirmation. Returns true only on "Apply edits". */
-  confirm: (summary: { basename: string; oldLines: number; newLines: number }) => Promise<boolean>;
+  /**
+   * Native confirmation. Returns true only on "Apply edits". The signal aborts
+   * on Stop, a new task or session end, and the dialog then closes as Discard.
+   */
+  confirm: (
+    summary: { basename: string; oldLines: number; newLines: number },
+    signal: AbortSignal,
+  ) => Promise<boolean>;
   /** True while this request's task is still the bridge's active task. */
   isCurrentTask: () => boolean;
   /** Opt-in timing logger; records `verified_action` on an applied edit. */
@@ -89,8 +95,10 @@ export class FileEditor {
     relPath: string,
     content: string,
     isCurrentTask: () => boolean,
+    signal: AbortSignal = new AbortController().signal,
   ): Promise<ScreenToolResult> {
-    const current = isCurrentTask;
+    const current = () => !signal.aborted && isCurrentTask();
+    if (!current()) return { ok: false, detail: NOT_CURRENT };
 
     // 1. A workspace folder must be chosen.
     const root = this.deps.workspaceRoot();
@@ -159,11 +167,14 @@ export class FileEditor {
     if (newBytes.length > MAX_CONTENT_BYTES) return { ok: false, detail: CONTENT_TOO_LARGE };
 
     // 7. Confirmation names the file and the size of the change.
-    const confirmed = await this.deps.confirm({
-      basename: path.basename(target),
-      oldLines: lineCount(oldText),
-      newLines: lineCount(content),
-    });
+    const confirmed = await this.deps.confirm(
+      {
+        basename: path.basename(target),
+        oldLines: lineCount(oldText),
+        newLines: lineCount(content),
+      },
+      signal,
+    );
     if (!confirmed) return { ok: false, detail: CONFIRM_DECLINED };
 
     // 8. Task-epoch re-check after the dialog answers.

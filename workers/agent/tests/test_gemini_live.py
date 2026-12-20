@@ -385,6 +385,22 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             result = await self.session.read_screen(tool_context("slow-read"))
         self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
 
+    async def test_edit_file_waits_for_the_confirmation_past_the_usual_timeout(self):
+        # Main keeps its Apply/Discard dialog open for up to 120 s, so the worker
+        # must not report "did not answer" while the user is still deciding.
+        self.assertGreaterEqual(gemini_live.EDIT_FILE_TIMEOUT_S, 150)
+        await self.session.start_turn(1, "edit notes")
+        with mock.patch.object(gemini_live, "TOOL_RESULT_TIMEOUT_S", 0.02):
+            call = asyncio.create_task(
+                self.session.edit_file("notes.txt", "hi\n", tool_context("fc-edit"))
+            )
+            await asyncio.sleep(0.1)
+            self.assertFalse(call.done(), "edit_file gave up while the dialog was open")
+            await self.session.send_tool_result("fc-edit", True, "edited notes.txt")
+            self.assertEqual(
+                await asyncio.wait_for(call, 1), {"ok": True, "detail": "edited notes.txt"}
+            )
+
     async def test_draw_on_screen_becomes_a_tool_call_in_contract_shape(self):
         await self.session.start_turn(2, "circle the run button")
         shapes = [

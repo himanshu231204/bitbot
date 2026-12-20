@@ -371,3 +371,54 @@ describe("FileEditor.editFile", () => {
     }
   });
 });
+
+test("Stop while the confirmation is open closes it and writes nothing", async () => {
+  const { root, cleanup } = makeWorkspace();
+  try {
+    write(root, "notes.txt", Buffer.from("old\n"));
+    let confirmSignal = null;
+    const editor = new FileEditor({
+      workspaceRoot: () => root,
+      // Like Electron's dialog: an aborted signal closes the box as Discard.
+      confirm: (_summary, signal) =>
+        new Promise((resolve) => {
+          confirmSignal = signal;
+          signal.addEventListener("abort", () => resolve(false), { once: true });
+        }),
+      isCurrentTask: () => true,
+    });
+    const stop = new AbortController();
+    const pending = editor.editFile("notes.txt", "new\n", () => !stop.signal.aborted, stop.signal);
+    await waitFor(() => confirmSignal !== null);
+    assert.equal(confirmSignal.aborted, false);
+    stop.abort();
+    const r = await pending;
+    assert.equal(r.ok, false);
+    assert.equal(confirmSignal.aborted, true, "the dialog's signal follows Stop");
+    assert.equal(read(join(root, "notes.txt")).toString("utf8"), "old\n");
+  } finally {
+    cleanup();
+  }
+});
+
+test("an already stopped edit asks nothing", async () => {
+  const { root, cleanup } = makeWorkspace();
+  try {
+    write(root, "notes.txt", Buffer.from("old\n"));
+    let asked = 0;
+    const editor = new FileEditor({
+      workspaceRoot: () => root,
+      confirm: async () => {
+        asked++;
+        return true;
+      },
+      isCurrentTask: () => true,
+    });
+    const r = await editor.editFile("notes.txt", "new\n", () => true, AbortSignal.abort());
+    assert.equal(r.ok, false);
+    assert.equal(asked, 0);
+    assert.equal(read(join(root, "notes.txt")).toString("utf8"), "old\n");
+  } finally {
+    cleanup();
+  }
+});

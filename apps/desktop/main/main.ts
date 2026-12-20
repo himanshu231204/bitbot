@@ -465,10 +465,17 @@ async function foregroundImageName(): Promise<string | null> {
  * only) and the size of the change. `["Discard", "Apply edits"]`, default
  * Discard (button index 0). Returns true only on "Apply edits".
  */
+/** The worker waits 150 s for an edit (EDIT_FILE_TIMEOUT_S), so close first. */
+const EDIT_CONFIRM_MS = 120_000;
+
 async function confirmEditFile(
   bar: BrowserWindow,
   summary: { basename: string; oldLines: number; newLines: number },
+  signal: AbortSignal,
 ): Promise<boolean> {
+  // Closed as Discard on Stop, a new task or session end, and after
+  // EDIT_CONFIRM_MS so it never outlives the worker's wait for the answer.
+  const closeOn = AbortSignal.any([signal, AbortSignal.timeout(EDIT_CONFIRM_MS)]);
   const { response } = await dialog.showMessageBox(bar, {
     type: "question",
     message: `Edit "${summary.basename}"?`,
@@ -478,7 +485,9 @@ async function confirmEditFile(
     buttons: ["Discard", "Apply edits"],
     defaultId: 0,
     cancelId: 0,
+    signal: closeOn,
   });
+  if (closeOn.aborted) return false;
   return response === 1;
 }
 
@@ -862,7 +871,7 @@ function registerIpc(
   });
   const editor = new FileEditor({
     workspaceRoot: () => workspaceRoot,
-    confirm: (summary) => confirmEditFile(bar, summary),
+    confirm: (summary, signal) => confirmEditFile(bar, summary, signal),
     isCurrentTask: () => handle?.bridge.activeTask !== null,
     timing: timingLog,
     now: () => performance.now(),
@@ -881,6 +890,7 @@ function registerIpc(
       typeof p.path === "string" ? p.path : "",
       typeof p.content === "string" ? p.content : "",
       req.isCurrentTask,
+      req.signal,
     );
   };
   // Only the bar's own page may call these.

@@ -95,6 +95,7 @@ export class ScreenTools {
     relPath: string,
     content: string,
     isCurrentTask: () => boolean,
+    signal?: AbortSignal,
   ): Promise<ScreenToolResult> {
     if (!this.deps.canActions?.()) return { ok: false, detail: EDIT_NOT_ALLOWED };
     const editor = this.deps.editor;
@@ -102,7 +103,7 @@ export class ScreenTools {
     if (this.busy) return { ok: false, detail: EDIT_BUSY };
     this.busy = true;
     try {
-      return await editor.editFile(relPath, content, isCurrentTask);
+      return await editor.editFile(relPath, content, isCurrentTask, signal);
     } finally {
       this.busy = false;
     }
