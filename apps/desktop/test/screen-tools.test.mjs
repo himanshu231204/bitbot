@@ -242,3 +242,52 @@ test("a launch the launcher refused is reported as not opened, and a new session
   tools.resetLaunchCount();
   assert.equal(resets, 1);
 });
+
+test("Stop while open_app is resolving the name opens nothing", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  let launches = 0;
+  const launcher = {
+    resolve: async () => {
+      await gate;
+      return { kind: "one", app: { name: "Notepad", targetPath: "C:\\n.exe" } };
+    },
+    launch: async () => {
+      launches++;
+      return { launched: true, verified: true };
+    },
+  };
+  const tools = new ScreenTools({ canActions: () => true, launcher });
+  const stop = new AbortController();
+  const pending = tools.openApp("Notepad", () => !stop.signal.aborted, stop.signal);
+  stop.abort();
+  release();
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(launches, 0, "nothing was launched after Stop");
+});
+
+test("open_app for a task that is no longer current opens nothing", async () => {
+  let launches = 0;
+  const launcher = {
+    resolve: async () => ({ kind: "one", app: { name: "Notepad", targetPath: "C:\\n.exe" } }),
+    launch: async () => {
+      launches++;
+      return { launched: true, verified: true };
+    },
+  };
+  let consent = true;
+  const tools = new ScreenTools({ canActions: () => consent, launcher });
+  assert.equal((await tools.openApp("Notepad", () => false)).ok, false);
+  const revoked = {
+    resolve: async () => {
+      consent = false;
+      return { kind: "one", app: { name: "Notepad", targetPath: "C:\\n.exe" } };
+    },
+    launch: launcher.launch,
+  };
+  const tools2 = new ScreenTools({ canActions: () => consent, launcher: revoked });
+  consent = true;
+  assert.equal((await tools2.openApp("Notepad", () => true)).ok, false);
+  assert.equal(launches, 0);
+});

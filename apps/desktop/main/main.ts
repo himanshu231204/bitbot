@@ -885,7 +885,13 @@ function registerIpc(
   });
   const screenToolsHandler: ScreenToolsHandler = (req) => {
     const p = req.payload;
-    if (req.type === "open_app") return screenTools.openApp(typeof p.app === "string" ? p.app : "");
+    if (req.type === "open_app") {
+      return screenTools.openApp(
+        typeof p.app === "string" ? p.app : "",
+        req.isCurrentTask,
+        req.signal,
+      );
+    }
     return screenTools.editFile(
       typeof p.path === "string" ? p.path : "",
       typeof p.content === "string" ? p.content : "",

@@ -22,6 +22,7 @@ const APP_NOT_FOUND = (name: string) => `I don't have an app called "${name}" in
 const APP_AMBIGUOUS = (name: string) =>
   `More than one app matches "${name}", so I won't open either.`;
 const OPEN_CAP = "BitBot has reached its session limit for opening apps.";
+const OPEN_STOPPED = "That request was stopped, so no app was opened.";
 const OPEN_NOT_STARTED =
   "BitBot could not open that app: it may have reached its session limit for opening apps.";
 const OPEN_VERIFIED = (name: string) => `opened ${name} and verified it is in front`;
@@ -56,8 +57,16 @@ export class ScreenTools {
    * retries into duplicate launches. Unknown, ambiguous and over-cap names
    * are refused with a speakable detail.
    */
-  async openApp(appName: string): Promise<ScreenToolResult> {
+  async openApp(
+    appName: string,
+    isCurrentTask: () => boolean = () => true,
+    signal?: AbortSignal,
+  ): Promise<ScreenToolResult> {
+    // Checked on entry and again right before the launch: Stop, a new task or
+    // a revoked grant while the name resolves opens nothing.
+    const allowed = () => !!this.deps.canActions?.() && isCurrentTask() && !signal?.aborted;
     if (!this.deps.canActions?.()) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
+    if (!allowed()) return { ok: false, detail: OPEN_STOPPED };
     if (this.busy) return { ok: false, detail: EDIT_BUSY };
     const launcher = this.deps.launcher;
     if (!launcher) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
@@ -69,6 +78,7 @@ export class ScreenTools {
         return { ok: false, detail: APP_AMBIGUOUS(appName) };
       }
       if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
+      if (!allowed()) return { ok: false, detail: OPEN_STOPPED };
       const { launched, verified } = await launcher.launch(resolution.app);
       if (!launched) return { ok: false, detail: OPEN_NOT_STARTED };
       this.launchCount++;
