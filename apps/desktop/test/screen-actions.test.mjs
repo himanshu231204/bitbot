@@ -396,3 +396,97 @@ test("a verification read that outlasts the window is cut off and not verified",
   assert.equal(readSignal.aborted, true);
   assert.ok(performance.now() - started < 1000);
 });
+
+test("point resolves on a fresh read, shows the pointer and keeps the snapshot for click", async () => {
+  const shown = [];
+  let cleared = 0;
+  const pointer = {
+    show: async (target, label, sig) => {
+      shown.push({ name: target.element.name, label, aborted: sig.aborted, signal: sig });
+      return { ok: true, detail: `Pointing at "${target.element.name}".` };
+    },
+    clear: () => {
+      cleared += 1;
+    },
+  };
+  const { actions, clicks } = setup();
+  const screen = { value: window([button("Turn on")]) };
+  const reader = new UiaReader(async () => screen.value);
+  const wired = new ScreenActions({
+    reader,
+    driver: {
+      click: async (target) => {
+        clicks.push(target);
+        screen.value = window([button("Turn off")]);
+        return { ok: true, method: "invoke" };
+      },
+    },
+    pointer,
+    enabled: () => true,
+    verifyTimeoutMs: 200,
+    verifyIntervalMs: 10,
+  });
+  const read = await wired.read("t-1", signal());
+  const pointed = await wired.point(
+    "t-1",
+    {
+      call_id: "c-p",
+      based_on_frame_id: null,
+      snapshot_id: read.snapshot_id,
+      target: { ref: "e1" },
+      label: "Turn on button",
+    },
+    signal(),
+  );
+  assert.equal(pointed.ok, true);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].name, "Turn on");
+  assert.equal(shown[0].label, "Turn on button");
+  assert.equal(shown[0].aborted, false);
+  // Snapshot stays valid for a follow-up click in the same turn.
+  const clicked = await wired.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(clicked.outcome, "verified");
+  // Turn completion invalidates the snapshot without hiding the pointer.
+  wired.cancel({ keepPointer: true });
+  assert.equal(cleared, 0);
+  assert.equal(shown[0].signal.aborted, false);
+  // Full cancel (Stop / pause / new task) clears and aborts the pointer signal.
+  wired.cancel();
+  assert.equal(cleared, 1);
+  assert.equal(shown[0].signal.aborted, true);
+  void actions;
+});
+
+test("point refuses stale, paused, missing-pointer or changed controls", async () => {
+  const shown = [];
+  const screen = { value: window([button("Turn on")]) };
+  let enabled = true;
+  const reader = new UiaReader(async () => screen.value);
+  const wired = new ScreenActions({
+    reader,
+    driver: { click: async () => ({ ok: true, method: "invoke" }) },
+    pointer: {
+      show: async (target, label) => {
+        shown.push({ name: target.element.name, label });
+        return { ok: true, detail: "Shown." };
+      },
+      clear: () => {},
+    },
+    enabled: () => enabled,
+  });
+  const pointArgs = (snapshot_id) => ({
+    call_id: "c-p",
+    based_on_frame_id: null,
+    snapshot_id,
+    target: { ref: "e1" },
+    label: "Here",
+  });
+  assert.equal((await wired.point("t-1", pointArgs("missing"), signal())).ok, false);
+  const read = await wired.read("t-1", signal());
+  assert.equal((await wired.point("other-task", pointArgs(read.snapshot_id), signal())).ok, false);
+  screen.value = window([button("Different")]);
+  assert.equal((await wired.point("t-1", pointArgs(read.snapshot_id), signal())).ok, false);
+  enabled = false;
+  assert.equal((await wired.point("t-1", pointArgs(read.snapshot_id), signal())).ok, false);
+  assert.equal(shown.length, 0);
+});

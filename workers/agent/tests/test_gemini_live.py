@@ -454,6 +454,22 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await point)["ok"], True)
         self.assertEqual((await clear)["ok"], True)
 
+    async def test_click_element_becomes_a_tool_call(self):
+        await self.session.start_turn(2, "click turn on")
+        task = asyncio.create_task(
+            self.session.click_element("s-4", "e2", "Turn off", tool_context("fc-clk"))
+        )
+        (event,) = await self.next_events(1)
+        self.assertEqual(
+            (event.name, event.args),
+            (
+                "click_element",
+                {"snapshot_id": "s-4", "ref": "e2", "expect_name": "Turn off"},
+            ),
+        )
+        await self.session.send_tool_result("fc-clk", True, "Clicked.")
+        self.assertEqual(await asyncio.wait_for(task, 1), {"ok": True, "detail": "Clicked."})
+
     async def test_open_app_proposal_reaches_ask_desktop_and_returns_desktop_result(self):
         await self.session.start_turn(2, "open notepad")
         call = asyncio.create_task(self.session.open_app("Notepad", tool_context("fc-o")))
@@ -516,6 +532,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
                 "read_screen",
                 "show_annotation",
                 "clear_annotations",
+                "click_element",
                 "draw_on_screen",
                 "recall_memory",
                 "remember_preference",
@@ -531,6 +548,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
             "draw_diagram",
             "show_annotation",
             "clear_annotations",
+            "click_element",
             "draw_on_screen",
             "remember_preference",
             "open_app",

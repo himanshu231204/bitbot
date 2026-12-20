@@ -105,6 +105,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     } else out("complete", t);
     return;
   }
+  if (msg.type === "tool_result" && scenario === "point") {
+    if (msg.payload.call_id === "call-read") {
+      out("show_annotation", t, {
+        call_id: "call-point",
+        based_on_frame_id: null,
+        snapshot_id: msg.payload.snapshot_id ?? "s-missing",
+        target: { ref: "e2" },
+        label: "File menu",
+      });
+    } else out("complete", t);
+    return;
+  }
   if (msg.type === "tool_result" && scenario === "memory") {
     out("memory_recap", t, { preferences: ["Uses Brave"] });
     out("complete", t);
@@ -191,6 +203,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("interrupted", t);
       out("speech", t, { text: "after barge in" });
       out("complete", t);
+      break;
+    case "point":
+      out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });
       break;
     case "screen":
       out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });

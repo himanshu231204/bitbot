@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Compact floating BitBot voice bar (#81 UI slice): original bundled mascot, separate mic/screen indicators, Start/End, Mute, Pause and Stop remain visible; expand for typing, transcript, memory, key setup and canvas. Fixed bounded view sizing and Ctrl+Shift+Space reveal/focus (idle-only shortcut hiding). Live pointer and Windows hardware acceptance remain pending.
+- Wired `click_element` in the Python worker (`worker.py` and `gemini_live.py`) so Gemini Live can propose verified clicks on controls from a `read_screen` snapshot, still gated by `BITBOT_DESKTOP_ACTIONS=1`, active screen sharing and Electron main's fresh-read check.
+- Wired `show_annotation` to `PointerOverlay` through `ScreenActions.point()` and `WorkerBridge`, so BitBot can glide its click-through cursor and ring to a resolved control without clicking. The snapshot stays valid for a follow-up click, normal turn completion keeps the pointer visible, and Stop, a new request, pause, `clear_annotations` or session end clears it. Windows hardware verification still pending.
 
 ## [0.4.0] - 2026-12-20
 

@@ -23,6 +23,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import path from "node:path";
@@ -78,7 +79,10 @@ import { MicSession } from "./mic";
 import { createOverlayWindow } from "./overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
-import { ScreenActions } from "./screen-actions";
+import { ScreenActions, type PointerTarget } from "./screen-actions";
+import { PointerOverlay } from "./pointer-overlay";
+import { mapTarget } from "./pointer-geometry";
+import type { PointerDisplay } from "./pointer-types";
 import { runPowerShellScript } from "./powershell-host";
 import { UiaReader, appShortcutsScriptPath, foregroundProcessScriptPath } from "./ui-automation";
 import { PowerShellActionDriver } from "./action-driver";
@@ -406,6 +410,90 @@ function overlayDisplays(): OverlayDisplay[] {
     physical: screen.dipToScreenRect(null, display.bounds),
     scale: display.scaleFactor,
   }));
+}
+
+function pointerDisplays(): PointerDisplay[] {
+  return screen.getAllDisplays().map((display) => ({
+    id: String(display.id),
+    dip: display.bounds,
+    physical: screen.dipToScreenRect(null, display.bounds),
+    scaleFactor: display.scaleFactor,
+  }));
+}
+
+let pointerOverlay: PointerOverlay | null = null;
+let pointerGeneration = 0;
+let pointerLayout = "";
+
+function desktopPointer(): PointerTarget {
+  const layoutKey = (ds: readonly PointerDisplay[]) =>
+    ds
+      .map(
+        (d) =>
+          `${d.id}:${d.dip.x},${d.dip.y},${d.dip.width}x${d.dip.height}:${d.physical.x},${d.physical.y},${d.physical.width}x${d.physical.height}:${d.scaleFactor}`,
+      )
+      .join("|");
+  const getOverlay = () => {
+    if (!pointerOverlay) {
+      pointerOverlay = new PointerOverlay({
+        createWindow: (options) => new BrowserWindow(options),
+        ipc: ipcMain,
+        onUnavailable: () => {
+          pointerLayout = "";
+        },
+      });
+    }
+    return pointerOverlay;
+  };
+  return {
+    async show(target, label, signal) {
+      const displays = pointerDisplays();
+      const placement = mapTarget(target.element.bounds, displays);
+      if (!placement) {
+        return {
+          ok: false,
+          detail: "That control is off-screen or spans monitors, so BitBot could not point at it.",
+        };
+      }
+      const overlay = getOverlay();
+      const key = layoutKey(displays);
+      if (key !== pointerLayout) {
+        pointerGeneration += 1;
+        overlay.rebuild(displays, pointerGeneration);
+        pointerLayout = key;
+      }
+      pointerGeneration += 1;
+      const result = await overlay.show(
+        {
+          kind: "show",
+          commandId: randomUUID(),
+          generation: pointerGeneration,
+          placement,
+          label,
+          speed: "balanced",
+        },
+        signal,
+      );
+      if (result.ok) {
+        return { ok: true, detail: `Pointing at ${JSON.stringify(target.element.name)}.` };
+      }
+      const reasons: Record<typeof result.reason, string> = {
+        unavailable: "The pointer overlay is not available right now.",
+        invalid_target: "That control is outside the visible monitor area.",
+        stale_frame: "The screen changed, so BitBot did not point.",
+        stale_target: "That control changed, so BitBot did not point.",
+        not_authorized: "Pointing is not allowed right now.",
+        superseded: "Stopped, so BitBot cleared the pointer.",
+        timeout: "The pointer overlay took too long to appear.",
+      };
+      return { ok: false, detail: reasons[result.reason] };
+    },
+    clear() {
+      if (!pointerOverlay) return;
+      pointerGeneration += 1;
+      pointerOverlay.clear(pointerGeneration);
+    },
+  };
 }
 
 /** Pressing this while something is drawn on the desktop removes it (registered only then). */
@@ -770,6 +858,7 @@ function createBridge(
     ? new ScreenActions({
         reader: new UiaReader(),
         driver: new PowerShellActionDriver(),
+        pointer: desktopPointer(),
         enabled: () => consent().screen && shareTarget !== null && !isScreenPaused(),
         timing: timingLog,
       })
@@ -812,7 +901,10 @@ function createBridge(
         send(EVENTS.diagram, { ...event, onDesktop });
       },
       draw: (request) => getDesktopDrawing().draw(request),
-      clearDrawing: () => desktopDrawing?.clear(),
+      clearDrawing: () => {
+        desktopDrawing?.clear();
+        screenActions?.clearPointer();
+      },
       mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
       usage: ({ inputTokens, outputTokens }) => {
@@ -824,6 +916,7 @@ function createBridge(
       },
       ending: () => {
         desktopDrawing?.clear();
+        screenActions?.clearPointer();
         closeMedia();
       },
       // Never sent to the renderer: the token is a session secret.
@@ -1202,6 +1295,9 @@ if (handleSquirrelEvent(() => app.quit())) {
     app.on("before-quit", (event) => {
       const bridge = ipc.bridge();
       if (quitting || !bridge || bridge.state === "idle") {
+        pointerOverlay?.dispose();
+        pointerOverlay = null;
+        pointerLayout = "";
         timingLog.close();
         memory.close();
         return;
@@ -1209,6 +1305,9 @@ if (handleSquirrelEvent(() => app.quit())) {
       event.preventDefault();
       quitting = true;
       void bridge.shutdown().finally(() => {
+        pointerOverlay?.dispose();
+        pointerOverlay = null;
+        pointerLayout = "";
         timingLog.close();
         memory.close();
         app.quit();

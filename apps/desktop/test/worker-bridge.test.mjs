@@ -1296,7 +1296,7 @@ test("diagnostics redact the worker's original keys even after the next key is s
 
 /** Screen hooks that record what main asked of them; click waits for release() if held. */
 function screenHooks({ hold = false, outcome = "verified" } = {}) {
-  const calls = { read: [], click: [], cancel: 0, signals: [] };
+  const calls = { read: [], click: [], point: [], cancel: 0, cancelArgs: [], signals: [] };
   let release;
   const held = hold ? new Promise((r) => (release = r)) : Promise.resolve();
   return {
@@ -1316,7 +1316,15 @@ function screenHooks({ hold = false, outcome = "verified" } = {}) {
           ? { ok: false, outcome: "cancelled", detail: "Stopped." }
           : { ok: outcome === "verified", outcome, detail: "Clicked." };
       },
-      cancel: () => calls.cancel++,
+      point: async (taskId, payload, signal) => {
+        calls.point.push({ taskId, payload });
+        calls.signals.push(signal);
+        return { ok: true, detail: 'Pointing at "File menu".' };
+      },
+      cancel: (options) => {
+        calls.cancel++;
+        calls.cancelArgs.push(options);
+      },
     },
   };
 }
@@ -1395,6 +1403,26 @@ test("a task that completes stops its click in flight", async () => {
   await until(() => seen.states.at(-1) === "listening");
   assert.equal(calls.signals.at(-1).aborted, true);
   release();
+  await bridge.shutdown();
+});
+
+test("show_annotation forwards to screen.point and complete keeps the pointer", async () => {
+  const { hooks, calls } = screenHooks();
+  const { bridge, seen, until } = await started("point", { screen: hooks });
+  const taskId = bridge.sendText("where is the file menu");
+  await until(() => seen.states.at(-1) === "listening" && calls.point.length === 1);
+  assert.equal(calls.point[0].taskId, taskId);
+  assert.equal(calls.point[0].payload.snapshot_id, "s-1");
+  assert.equal(calls.point[0].payload.label, "File menu");
+  const pointResult = seen.sent.find(
+    (m) => m.type === "tool_result" && m.payload.call_id === "call-point",
+  );
+  assert.deepEqual(pointResult.payload, {
+    call_id: "call-point",
+    ok: true,
+    detail: 'Pointing at "File menu".',
+  });
+  assert.deepEqual(calls.cancelArgs.at(-1), { keepPointer: true });
   await bridge.shutdown();
 });
 
