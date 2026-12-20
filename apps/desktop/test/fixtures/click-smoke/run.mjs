@@ -69,12 +69,11 @@ function diagnose() {
       `reader ${label}: ${Date.now() - started} ms status=${r.status} signal=${r.signal} error=${r.error?.code ?? ""} stdout=${(r.stdout ?? "").slice(0, 300)} stderr=${(r.stderr ?? "").slice(0, 600)}`,
     );
   }
-  // Which inherited variable does PowerShell need? Drop one at a time from
-  // the inherited environment and name each whose absence makes it slow.
-  const needed = [];
-  for (const name of Object.keys(process.env)) {
-    const env = { ...process.env };
-    delete env[name];
+  // Which inherited variables does PowerShell need? Start from BitBot's
+  // environment plus every inherited variable it leaves out, then drop each
+  // extra that is not needed to stay fast. What is left is the minimal set.
+  const base = powershellEnv();
+  const fast = (env) => {
     const started = Date.now();
     const r = spawnSync(powershell(), powershellArgs(reader), {
       encoding: "utf8",
@@ -82,9 +81,24 @@ function diagnose() {
       env,
       input: "",
     });
-    if (r.status !== 0 || Date.now() - started > 3000) needed.push(name);
+    return r.status === 0 && Date.now() - started < 3000;
+  };
+  const lower = new Set(Object.keys(base).map((k) => k.toLowerCase()));
+  let extra = Object.keys(process.env).filter((k) => !lower.has(k.toLowerCase()));
+  const withExtra = (names) => {
+    const env = { ...base };
+    for (const n of names) env[n] = process.env[n];
+    return env;
+  };
+  if (!fast(withExtra(extra))) {
+    log(`BitBot's environment plus every inherited variable is still slow`);
+  } else {
+    for (const name of [...extra]) {
+      const without = extra.filter((n) => n !== name);
+      if (fast(withExtra(without))) extra = without;
+    }
+    log(`variables PowerShell needs beyond BitBot's: ${extra.join(", ") || "none"}`);
   }
-  log(`variables PowerShell needs: ${needed.join(", ") || "none on its own"}`);
   const pinned = { ...process.env, PSModulePath: powershellEnv().PSModulePath };
   const started = Date.now();
   const p = spawnSync(powershell(), powershellArgs(reader), {
