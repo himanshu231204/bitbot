@@ -24,6 +24,12 @@ from .live import LiveEvent, LiveSession
 Emit = Callable[[dict[str, Any]], None]
 AudioOut = Callable[[str, bytes], bool]
 
+MAX_RECALL_QUERY = 300
+MAX_PREFERENCE = 200
+# A recap names what was asked and what BitBot said, kept short on purpose.
+RECAP_USER_CHARS = 200
+RECAP_MODEL_CHARS = 250
+
 # Element refs come from a read_screen snapshot, for example "e12".
 ELEMENT_REF = re.compile(r"e[0-9]{1,5}")  # use fullmatch: "$" accepts a final newline
 MAX_LABEL = 60
@@ -70,6 +76,89 @@ def _show_annotation(args: dict[str, Any], frame_id: str | None) -> dict[str, An
     }
 
 
+DRAW_COLORS = {"mint", "red", "yellow", "blue", "white"}
+MAX_DRAW_SHAPES = 24
+MAX_STROKE_POINTS = 64
+
+
+def _number_in(value: Any, low: float, high: float) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+
+
+def _point_ok(value: Any) -> bool:
+    return (
+        isinstance(value, list) and len(value) == 2 and all(_number_in(v, 0, 1000) for v in value)
+    )
+
+
+def draw_shape_problems(shape: Any) -> list[str]:
+    """Mirror of the draw_shape rules in message.v0.schema.json (coordinates 0 to 1000)."""
+    if not isinstance(shape, dict):
+        return ["a shape must be an object"]
+    kind = shape.get("kind")
+    allowed = {"kind", "color", "label"}
+    problems: list[str] = []
+    if kind == "arrow":
+        allowed |= {"from", "to"}
+        for end in ("from", "to"):
+            if not _point_ok(shape.get(end)):
+                problems.append(f"arrow {end} must be [x, y] between 0 and 1000")
+    elif kind in ("box", "ellipse", "highlight"):
+        allowed |= {"at", "size"}
+        if not _point_ok(shape.get("at")):
+            problems.append(f"{kind} at must be [x, y] between 0 and 1000")
+        size = shape.get("size")
+        if not (
+            isinstance(size, list) and len(size) == 2 and all(_number_in(v, 1, 1000) for v in size)
+        ):
+            problems.append(f"{kind} size must be [width, height] between 1 and 1000")
+    elif kind == "stroke":
+        allowed = {"kind", "color", "points"}
+        points = shape.get("points")
+        if not (
+            isinstance(points, list)
+            and 2 <= len(points) <= MAX_STROKE_POINTS
+            and all(_point_ok(pt) for pt in points)
+        ):
+            problems.append(f"stroke needs 2 to {MAX_STROKE_POINTS} points between 0 and 1000")
+    elif kind == "text":
+        allowed = {"kind", "color", "at", "text"}
+        if not _point_ok(shape.get("at")):
+            problems.append("text at must be [x, y] between 0 and 1000")
+        text = shape.get("text")
+        if not isinstance(text, str) or not text or len(text) > MAX_LABEL:
+            problems.append(f"text must be 1 to {MAX_LABEL} characters")
+    else:
+        return [f"shape kind {kind!r} is not arrow, box, ellipse, highlight, stroke or text"]
+    if "color" in shape and shape["color"] not in DRAW_COLORS:
+        problems.append("color must be mint, red, yellow, blue or white")
+    if "label" in shape and (
+        not isinstance(shape["label"], str) or not shape["label"] or len(shape["label"]) > MAX_LABEL
+    ):
+        problems.append(f"label must be 1 to {MAX_LABEL} characters")
+    extra = set(shape) - allowed
+    if extra:
+        problems.append(f"unexpected fields {sorted(extra)}")
+    return problems
+
+
+def _draw_on_screen(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    mode, shapes = args.get("mode", "replace"), args.get("shapes")
+    problems = []
+    if not frame_id:
+        problems.append("no screen frame has been seen yet, so there is nothing to draw on")
+    if mode not in ("replace", "add"):
+        problems.append("mode must be replace or add")
+    if not isinstance(shapes, list) or not 1 <= len(shapes) <= MAX_DRAW_SHAPES:
+        problems.append(f"shapes must hold 1 to {MAX_DRAW_SHAPES} shapes")
+    else:
+        for i, shape in enumerate(shapes):
+            problems += [f"shape {i}: {p}" for p in draw_shape_problems(shape)]
+    if problems:
+        raise _BadArguments("invalid_arguments", "; ".join(problems))
+    return {"based_on_frame_id": frame_id, "mode": mode, "shapes": shapes}
+
+
 def _clear_annotations(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
     return {}
 
@@ -98,11 +187,7 @@ def _edit_file(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
             problems.append("path must not be empty")
         elif len(path) > MAX_PATH:
             problems.append(f"path must be at most {MAX_PATH} characters")
-        elif (
-            _DRIVE_PREFIX.match(path)
-            or path.startswith("\\\\")
-            or path.startswith("/")
-        ):
+        elif _DRIVE_PREFIX.match(path) or path.startswith("\\\\") or path.startswith("/"):
             problems.append("path must be relative, not a drive, UNC or rooted path")
     if not isinstance(content, str):
         problems.append("content must be text")
@@ -111,6 +196,60 @@ def _edit_file(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
     if problems:
         raise _BadArguments("invalid_arguments", "; ".join(problems))
     return {"path": path, "content": content}
+
+
+def _recall_memory(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    query = args.get("query")
+    if not isinstance(query, str) or not query.strip() or len(query) > MAX_RECALL_QUERY:
+        raise _BadArguments(
+            "invalid_arguments", f"query must be 1 to {MAX_RECALL_QUERY} characters of text"
+        )
+    return {"query": query.strip()}
+
+
+def _one_line(text: str, limit: int) -> str:
+    """Collapse whitespace, then cut to limit characters with an ellipsis."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+
+
+@dataclass
+class _TaskNotes:
+    """What one task said and did, for the recap the worker proposes at its end.
+
+    Transcript events carry the text so far; a final one closes a segment.
+    Held in worker memory only until the recap is sent or the task is stopped.
+    """
+
+    parts: dict[str, list[str]] = field(default_factory=lambda: {"user": [], "model": []})
+    partial: dict[str, str] = field(default_factory=lambda: {"user": "", "model": ""})
+    diagrams: int = 0
+
+    def add(self, role: str, text: str, final: bool) -> None:
+        if role not in self.parts:
+            return
+        if final:
+            if text:
+                self.parts[role].append(text)
+            self.partial[role] = ""
+        else:
+            self.partial[role] = text
+
+    def said(self, role: str) -> str:
+        segments = [*self.parts[role], self.partial[role]]
+        return " ".join(" ".join(s.split()) for s in segments if s.strip())
+
+    def recap(self) -> str | None:
+        user = _one_line(self.said("user"), RECAP_USER_CHARS)
+        model = _one_line(self.said("model"), RECAP_MODEL_CHARS)
+        pieces = []
+        if user:
+            pieces.append(f'Asked: "{user}".')
+        if model:
+            pieces.append(f'BitBot said: "{model}".')
+        if self.diagrams:
+            pieces.append("Drew a diagram." if self.diagrams == 1 else "Drew diagrams.")
+        return " ".join(pieces) or None
 
 
 # Tools the model may call, the message each becomes, and how its arguments are
@@ -123,6 +262,8 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "clear_annotations": ("clear_annotations", _clear_annotations),
     "open_app": ("open_app", _open_app),
     "edit_file": ("edit_file", _edit_file),
+    "draw_on_screen": ("draw_on_screen", _draw_on_screen),
+    "recall_memory": ("recall_memory", _recall_memory),
 }
 
 MAX_FRAME_META = 16
@@ -215,6 +356,11 @@ class Worker:
         self._active_voice_seq: int | None = None
         self._active_turn_start_sent = False
         self._retired_voice_seqs: OrderedDict[int, None] = OrderedDict()
+        # Long-term memory belongs to Electron main. This only records whether
+        # the user turned it on, and what each task said, to propose a recap.
+        self._memory_enabled = False
+        self._notes: dict[str, _TaskNotes] = {}
+        self._no_recap: set[str] = set()
 
     def emit(self, type_: str, task_id: str | None, payload: dict[str, Any] | None = None) -> None:
         self._emit(protocol.make(type_, task_id, payload))
@@ -290,6 +436,10 @@ class Worker:
             ):
                 self.latest_frame_id = self._newest_meta_frame_id()
             await self.session.send_frame(payload)
+        elif type_ == "memory_context":
+            await self._on_memory_context(payload)
+        elif type_ == "memory_forget":
+            await self._on_memory_forget()
         elif type_ == "request":
             await self._start(task_id, payload["input"])
         elif type_ == "cancel":
@@ -317,6 +467,57 @@ class Worker:
         if mic != "live":
             self._drop_pending_voice_turns()
         await self.session.set_media_state(mic, screen, timing)
+
+    async def _on_memory_context(self, payload: dict[str, Any]) -> None:
+        self._memory_enabled = payload["enabled"]
+        if not self._memory_enabled:
+            self._notes.clear()
+        apply = getattr(self.session, "set_memory_context", None)
+        if callable(apply):
+            await apply(self._memory_enabled, payload["items"])
+
+    async def _on_memory_forget(self) -> None:
+        # The user chose Forget everything: drop notes, and do not recap a task
+        # that was already running, because it began before the user forgot.
+        self._notes.clear()
+        if self.active_task:
+            self._no_recap.add(self.active_task)
+        forget = getattr(self.session, "forget_memory", None)
+        if callable(forget):
+            await forget()
+
+    def _note(self, task_id: str, role: str, text: str, final: bool) -> None:
+        if self._memory_enabled and task_id not in self._no_recap:
+            self._notes.setdefault(task_id, _TaskNotes()).add(role, text, final)
+
+    def _propose_recap(self, task_id: str) -> None:
+        notes = self._notes.pop(task_id, None)
+        if notes is None or not self._memory_enabled or task_id in self._no_recap:
+            return
+        summary = notes.recap()
+        if summary:
+            self.emit("memory_recap", task_id, {"summary": summary})
+
+    def _remember_preference(self, task_id: str, event: LiveEvent) -> None:
+        preference = event.args.get("preference")
+        if not self._memory_enabled:
+            self._reply(event.call_id, False, "Memory is turned off, so nothing was saved.")
+            return
+        if (
+            not isinstance(preference, str)
+            or not preference.strip()
+            or len(preference) > MAX_PREFERENCE
+        ):
+            message = f"preference must be 1 to {MAX_PREFERENCE} characters of text"
+            self.error(task_id, "invalid_arguments", message)
+            self._reply(event.call_id, False, f"invalid arguments: {message}")
+            return
+        self.emit("memory_recap", task_id, {"preferences": [preference.strip()]})
+        self._reply(
+            event.call_id,
+            True,
+            "Noted. BitBot's desktop decides whether it is saved; do not promise it.",
+        )
 
     def _clear_frame_cache(self) -> None:
         self.latest_frame_id = None
@@ -409,6 +610,7 @@ class Worker:
         self._active_voice_seq = None
         text = source["text"] if source["kind"] == "text" else None
         if text is not None:
+            self._note(task_id, "user", text, True)
             self.emit("transcript", task_id, {"role": "user", "text": text, "final": True})
         if self._timing_enabled:
             self._active_turn_start_sent = True
@@ -447,6 +649,7 @@ class Worker:
             self._active_voice_seq = None
             self._completed_task = None
             self._finished.add(task_id)
+            self._notes.pop(task_id, None)
             await self.session.interrupt(self._task_turn[task_id])
         elif self.active_task is None and task_id == self._completed_task:
             # Stop can arrive after turn_complete while buffered speech is still
@@ -473,6 +676,9 @@ class Worker:
             return
         if event.kind == "voice_turn":
             self._on_voice_turn(event)
+            return
+        if event.kind == "usage":
+            self._on_usage(event)
             return
         if (
             event.kind == "timing"
@@ -512,6 +718,17 @@ class Worker:
                 self.dropped_events += 1
             return
         self._dispatch_task_event(task_id, event)
+
+    def _on_usage(self, event: LiveEvent) -> None:
+        """Report provider token usage. Main prices it; the worker only counts."""
+        if event.input_tokens < 0 or event.output_tokens < 0:
+            self.dropped_events += 1
+            return
+        self.emit(
+            "usage",
+            None,
+            {"input_tokens": event.input_tokens, "output_tokens": event.output_tokens},
+        )
 
     def _on_media_status(self, event: LiveEvent) -> None:
         if event.status_event not in _MEDIA_STATUS_EVENTS or event.count < 0:
@@ -565,10 +782,12 @@ class Worker:
 
     def _dispatch_task_event(self, task_id: str, event: LiveEvent) -> None:
         if event.kind == "input_transcript":
+            self._note(task_id, "user", event.text, event.final)
             self.emit(
                 "transcript", task_id, {"role": "user", "text": event.text, "final": event.final}
             )
         elif event.kind == "output_transcript":
+            self._note(task_id, "model", event.text, event.final)
             self.emit(
                 "transcript", task_id, {"role": "model", "text": event.text, "final": event.final}
             )
@@ -595,6 +814,7 @@ class Worker:
             self._finished.add(task_id)
             self._completed_task = task_id
             self.emit("complete", task_id)
+            self._propose_recap(task_id)
 
     def _emit_timing_event(self, task_id: str | None, event: LiveEvent) -> None:
         if event.stage not in _TIMING_STAGES or event.at_ms < 0:
@@ -644,6 +864,9 @@ class Worker:
         self.emit("timing", task_id, payload)
 
     def _on_tool_call(self, task_id: str, event: LiveEvent) -> None:
+        if event.name == "remember_preference":
+            self._remember_preference(task_id, event)
+            return
         tool = _TOOLS.get(event.name)
         if tool is None:
             self.error(task_id, "unknown_tool", f"the model called an unknown tool {event.name!r}")
@@ -658,6 +881,8 @@ class Worker:
             self._reply(event.call_id, False, f"{exc.code.replace('_', ' ')}: {exc}")
             return
         self.emit(message_type, task_id, {"call_id": event.call_id, **payload})
+        if message_type == "diagram_proposal" and self._memory_enabled:
+            self._notes.setdefault(task_id, _TaskNotes()).diagrams += 1
 
     def _reply(self, call_id: str, ok: bool, detail: str) -> None:
         asyncio.get_running_loop().create_task(self.session.send_tool_result(call_id, ok, detail))

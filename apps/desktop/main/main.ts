@@ -11,9 +11,11 @@ import {
   BrowserWindow,
   desktopCapturer,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
+  safeStorage,
   screen,
   session,
   shell,
@@ -25,12 +27,16 @@ import { existsSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
 import {
   CHANNELS,
   EVENTS,
+  type ApiKeyStatus,
   type AppInfo,
   type BridgeState,
+  type CostStatus,
   type MediaNotice,
+  type MemoryStatus,
   type MicDestination,
   type MicFailure,
   type MicStatus,
@@ -38,19 +44,37 @@ import {
   type ScreenSharing,
   type ScreenState,
   type ScreenStatus,
+  type SetApiKeyResult,
   type SpeechAudioEvent,
 } from "../shared/ipc";
-import { actionsPrompt, consentPrompt, type Consent, type ConsentPrompt } from "./consent";
+import { CostMeter, parseSpendLimit } from "./cost-meter";
+import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
+import {
+  actionsPrompt,
+  consentPrompt,
+  memoryEnablePrompt,
+  memoryForgetPrompt,
+  type Consent,
+} from "./consent";
+import { askActions } from "./actions-consent";
+import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./app-launcher";
+import { FileEditor } from "./file-editor";
+import { ScreenTools } from "./screen-tools";
 import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./desktop-capture";
+import { DesktopDrawing } from "./desktop-drawing";
+import { DesktopOverlay } from "./desktop-overlay";
+import type { FrameDisplay, OverlayDisplay } from "./drawing";
 import { MediaClient } from "./media-client";
+import { GeminiEmbedder } from "./memory-embedder";
+import { MemoryService } from "./memory-service";
 import { MicSession } from "./mic";
+import { createOverlayWindow } from "./overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
-import { Overlay } from "./overlay";
-import { ScreenTools } from "./screen-tools";
-import { FileEditor } from "./file-editor";
+import { ScreenActions } from "./screen-actions";
 import { UiaReader, appShortcutsScriptPath, foregroundProcessScriptPath } from "./ui-automation";
-import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./app-launcher";
+import { PowerShellActionDriver } from "./action-driver";
+import { formatUsd, PRICING } from "../shared/pricing";
 import {
   MAX_TEXT_LENGTH,
   WorkerBridge,
@@ -68,13 +92,7 @@ import {
 const DIST = path.join(__dirname, "..");
 const PAGE = path.join(DIST, "renderer", "index.html");
 const PAGE_URL = pathToFileURL(PAGE).toString();
-/**
- * Resolved lazily: Electron's `app` is not available until the app is running,
- * so main must stay importable (for example in tests) without a live `app`.
- */
-function repoRoot(): string {
-  return path.resolve(app.getAppPath(), "..", "..");
-}
+const REPO_ROOT = path.resolve(app.getAppPath(), "..", "..");
 const ICON = path.join(
   DIST,
   "assets",
@@ -280,6 +298,19 @@ function loadContracts(): Promise<Contracts> {
 }
 
 const GEMINI = process.env.BITBOT_SESSION === "gemini_live";
+
+/**
+ * The Gemini API key lives in the OS key store (DPAPI on Windows) and is read
+ * only here, when a worker starts. A key in the developer's shell
+ * (GEMINI_API_KEY / GOOGLE_API_KEY) still works when none is saved.
+ */
+let keyStore: KeyStore | null = null;
+const shellKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
+const hasApiKey = () => Boolean(keyStore?.has() || shellKey());
+const KEY_MISSING_TEXT =
+  "Add your Gemini API key to start a session. It is kept in Windows secure storage.";
+const KEY_REJECTED_HINT =
+  "If Google rejected your Gemini API key, replace it: Settings > API key, then start again.";
 const MIC_TO: MicDestination = GEMINI ? "gemini" : "local";
 /** `npm run smoke` cannot click a dialog. Never applies to a Gemini session. */
 const SMOKE_MIC =
@@ -347,38 +378,50 @@ async function captureWindowsDesktop() {
   }
 }
 
-/** The bar's size once it shows a diagram: room for the canvas under the controls. */
-const CANVAS_WINDOW = { width: 720, height: 640 } as const;
+/** The monitors as capture reports them: physical pixels, origins may be negative. */
+function frameDisplays(): FrameDisplay[] {
+  return screen.getAllDisplays().map((display) => ({
+    display_id: String(display.id),
+    bounds: screen.dipToScreenRect(null, display.bounds),
+    scale_factor: display.scaleFactor,
+  }));
+}
+
+function overlayDisplays(): OverlayDisplay[] {
+  return screen.getAllDisplays().map((display) => ({
+    id: String(display.id),
+    dip: display.bounds,
+    physical: screen.dipToScreenRect(null, display.bounds),
+    scale: display.scaleFactor,
+  }));
+}
+
+/** Pressing this while something is drawn on the desktop removes it (registered only then). */
+const CLEAR_DRAWING_KEY = "CommandOrControl+Alt+Shift+C";
 
 /**
- * The canvas is a panel in the bar (docs/m1/ui-spec.md), so grow the bar when
- * the first diagram arrives. Never shrink it: the user may have made it bigger.
+ * Drawing on the real desktop is on by default on Windows; BITBOT_DESKTOP_DRAW=0
+ * turns it off (diagrams then stay in the bar's canvas) and =1 forces it on
+ * elsewhere for development.
  */
-function showCanvas(bar: BrowserWindow): void {
-  if (bar.isDestroyed() || bar.isMaximized() || bar.isFullScreen()) return;
-  const [width = 0, height = 0] = bar.getSize();
-  if (width >= CANVAS_WINDOW.width && height >= CANVAS_WINDOW.height) return;
-  bar.setSize(Math.max(width, CANVAS_WINDOW.width), Math.max(height, CANVAS_WINDOW.height));
-}
+const DESKTOP_DRAW =
+  process.env.BITBOT_DESKTOP_DRAW === "0"
+    ? false
+    : process.env.BITBOT_DESKTOP_DRAW === "1" || process.platform === "win32";
 
-function createTimingLog(): TimingLog {
-  const model = process.env.BITBOT_LIVE_MODEL;
-  return new TimingLog(process.env.BITBOT_TIMING_LOG, {
-    machine: {
-      platform: process.platform,
-      release: release(),
-      arch: process.arch,
-      cpus: cpus().length,
-      node: process.versions.node,
-      electron: process.versions.electron,
-    },
-    network: process.env.BITBOT_TIMING_NETWORK ?? "unknown",
-    provider: {
-      session: GEMINI ? "gemini_live" : "fake",
-      ...(model ? { model } : {}),
-    },
-  });
-}
+/**
+ * Reading the window in front and clicking its controls (#78) is off by
+ * default. BITBOT_DESKTOP_ACTIONS=1 turns it on, on Windows only, and it still
+ * needs screen-sharing consent for the session.
+ */
+const DESKTOP_ACTIONS = process.env.BITBOT_DESKTOP_ACTIONS === "1" && process.platform === "win32";
+
+/**
+ * Opening apps and editing files (#31) are asked about in their own dialog at
+ * session start, for Gemini sessions and when desktop actions are turned on.
+ * The local fake session asks nothing, so it never has an actions grant.
+ */
+const ASK_ACTIONS = GEMINI || DESKTOP_ACTIONS;
 
 const POWERSHELL = path.join(
   process.env.SystemRoot || "",
@@ -495,11 +538,84 @@ async function confirmEditFile(
   return response === 1;
 }
 
+let desktopDrawing: DesktopDrawing | null = null;
+
+function getDesktopDrawing(): DesktopDrawing {
+  if (desktopDrawing) return desktopDrawing;
+  const overlay: DesktopOverlay = new DesktopOverlay({
+    displays: overlayDisplays,
+    createWindow: (display) =>
+      createOverlayWindow(display, {
+        preload: path.join(DIST, "preload", "overlay.js"),
+        page: path.join(DIST, "overlay", "overlay.html"),
+      }),
+    visible: (on) => {
+      if (on) {
+        // Best effort: another app may already own the shortcut. Stop still clears.
+        globalShortcut.register(CLEAR_DRAWING_KEY, () => overlay.clear());
+      } else {
+        globalShortcut.unregister(CLEAR_DRAWING_KEY);
+      }
+    },
+    log: (line) => console.error(`[bitbot] ${line}`),
+  });
+  desktopDrawing = new DesktopDrawing({
+    overlay,
+    frameDisplays,
+    overlayDisplays,
+    now: () => Date.now(),
+    enabled: DESKTOP_DRAW,
+  });
+  const changed = () => desktopDrawing?.displaysChanged();
+  screen.on("display-added", changed);
+  screen.on("display-removed", changed);
+  screen.on("display-metrics-changed", changed);
+  app.on("will-quit", () => {
+    desktopDrawing?.clear();
+    globalShortcut.unregister(CLEAR_DRAWING_KEY);
+  });
+  return desktopDrawing;
+}
+
+/** The bar's size once it shows a diagram: room for the canvas under the controls. */
+const CANVAS_WINDOW = { width: 720, height: 640 } as const;
+
+/**
+ * The canvas is a panel in the bar (docs/m1/ui-spec.md), so grow the bar when
+ * the first diagram arrives. Never shrink it: the user may have made it bigger.
+ */
+function showCanvas(bar: BrowserWindow): void {
+  if (bar.isDestroyed() || bar.isMaximized() || bar.isFullScreen()) return;
+  const [width = 0, height = 0] = bar.getSize();
+  if (width >= CANVAS_WINDOW.width && height >= CANVAS_WINDOW.height) return;
+  bar.setSize(Math.max(width, CANVAS_WINDOW.width), Math.max(height, CANVAS_WINDOW.height));
+}
+
+function createTimingLog(): TimingLog {
+  const model = process.env.BITBOT_LIVE_MODEL;
+  return new TimingLog(process.env.BITBOT_TIMING_LOG, {
+    machine: {
+      platform: process.platform,
+      release: release(),
+      arch: process.arch,
+      cpus: cpus().length,
+      node: process.versions.node,
+      electron: process.versions.electron,
+    },
+    network: process.env.BITBOT_TIMING_NETWORK ?? "unknown",
+    provider: {
+      session: GEMINI ? "gemini_live" : "fake",
+      ...(model ? { model } : {}),
+    },
+  });
+}
+
 interface BridgeHandle {
   bridge: WorkerBridge;
   setScreenPaused(paused: boolean): void;
   clearAudioQueue(): void;
   sendMediaState(): void;
+  cost: CostMeter;
 }
 
 function createBridge(
@@ -513,13 +629,15 @@ function createBridge(
   mic: MicSession,
   consent: () => Consent,
   timingLog: TimingLog,
+  memory: MemoryService,
+  limitUsd: number | null,
   screenTools: ScreenToolsHandler,
-  onTaskCompleted: () => void,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
   };
-  const log = (line: string) => console.error(`[bitbot] ${line}`);
+  const log = (line: string) =>
+    console.error(`[bitbot] ${redactSecrets(line, [keyStore?.get(), shellKey()])}`);
 
   const sendSpeechAudio = (event: SpeechAudioEvent) => send(EVENTS.speechAudio, event);
   const flushSpeech = () => sendSpeechAudio({ kind: "flush" });
@@ -540,14 +658,16 @@ function createBridge(
     if (capture || !shareTarget || !consent().screen || isScreenPaused()) return;
     capture = new DesktopCapture({
       capture: captureWindowsDesktop,
-      captureRecorded: (metadata) =>
+      captureRecorded: (metadata) => {
+        getDesktopDrawing().recordFrame(metadata.frame_id, metadata.displays);
         timingLog.record({
           domain: "desktop",
           tsMs: metadata.captured_at_ms,
           stage: "frame_capture",
           frameId: metadata.frame_id,
           media: "frame",
-        }),
+        });
+      },
       send: (metadata, jpeg) =>
         bridge.sendFrame(metadata, () => client.sendFrame(metadata.frame_id, jpeg)),
       failed: () => bridge.captureFailed(),
@@ -566,6 +686,7 @@ function createBridge(
   const closeMedia = () => {
     mic.disconnect();
     flushSpeech();
+    screenActions?.cancel();
     setScreenPausedFlag(false);
     if (capture) {
       capture.stop();
@@ -582,6 +703,8 @@ function createBridge(
     if (paused) {
       if (getScreenState() === "off") return;
       setScreenPausedFlag(true);
+      // A read or click already under way stops, and no earlier read can be used.
+      screenActions?.cancel();
       stopDesktopCapture("paused");
       sendMediaState();
       return;
@@ -667,17 +790,51 @@ function createBridge(
   };
   bar.once("closed", closeMedia);
 
-  const { command, args, cwd } = workerCommand(repoRoot());
+  // Main prices the worker's reported token counts and ends the session when
+  // their estimated cost crosses the threshold. This is not a billing cap.
+  const cost: CostMeter = new CostMeter({
+    pricing: PRICING,
+    limitUsd,
+    onChange: (status) => send(EVENTS.cost, status),
+    onLimit: (status) => {
+      const limit = formatUsd(status.limitUsd!);
+      log(`estimated spend reached the session threshold of ${limit}`);
+      send(EVENTS.error, {
+        code: "spend_limit",
+        message: `BitBot is ending this session because reported usage reached its estimate limit of ${limit}. This is not a billing cap; check your provider billing page. Start a new session to continue.`,
+        recoverable: true,
+      });
+      void bridge.shutdown();
+    },
+  });
+  const { command, args, cwd } = workerCommand(REPO_ROOT);
+  // Main owns the gate: a proposal is checked against the active task, a fresh
+  // read and consent before the real pointer moves.
+  const screenActions = DESKTOP_ACTIONS
+    ? new ScreenActions({
+        reader: new UiaReader(),
+        driver: new PowerShellActionDriver(),
+        enabled: () => consent().screen && shareTarget !== null && !isScreenPaused(),
+        timing: timingLog,
+      })
+    : null;
   const bridge: WorkerBridge = new WorkerBridge({
     command,
     args,
     cwd,
-    env: workerEnv(),
+    env: () => workerEnv(process.env, GEMINI ? (keyStore?.get() ?? null) : null),
+    failureHint: GEMINI ? KEY_REJECTED_HINT : undefined,
     contracts: validators,
     requireMedia: shareTarget !== null || GEMINI,
     canAcceptVoiceTurn: () => mic.state === "live",
-    screenTools,
     timing: timingLog,
+    ...(screenActions ? { screen: screenActions } : {}),
+    screenTools,
+    memory: {
+      context: () => memory.context(),
+      recall: (query) => memory.recall(query),
+      saveRecap: (proposal) => memory.saveRecap(proposal),
+    },
     events: {
       state: (state) => {
         const wasStarting = lastState === "starting";
@@ -690,17 +847,30 @@ function createBridge(
       transcript: (event) => send(EVENTS.transcript, event),
       speech: (event) => send(EVENTS.speech, event),
       diagram: (event) => {
-        showCanvas(bar);
+        // Draw on the desktop first, on the monitor the bar is on; if that is
+        // off or fails, fall back to the bar's own canvas.
+        const barDisplay = bar.isDestroyed()
+          ? undefined
+          : String(screen.getDisplayMatching(bar.getBounds()).id);
+        const onDesktop = getDesktopDrawing().showDiagram(event.diagram, barDisplay);
+        if (!onDesktop) showCanvas(bar);
         send(EVENTS.diagram, event);
       },
+      draw: (request) => getDesktopDrawing().draw(request),
+      clearDrawing: () => desktopDrawing?.clear(),
       mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
+      usage: ({ inputTokens, outputTokens }) => {
+        if (GEMINI) cost.addUsage(inputTokens, outputTokens);
+      },
       completed: () => {
-        // A finished task leaves no ring behind; invalidate also drops the snapshot.
-        onTaskCompleted();
+        if (GEMINI) cost.taskCompleted();
         capture?.refresh();
       },
-      ending: closeMedia,
+      ending: () => {
+        desktopDrawing?.clear();
+        closeMedia();
+      },
       // Never sent to the renderer: the token is a session secret.
       media: ({ port, token }) => openMedia(port, token),
       flush: flushSpeech,
@@ -714,140 +884,32 @@ function createBridge(
       media?.clearAudioQueue();
     },
     sendMediaState,
+    cost,
   };
-}
-
-/**
- * Start a session: the mic/screen consent dialog first, then - only once a
- * session is actually starting - the separate, default-off actions consent
- * dialog, and the native folder picker when actions and a workspace are
- * chosen. Returns the actions outcome (`actionsConsent`, `workspaceRoot`);
- * returns null when the user declined to start a session. Nothing is
- * persisted beyond the session.
- *
- * Exported so the consent flow can be driven with faked dialogs in tests.
- */
-export async function startSession(deps: {
-  bar: BrowserWindow;
-  shareTarget: ScreenSharing;
-  gemini: boolean;
-  smokeMic: boolean;
-  loadContracts: () => Promise<Contracts>;
-  createBridge: (validators: Contracts, consent: () => Consent) => BridgeHandle;
-  handle: { current: BridgeHandle | null };
-  consent: () => Consent;
-  setConsent: (consent: Consent) => void;
-  setScreenPaused: (paused: boolean) => void;
-  invalidateScreenTools: () => void;
-  beginMic: (consented: boolean) => void;
-  startBridge: () => void;
-  dialog: {
-    showMessageBox: (browserWindow: BrowserWindow, options: any) => Promise<{ response: number }>;
-    showOpenDialog: (
-      browserWindow: BrowserWindow,
-      options: any,
-    ) => Promise<{ filePaths: string[]; canceled: boolean }>;
-  };
-  consentPrompt: (screen: ScreenSharing, gemini: boolean) => ConsentPrompt | null;
-  actionsPrompt: () => ConsentPrompt;
-}): Promise<{ actionsConsent: boolean; workspaceRoot: string | null } | null> {
-  if (
-    deps.handle.current &&
-    deps.handle.current.bridge.state !== "idle" &&
-    deps.handle.current.bridge.state !== "error"
-  ) {
-    return null;
-  }
-  let answer: Consent = { screen: false, mic: deps.smokeMic };
-  const prompt = deps.consentPrompt(deps.shareTarget, deps.gemini);
-  if (prompt) {
-    const { response } = await deps.dialog.showMessageBox(deps.bar, {
-      type: "question",
-      message: prompt.message,
-      detail: prompt.detail,
-      buttons: prompt.buttons,
-      defaultId: 0,
-      cancelId: 0,
-    });
-    const choice = prompt.choices[response];
-    if (!choice || deps.bar.isDestroyed()) return null;
-    answer = choice;
-  }
-  try {
-    const validators = await deps.loadContracts();
-    if (deps.bar.isDestroyed()) return null;
-    if (!deps.handle.current) {
-      deps.handle.current = deps.createBridge(validators, deps.consent);
-    }
-  } catch (err) {
-    console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
-    if (deps.bar.isDestroyed()) return null;
-    deps.bar.webContents.send(EVENTS.error, {
-      code: "session_failed",
-      message: "BitBot could not load its message checks, so no session was started.",
-      recoverable: false,
-    });
-    return null;
-  }
-  if (deps.handle.current!.bridge.state === "error") await deps.handle.current!.bridge.shutdown();
-  if (deps.bar.isDestroyed()) return null;
-
-  // Separate, default-off actions consent. A session has been granted, so ask
-  // about actions before media starts. Cancelling the folder picker leaves
-  // actions on for open_app only: no workspace, edit_file refuses until one
-  // is chosen in a later session.
-  const actions = deps.actionsPrompt();
-  let outcomeActionsConsent = false;
-  let outcomeWorkspaceRoot: string | null = null;
-  if (actions) {
-    const { response } = await deps.dialog.showMessageBox(deps.bar, {
-      type: "question",
-      message: actions.message,
-      detail: actions.detail,
-      buttons: actions.buttons,
-      defaultId: 0,
-      cancelId: 0,
-    });
-    const choice = actions.choices[response];
-    if (!choice || deps.bar.isDestroyed()) return null;
-    outcomeActionsConsent = !!choice.actions;
-    if (choice.actions && choice.workspace) {
-      const { filePaths, canceled } = await deps.dialog.showOpenDialog(deps.bar, {
-        properties: ["openDirectory", "createDirectory"],
-      });
-      outcomeWorkspaceRoot = canceled || filePaths.length === 0 ? null : (filePaths[0] ?? null);
-    }
-  }
-  if (deps.bar.isDestroyed()) return null;
-
-  deps.setConsent(answer);
-  deps.setScreenPaused(false);
-  deps.invalidateScreenTools();
-  deps.beginMic(answer.mic);
-  deps.startBridge();
-  return { actionsConsent: outcomeActionsConsent, workspaceRoot: outcomeWorkspaceRoot };
 }
 
 function registerIpc(
   bar: BrowserWindow,
   mic: MicSession,
   timingLog: TimingLog,
+  memory: MemoryService,
 ): { bridge: () => WorkerBridge | null } {
   let handle: BridgeHandle | null = null;
   let starting: Promise<void> | null = null;
   let consent: Consent = { screen: false, mic: false };
+  // The actions grant (#31) lasts for one session and is never saved.
   let actionsConsent = false;
   let workspaceRoot: string | null = null;
   let screenPaused = false;
   const shareTarget = screenShareTarget();
   const screenTo: ScreenDestination = shareTarget ?? MIC_TO;
   let screenStatus: ScreenStatus = { state: "off", to: screenTo };
-  // Screen tools (#31, #30): read_screen and overlay pointing are answered
-  // only while this session has screen consent, sharing is not paused, and
-  // a session is live. invalidate() below clears the ring as well as the
-  // snapshot, on Stop, new task, pause, completion and session end.
-  const overlay = new Overlay();
-  bar.once("closed", () => overlay.destroy());
+  const setScreenState = (state: ScreenState) => {
+    if (screenStatus.state === state && screenStatus.to === screenTo) return;
+    screenStatus = { state, to: screenTo };
+    if (bar.isDestroyed()) return;
+    bar.webContents.send(EVENTS.screen, screenStatus);
+  };
   const launcher = new AppLauncher({
     listApps: listInstalledApps,
     spawn,
@@ -862,47 +924,20 @@ function registerIpc(
     now: () => performance.now(),
   });
   const screenTools = new ScreenTools({
-    reader: new UiaReader(),
-    overlay,
     timing: timingLog,
     now: () => performance.now(),
-    canRead: () =>
-      consent.screen &&
-      !screenPaused &&
-      (handle?.bridge.state === "listening" || handle?.bridge.state === "working"),
     canActions: () => actionsConsent,
     launcher,
     editor,
   });
   const screenToolsHandler: ScreenToolsHandler = (req) => {
-    if (req.type === "read_screen") return screenTools.readScreen(req.signal);
-    if (req.type === "clear_annotations") return Promise.resolve(screenTools.clearAnnotations());
-    if (req.type === "open_app") {
-      const p = req.payload;
-      return screenTools.openApp(typeof p.app === "string" ? p.app : "");
-    }
-    if (req.type === "edit_file") {
-      const p = req.payload;
-      return screenTools.editFile(
-        typeof p.path === "string" ? p.path : "",
-        typeof p.content === "string" ? p.content : "",
-        req.isCurrentTask,
-      );
-    }
-    // Non-strings become "" here and are refused by showAnnotation's own checks.
     const p = req.payload;
-    return screenTools.showAnnotation(
-      typeof p.snapshot_id === "string" ? p.snapshot_id : "",
-      typeof p.ref === "string" ? p.ref : "",
-      typeof p.label === "string" ? p.label : "",
-      req.signal,
+    if (req.type === "open_app") return screenTools.openApp(typeof p.app === "string" ? p.app : "");
+    return screenTools.editFile(
+      typeof p.path === "string" ? p.path : "",
+      typeof p.content === "string" ? p.content : "",
+      req.isCurrentTask,
     );
-  };
-  const setScreenState = (state: ScreenState) => {
-    if (screenStatus.state === state && screenStatus.to === screenTo) return;
-    screenStatus = { state, to: screenTo };
-    if (bar.isDestroyed()) return;
-    bar.webContents.send(EVENTS.screen, screenStatus);
   };
   // Only the bar's own page may call these.
   const fromBar = (event: IpcMainInvokeEvent) =>
@@ -914,65 +949,116 @@ function registerIpc(
     electron: process.versions.electron ?? "",
     platform: process.platform,
   }));
-  const startSessionFlow = async (): Promise<void> => {
-    const result = await startSession({
-      bar,
-      shareTarget,
-      gemini: GEMINI,
-      smokeMic: SMOKE_MIC,
-      loadContracts,
-      createBridge: (validators, consentReader) =>
-        createBridge(
-          bar,
-          validators,
-          shareTarget,
-          () => screenStatus.state,
-          setScreenState,
-          () => screenPaused,
-          (paused) => {
-            screenPaused = paused;
-          },
-          mic,
-          consentReader,
-          timingLog,
-          screenToolsHandler,
-          () => screenTools.invalidate(),
-        ),
-      handle: {
-        get current(): BridgeHandle | null {
-          return handle;
-        },
-        set current(value: BridgeHandle | null) {
-          handle = value;
-        },
-      },
-      consent: () => consent,
-      setConsent: (value) => {
-        consent = value;
-      },
-      setScreenPaused: (paused) => {
-        screenPaused = paused;
-      },
-      invalidateScreenTools: () => screenTools.invalidate(),
-      beginMic: (consented) => {
-        mic.begin(consented);
-      },
-      startBridge: () => {
-        handle!.bridge.start();
-      },
-      dialog,
-      consentPrompt,
-      actionsPrompt,
-    });
-    if (result) {
-      actionsConsent = result.actionsConsent;
-      workspaceRoot = result.workspaceRoot;
-      screenTools.resetLaunchCount();
+  const startSession = async () => {
+    if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
+    if (GEMINI && !hasApiKey()) {
+      if (!bar.isDestroyed()) {
+        bar.webContents.send(EVENTS.error, {
+          code: "api_key_missing",
+          message: KEY_MISSING_TEXT,
+          recoverable: true,
+        });
+      }
+      return;
     }
+    // Reject invalid paid-session settings before consent, starting the worker
+    // or opening media. The local fake session never has a provider spend limit.
+    let limitUsd: number | null;
+    try {
+      limitUsd = parseSpendLimit(process.env.BITBOT_SESSION_LIMIT_USD, GEMINI);
+    } catch (err) {
+      const message = (err as Error).message;
+      console.error(`[bitbot] ${message}`);
+      if (!bar.isDestroyed()) {
+        bar.webContents.send(EVENTS.error, {
+          code: "session_failed",
+          message: `${message} Restart BitBot after fixing the setting. No Gemini Live session was started.`,
+          recoverable: false,
+        });
+      }
+      return;
+    }
+    let answer: Consent = { screen: false, mic: SMOKE_MIC };
+    const prompt = consentPrompt(shareTarget, GEMINI);
+    if (prompt) {
+      const { response } = await dialog.showMessageBox(bar, {
+        type: "question",
+        message: prompt.message,
+        detail: prompt.detail,
+        buttons: prompt.buttons,
+        defaultId: 0,
+        cancelId: 0,
+      });
+      const choice = prompt.choices[response];
+      if (!choice || bar.isDestroyed()) return;
+      answer = choice;
+    }
+    try {
+      const validators = await loadContracts();
+      if (bar.isDestroyed()) return;
+      handle ??= createBridge(
+        bar,
+        validators,
+        shareTarget,
+        () => screenStatus.state,
+        setScreenState,
+        () => screenPaused,
+        (paused) => {
+          screenPaused = paused;
+        },
+        mic,
+        () => consent,
+        timingLog,
+        memory,
+        limitUsd,
+        screenToolsHandler,
+      );
+    } catch (err) {
+      console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
+      if (bar.isDestroyed()) return;
+      bar.webContents.send(EVENTS.error, {
+        code: "session_failed",
+        message: "BitBot could not load its message checks, so no session was started.",
+        recoverable: false,
+      });
+      return;
+    }
+    if (handle.bridge.state === "error") await handle.bridge.shutdown();
+    if (bar.isDestroyed()) return;
+    let grant = { actionsConsent: false, workspaceRoot: null as string | null };
+    if (ASK_ACTIONS) {
+      const asked = await askActions(actionsPrompt(), {
+        showMessageBox: (options) => dialog.showMessageBox(bar, options),
+        showOpenDialog: (options) => dialog.showOpenDialog(bar, options),
+      });
+      if (!asked || bar.isDestroyed()) return;
+      grant = asked;
+    }
+    actionsConsent = grant.actionsConsent;
+    workspaceRoot = grant.workspaceRoot;
+    screenTools.resetLaunchCount();
+    consent = answer;
+    screenPaused = false;
+    handle.cost.reset();
+    mic.begin(answer.mic);
+    handle.bridge.start();
   };
+  ipcMain.handle(CHANNELS.apiKeyStatus, (event): ApiKeyStatus => ({
+    required: GEMINI,
+    configured: fromBar(event) && hasApiKey(),
+  }));
+  ipcMain.handle(CHANNELS.setApiKey, (event, key: unknown): SetApiKeyResult => {
+    if (!fromBar(event) || !keyStore)
+      return { ok: false, reason: "BitBot could not save the key." };
+    // A running worker keeps the key it started with; the new one applies to the next session.
+    return keyStore.set(key);
+  });
+  ipcMain.handle(CHANNELS.removeApiKey, (event) => {
+    if (fromBar(event)) keyStore?.remove();
+  });
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
-    starting ??= startSessionFlow().finally(() => {
+    starting ??= startSession().finally(() => {
       starting = null;
     });
     await starting;
@@ -980,14 +1066,14 @@ function registerIpc(
   ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
     fromBar(event) && handle ? handle.bridge.state : "idle",
   );
+  ipcMain.handle(CHANNELS.costStatus, (event): CostStatus | null =>
+    fromBar(event) && handle ? handle.cost.status : null,
+  );
   ipcMain.handle(CHANNELS.screenStatus, (event): ScreenStatus =>
     fromBar(event) ? screenStatus : { state: "off", to: screenTo },
   );
   ipcMain.handle(CHANNELS.setScreenPaused, (event, paused: unknown) => {
-    if (fromBar(event) && typeof paused === "boolean") {
-      if (paused) screenTools.invalidate();
-      handle?.setScreenPaused(paused);
-    }
+    if (fromBar(event) && typeof paused === "boolean") handle?.setScreenPaused(paused);
   });
   ipcMain.on(CHANNELS.playbackFlushed, (event) => {
     if (!bar.isDestroyed() && event.sender === bar.webContents) {
@@ -995,25 +1081,18 @@ function registerIpc(
     }
   });
   ipcMain.handle(CHANNELS.endSession, async (event) => {
-    if (fromBar(event)) {
-      screenTools.invalidate();
-      actionsConsent = false;
-      workspaceRoot = null;
-      await handle?.bridge.shutdown();
-    }
+    if (!fromBar(event)) return;
+    actionsConsent = false;
+    workspaceRoot = null;
+    await handle?.bridge.shutdown();
   });
   ipcMain.handle(CHANNELS.stopTask, (event) => {
-    if (fromBar(event)) {
-      screenTools.invalidate();
-      handle?.bridge.stopTask();
-    }
+    if (fromBar(event)) handle?.bridge.stopTask();
   });
   ipcMain.handle(CHANNELS.sendText, (event, text: unknown): boolean => {
     if (!fromBar(event) || !handle) return false;
     if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) return false;
-    const taskId = handle.bridge.sendText(text);
-    if (taskId) screenTools.invalidate();
-    return taskId !== null;
+    return handle.bridge.sendText(text) !== null;
   });
   ipcMain.handle(CHANNELS.micStatus, (event): MicStatus => ({
     state: fromBar(event) ? mic.state : "off",
@@ -1024,6 +1103,45 @@ function registerIpc(
     mic.setMuted(muted);
     if (muted) handle?.clearAudioQueue();
     handle?.sendMediaState();
+  });
+  ipcMain.handle(CHANNELS.memoryStatus, (event): MemoryStatus =>
+    fromBar(event) ? memory.status() : { enabled: false, count: 0 },
+  );
+  // Main asks the user itself, so a compromised page cannot turn memory on or
+  // wipe it without a click in a native dialog.
+  const confirm = async (prompt: { message: string; detail: string; buttons: string[] }) => {
+    const { response } = await dialog.showMessageBox(bar, {
+      type: "question",
+      message: prompt.message,
+      detail: prompt.detail,
+      buttons: prompt.buttons,
+      defaultId: 0,
+      cancelId: 0,
+    });
+    return response === 1 && !bar.isDestroyed();
+  };
+  ipcMain.handle(
+    CHANNELS.setMemoryEnabled,
+    async (event, enabled: unknown): Promise<MemoryStatus> => {
+      if (!fromBar(event) || typeof enabled !== "boolean") return memory.status();
+      if (enabled && !memory.enabled && !(await confirm(memoryEnablePrompt(GEMINI)))) {
+        return memory.status();
+      }
+      memory.setEnabled(enabled);
+      handle?.bridge.sendMemoryContext();
+      return memory.status();
+    },
+  );
+  ipcMain.handle(CHANNELS.forgetMemory, async (event): Promise<MemoryStatus> => {
+    if (!fromBar(event)) return memory.status();
+    const { count } = memory.status();
+    if (!(await confirm(memoryForgetPrompt(count)))) return memory.status();
+    // Stop first, so the worker's live stream is idle when it drops the conversation.
+    handle?.bridge.stopTask();
+    memory.forgetAll();
+    handle?.bridge.sendMemoryForget();
+    handle?.bridge.sendMemoryContext();
+    return memory.status();
   });
   ipcMain.on(CHANNELS.micAudio, (event, chunk: unknown) => {
     if (!bar.isDestroyed() && event.sender === bar.webContents) mic.accept(chunk);
@@ -1043,51 +1161,65 @@ function registerIpc(
   return { bridge: () => handle?.bridge ?? null };
 }
 
-if (process.versions.electron) {
-  if (handleSquirrelEvent(() => app.quit())) {
-    // The Windows installer started us to add or remove shortcuts; no window.
-  } else if (!app.requestSingleInstanceLock()) {
-    app.quit();
-  } else {
-    app.on("web-contents-created", (_event, contents) => {
-      contents.on("will-attach-webview", (event) => event.preventDefault());
+if (handleSquirrelEvent(() => app.quit())) {
+  // The Windows installer started us to add or remove shortcuts; no window.
+} else if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("web-contents-created", (_event, contents) => {
+    contents.on("will-attach-webview", (event) => event.preventDefault());
+  });
+  app.whenReady().then(() => {
+    // Electron's default menu binds Ctrl+M to Window > Minimize on Windows and
+    // Linux, which would swallow the bar's Mute shortcut (ui-spec). The bar has
+    // no menu of its own, and text fields keep their edit shortcuts without one.
+    // macOS keeps its menu: there Minimize is Cmd+M, and Edit needs the menu.
+    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+    let window: BrowserWindow | null = null;
+    const mic = new MicSession((state) => {
+      if (window && !window.isDestroyed()) {
+        window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
+      }
     });
-    app.whenReady().then(() => {
-      // Electron's default menu binds Ctrl+M to Window > Minimize on Windows and
-      // Linux, which would swallow the bar's Mute shortcut (ui-spec). The bar has
-      // no menu of its own, and text fields keep their edit shortcuts without one.
-      // macOS keeps its menu: there Minimize is Cmd+M, and Edit needs the menu.
-      if (process.platform !== "darwin") Menu.setApplicationMenu(null);
-      let window: BrowserWindow | null = null;
-      const mic = new MicSession((state) => {
-        if (window && !window.isDestroyed()) {
-          window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
-        }
-      });
-      const timingLog = createTimingLog();
-      hardenSession(() => window, mic);
-      const bar = (window = createBar());
-      const ipc = registerIpc(bar, mic, timingLog);
-      // Send shutdown to the worker and wait for it before quitting.
-      let quitting = false;
-      app.on("before-quit", (event) => {
-        const bridge = ipc.bridge();
-        if (quitting || !bridge || bridge.state === "idle") {
-          timingLog.close();
-          return;
-        }
-        event.preventDefault();
-        quitting = true;
-        void bridge.shutdown().finally(() => {
-          timingLog.close();
-          app.quit();
-        });
-      });
-      app.on("second-instance", () => {
-        if (bar.isMinimized()) bar.restore();
-        bar.focus();
+    keyStore = new KeyStore(
+      path.join(app.getPath("userData"), "gemini-key.bin"),
+      safeStorageCipher(safeStorage),
+    );
+    const timingLog = createTimingLog();
+    const memory = new MemoryService({
+      dir: app.getPath("userData"),
+      // Embeddings need the Gemini key, so only a Gemini session uses them.
+      embedder: GEMINI
+        ? new GeminiEmbedder({
+            getApiKey: () => process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY,
+          })
+        : null,
+      log: (line) => console.error(`[bitbot] ${line}`),
+    });
+    hardenSession(() => window, mic);
+    const bar = (window = createBar());
+    const ipc = registerIpc(bar, mic, timingLog, memory);
+    // Send shutdown to the worker and wait for it before quitting.
+    let quitting = false;
+    app.on("before-quit", (event) => {
+      const bridge = ipc.bridge();
+      if (quitting || !bridge || bridge.state === "idle") {
+        timingLog.close();
+        memory.close();
+        return;
+      }
+      event.preventDefault();
+      quitting = true;
+      void bridge.shutdown().finally(() => {
+        timingLog.close();
+        memory.close();
+        app.quit();
       });
     });
-  }
+    app.on("second-instance", () => {
+      if (bar.isMinimized()) bar.restore();
+      bar.focus();
+    });
+  });
   app.on("window-all-closed", () => app.quit());
 }

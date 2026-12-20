@@ -61,3 +61,38 @@ export function actionsPrompt(): ConsentPrompt {
     ],
   };
 }
+
+export interface ConfirmPrompt {
+  message: string;
+  detail: string;
+  /** Cancel is first and is the default. The second button confirms. */
+  buttons: [string, string];
+}
+
+/**
+ * Asked before "Remember conversations" is turned on. Says what is kept, where,
+ * and what leaves this computer (issue #92).
+ */
+export function memoryEnablePrompt(embeddings: boolean): ConfirmPrompt {
+  const search = embeddings
+    ? "To search them by meaning, BitBot sends each saved note's text to Google's Gemini embedding service. "
+    : "Search stays on this computer. ";
+  return {
+    message: "Remember your conversations on this computer?",
+    detail:
+      "BitBot will save short text notes about your tasks (what you asked, what BitBot did, and preferences you state) in a file in BitBot's app data folder. " +
+      "It never saves audio, screen images, passwords or keys. " +
+      search +
+      "You can turn this off at any time, and Forget everything deletes every note.",
+    buttons: ["Cancel", "Turn on memory"],
+  };
+}
+
+/** Asked before every saved memory is deleted. */
+export function memoryForgetPrompt(count: number): ConfirmPrompt {
+  return {
+    message: "Forget everything BitBot remembers?",
+    detail: `This deletes ${count} saved ${count === 1 ? "memory" : "memories"} from this computer, and BitBot also forgets what you said earlier in this session. It cannot be undone.`,
+    buttons: ["Cancel", "Forget everything"],
+  };
+}

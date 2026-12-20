@@ -43,6 +43,8 @@ class FakeLiveSession:
         self._frame_images: OrderedDict[str, int] = OrderedDict()
         self.merged_frames: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.latest_frame: dict[str, Any] | None = None
+        self.memory_contexts: list[tuple[bool, list[dict[str, str]]]] = []
+        self.forgets = 0
 
     @classmethod
     def from_file(cls, path: str | Path) -> FakeLiveSession:
@@ -75,6 +77,12 @@ class FakeLiveSession:
             for task in self._voice_tasks.values():
                 task.cancel()
             self._voice_tasks.clear()
+
+    async def set_memory_context(self, enabled: bool, items: list[dict[str, str]]) -> None:
+        self.memory_contexts.append((enabled, items))
+
+    async def forget_memory(self) -> None:
+        self.forgets += 1
 
     def prepare_voice_turn(self, turn_seq: int) -> bool:
         self._adopted_voice_seq = turn_seq
@@ -131,6 +139,8 @@ class FakeLiveSession:
             queue_depth=spec.get("queue_depth"),
             dropped_audio=spec.get("dropped_audio"),
             dropped_frames=spec.get("dropped_frames"),
+            input_tokens=spec.get("input_tokens", 0),
+            output_tokens=spec.get("output_tokens", 0),
         )
 
     async def _play(self, turn: int, events: list[dict[str, Any]]) -> None:

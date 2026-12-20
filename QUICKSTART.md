@@ -2,6 +2,8 @@
 
 Get BitBot's code running and tested in about five minutes. This covers what exists today: the shared message contracts and the Python worker. The Electron desktop app is only a scaffold: `npm start -w @bitbot/desktop` opens the bar, but its buttons do nothing yet.
 
+On Windows 11 and want it from a clean machine to a Gemini Live session? Follow the [Windows 11 setup guide](docs/windows-setup.md).
+
 For the full picture (how the pieces fit, Windows notes, API keys, debugging), see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## 1. Prerequisites
@@ -90,11 +92,22 @@ The desktop app uses the fake session unless you opt in. You need your own Gemin
 
 ```powershell
 $env:BITBOT_SESSION = "gemini_live"
-$env:GEMINI_API_KEY = "<your key>"
 npm start -w @bitbot/desktop
 ```
 
+On first start the bar asks for your Gemini API key. BitBot encrypts it with Windows secure storage (DPAPI, tied to your Windows account), keeps it only in Electron main, and hands it only to the Gemini Live worker through its environment. BitBot refuses to save or read the key if OS-backed encryption is unavailable (including Linux's insecure fallback). The default fake worker receives neither API-key environment variable. Use **Replace API key** in the bar to change or remove it. For scripts and CI you can still set `GEMINI_API_KEY` in your shell; a saved key wins over it.
+
 This path has not yet been verified end to end on Windows hardware (#18), so expect rough edges.
+
+The bar shows a running cost estimate from the token counts Gemini Live reports. Its reference rates are for Gemini 2.5 Flash Live native audio, not verified for BitBot's default model, and apply one rate per input/output count regardless of modality. See [`apps/desktop/shared/pricing.ts`](apps/desktop/shared/pricing.ts) for the rates and reference date. Confirm the actual charges on your Google billing page.
+
+To ask BitBot to end a live session when its **reported-usage estimate** reaches an amount, set a positive, finite dollar limit before starting the app (unset means no limit):
+
+```powershell
+$env:BITBOT_SESSION_LIMIT_USD = "2.50"
+```
+
+Invalid values prevent a paid session from starting; fake sessions ignore this setting. If a task completes without a new usage report since the previous completion, the session estimate is marked unavailable even if reports later resume. Received counts still contribute to the estimate-based stop. This is not a hard billing cap: metadata can be delayed or missing, and the provider's actual rates or token accounting may differ. Verify the pinned ADK/model's usage metadata, including across reconnects, and actual prices in a real live session before relying on this estimate.
 
 ## 6. Next steps
 

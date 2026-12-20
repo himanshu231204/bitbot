@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,8 @@ const require = createRequire(import.meta.url);
 const { TimingLog } = require(join(app, "dist/main/timing-log.js"));
 const { WorkerBridge } = require(join(app, "dist/main/worker-bridge.js"));
 const { workerCommand, workerEnv } = require(join(app, "dist/main/worker-config.js"));
+const { MemoryService } = require(join(app, "dist/main/memory-service.js"));
+import { syntheticEmbedder } from "./helpers/synthetic-embedder.mjs";
 const FAKE = fileURLToPath(new URL("./fixtures/fake-worker.mjs", import.meta.url));
 
 // Shut every worker down after each test, even one that failed part way.
@@ -25,7 +27,7 @@ afterEach(async () => {
 });
 
 /** A bridge on the fake worker that records everything it emits. */
-function harness(scenario, options = {}) {
+function harness(scenario, { events: extraEvents = {}, ...options } = {}) {
   const seen = {
     states: [],
     transcripts: [],
@@ -34,6 +36,7 @@ function harness(scenario, options = {}) {
     errors: [],
     media: [],
     mediaStatuses: [],
+    usage: [],
     flushes: [],
     logs: [],
     sent: [],
@@ -62,8 +65,10 @@ function harness(scenario, options = {}) {
       error: record("errors"),
       media: record("media"),
       mediaStatus: record("mediaStatuses"),
+      usage: record("usage"),
       flush: () => record("flushes")(true),
       log: record("logs"),
+      ...extraEvents,
     },
     ...options,
   });
@@ -141,12 +146,18 @@ test("every message the bridge sends passes the contract", async () => {
   await bridge.shutdown();
   await until(() => seen.sent.some((m) => m.type === "shutdown"));
   for (const m of seen.sent) assert.deepEqual(contracts.validateMessage(m), [], JSON.stringify(m));
-  assert.deepEqual(seen.sent.map((m) => [m.type, m.task_id]).slice(0, 4), [
-    ["request", "t-1"],
-    ["cancel", "t-1"],
-    ["request", "t-2"],
-    ["cancel", "t-2"],
-  ]);
+  assert.deepEqual(
+    seen.sent
+      .map((m) => [m.type, m.task_id])
+      .filter(([type]) => type !== "memory_context")
+      .slice(0, 4),
+    [
+      ["request", "t-1"],
+      ["cancel", "t-1"],
+      ["request", "t-2"],
+      ["cancel", "t-2"],
+    ],
+  );
 });
 
 test("frame metadata is sent only for an accepted media record in a running session", async () => {
@@ -379,14 +390,69 @@ test("screen requests are answered by main: refused until the UI Automation read
   await bridge.shutdown();
 });
 
-test("an injected screenTools handler answers read_screen: ok, detail and snapshot_id ride tool_result", async () => {
+test("draw_on_screen is answered by main with what the desktop did, and clear_annotations clears it", async () => {
+  const draws = [];
+  let cleared = 0;
+  const { bridge, seen, until } = await started("draw", {
+    events: {
+      draw: (request) => {
+        draws.push(request);
+        return { ok: true, detail: "drew 1 shapes" };
+      },
+      clearDrawing: () => cleared++,
+    },
+  });
+  bridge.sendText("circle the button");
+  await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 2);
+  assert.deepEqual(draws, [
+    {
+      taskId: "t-1",
+      callId: "call-draw",
+      basedOnFrameId: "f-1",
+      mode: "replace",
+      shapes: [{ kind: "ellipse", at: [100, 100], size: [50, 50], label: "Here" }],
+    },
+  ]);
+  const results = seen.sent.filter((m) => m.type === "tool_result");
+  assert.deepEqual(
+    results.map((m) => [m.payload.call_id, m.payload.ok]),
+    [
+      ["call-draw", true],
+      ["call-clear", true],
+    ],
+  );
+  assert.equal(cleared, 1);
+  await bridge.shutdown();
+});
+
+test("without a desktop drawing handler the model is told drawing is unavailable", async () => {
+  const { bridge, seen, until } = await started("draw");
+  bridge.sendText("circle the button");
+  await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 2);
+  const [draw] = seen.sent.filter((m) => m.type === "tool_result");
+  assert.equal(draw.payload.ok, false);
+  assert.match(draw.payload.detail, /not available/);
+  await bridge.shutdown();
+});
+
+test("Stop clears whatever is drawn on the desktop", async () => {
+  let cleared = 0;
+  const { bridge } = await started("hang", {
+    events: { clearDrawing: () => cleared++ },
+  });
+  bridge.stopTask();
+  assert.equal(cleared, 1);
+  await bridge.shutdown();
+});
+
+test("an injected screenTools handler answers open_app: ok and detail ride tool_result", async () => {
   const requests = [];
   const handler = async (req) => {
     requests.push(req);
-    return { ok: true, detail: '{"elements":[],"truncated":false}', snapshotId: "snap-9" };
+    return { ok: true, detail: "opened Notepad" };
   };
-  const { bridge, seen, until } = await started("screen-read", { screenTools: handler });
-  bridge.sendText("what is on screen");
+  const { bridge, seen, until } = await started("open-app", { screenTools: handler });
+  bridge.sendText("open notepad");
   await until(() => seen.sent.some((m) => m.type === "tool_result"));
   const result = seen.sent.find((m) => m.type === "tool_result");
   assert.deepEqual(result, {
@@ -394,16 +460,15 @@ test("an injected screenTools handler answers read_screen: ok, detail and snapsh
     type: "tool_result",
     task_id: "t-1",
     payload: {
-      call_id: "call-read",
+      call_id: "call-open",
       ok: true,
-      detail: '{"elements":[],"truncated":false}',
-      snapshot_id: "snap-9",
+      detail: "opened Notepad",
     },
   });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].taskId, "t-1");
-  assert.equal(requests[0].type, "read_screen");
-  assert.deepEqual(requests[0].payload, { call_id: "call-read", based_on_frame_id: null });
+  assert.equal(requests[0].type, "open_app");
+  assert.deepEqual(requests[0].payload, { call_id: "call-open", app: "Notepad" });
   assert.ok(requests[0].signal instanceof AbortSignal);
   assert.equal(requests[0].signal.aborted, false);
   await bridge.shutdown();
@@ -413,10 +478,10 @@ test("the screenTools handler receives an isCurrentTask closure tracking the act
   const requests = [];
   const handler = async (req) => {
     requests.push(req);
-    return { ok: true, detail: '{"elements":[],"truncated":false}', snapshotId: "snap-9" };
+    return { ok: true, detail: "opened Notepad" };
   };
-  const { bridge, until } = await started("screen-read", { screenTools: handler });
-  bridge.sendText("what is on screen");
+  const { bridge, until } = await started("open-app", { screenTools: handler });
+  bridge.sendText("open notepad");
   await until(() => requests.length === 1);
   assert.equal(typeof requests[0].isCurrentTask, "function");
   assert.equal(requests[0].isCurrentTask(), true, "isCurrentTask is true while the task is active");
@@ -440,8 +505,8 @@ test("Stop aborts the in-flight screenTools signal and no late result is written
         { once: true },
       );
     });
-  const { bridge, seen } = await started("screen-read", { screenTools: handler });
-  bridge.sendText("what is on screen");
+  const { bridge, seen } = await started("open-app", { screenTools: handler });
+  bridge.sendText("open notepad");
   // The handler records no bridge event, so poll instead of using until().
   for (let i = 0; i < 500 && seenSignal === null; i++) await new Promise((r) => setTimeout(r, 10));
   assert.ok(seenSignal !== null, "handler was invoked");
@@ -461,8 +526,8 @@ test("a screenTools handler that throws fails closed with the refusal", async ()
   const handler = async () => {
     throw new Error("boom");
   };
-  const { bridge, seen, until } = await started("screen-read", { screenTools: handler });
-  bridge.sendText("what is on screen");
+  const { bridge, seen, until } = await started("open-app", { screenTools: handler });
+  bridge.sendText("open notepad");
   await until(() => seen.sent.some((m) => m.type === "tool_result"));
   const result = seen.sent.find((m) => m.type === "tool_result");
   assert.equal(result.payload.ok, false);
@@ -931,4 +996,404 @@ test("recordPlaybackFlushed does not misattribute a later flush to a previously 
     voiceTiming.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/** Poll for something no bridge event announces, such as a hook being called. */
+async function waitFor(check, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("timed out waiting for the condition");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+/** Memory hooks that record what main asked of them. */
+function memoryHooks({ enabled = true, items = [], recall } = {}) {
+  const calls = { recall: [], saved: [] };
+  return {
+    calls,
+    hooks: {
+      context: () => ({ enabled, items }),
+      recall: async (query) => {
+        calls.recall.push(query);
+        return recall
+          ? recall(query)
+          : { ok: true, detail: "- [preference, 2026-12-18] Uses Brave" };
+      },
+      saveRecap: async (proposal) => {
+        calls.saved.push(proposal);
+        return 1;
+      },
+    },
+  };
+}
+
+test("main tells the worker whether memory is on, with the saved items, once the session is ready", async () => {
+  const items = [{ kind: "preference", text: "Uses Brave" }];
+  const { hooks } = memoryHooks({ items });
+  const { bridge, seen, until } = await started("flow", { memory: hooks });
+  await until(() => seen.sent.some((m) => m.type === "memory_context"));
+  const sent = seen.sent.find((m) => m.type === "memory_context");
+  assert.deepEqual(sent, {
+    protocol_version: 0,
+    type: "memory_context",
+    task_id: null,
+    payload: { enabled: true, items },
+  });
+  assert.deepEqual(contracts.validateMessage(sent), []);
+  await bridge.shutdown();
+});
+
+test("a bridge without memory tells the worker that memory is off", async () => {
+  const { bridge, seen, until } = await started("flow");
+  await until(() => seen.sent.some((m) => m.type === "memory_context"));
+  assert.deepEqual(seen.sent.find((m) => m.type === "memory_context").payload, {
+    enabled: false,
+    items: [],
+  });
+  await bridge.shutdown();
+});
+
+test("recall_memory is answered by main and the recap proposals reach the hooks", async () => {
+  const { hooks, calls } = memoryHooks();
+  const { bridge, seen, until } = await started("memory", { memory: hooks });
+  bridge.sendText("which browser do I use");
+  await waitFor(() => calls.saved.length === 2);
+  assert.deepEqual(calls.recall, ["which browser do I use"]);
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.deepEqual(result.payload, {
+    call_id: "call-recall",
+    ok: true,
+    detail: "- [preference, 2026-12-18] Uses Brave",
+  });
+  assert.deepEqual(calls.saved, [
+    { preferences: ["Uses Brave"] },
+    { summary: "Asked which browser; answered from memory." },
+  ]);
+  for (const m of seen.sent) assert.deepEqual(contracts.validateMessage(m), [], JSON.stringify(m));
+  await bridge.shutdown();
+});
+
+test("without memory hooks recall says memory is off and recaps are ignored", async () => {
+  const { bridge, seen, until } = await started("memory");
+  bridge.sendText("which browser do I use");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result").payload;
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /off/i);
+  await bridge.shutdown();
+});
+
+test("a recap or recall from a task that is not current is dropped", async () => {
+  const { hooks, calls } = memoryHooks();
+  const { bridge, seen, until } = await started("memory-stale", { memory: hooks });
+  bridge.sendText("go");
+  await waitFor(() => calls.saved.length === 1);
+  assert.deepEqual(calls.saved, [{ summary: "current" }]);
+  assert.deepEqual(calls.recall, []);
+  assert.equal(
+    seen.sent.some((m) => m.type === "tool_result"),
+    false,
+  );
+  bridge.stopTask();
+  await bridge.shutdown();
+});
+
+test("a recall answer that arrives after Stop is not sent to the worker", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const { hooks, calls } = memoryHooks({
+    recall: async () => {
+      await gate;
+      return { ok: true, detail: "late" };
+    },
+  });
+  const { bridge, seen, until } = await started("memory", { memory: hooks });
+  bridge.sendText("which browser");
+  await waitFor(() => calls.recall.length === 1);
+  bridge.stopTask();
+  release();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(
+    seen.sent.some((m) => m.type === "tool_result"),
+    false,
+  );
+  await bridge.shutdown();
+});
+
+test("a failing memory hook answers the model with a failure and does not crash", async () => {
+  const { hooks } = memoryHooks({
+    recall: async () => {
+      throw new Error("disk full");
+    },
+  });
+  const { bridge, seen, until } = await started("memory", { memory: hooks });
+  bridge.sendText("which browser");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  const result = seen.sent.find((m) => m.type === "tool_result").payload;
+  assert.equal(result.ok, false);
+  assert.equal(result.detail.includes("disk full"), false);
+  await bridge.shutdown();
+});
+
+test("memory_forget goes to a running worker and nowhere else", async () => {
+  const { bridge, seen, until } = harness("flow", { memory: memoryHooks().hooks });
+  assert.equal(bridge.sendMemoryForget(), false);
+  bridge.start();
+  await until(() => bridge.state === "listening");
+  assert.equal(bridge.sendMemoryForget(), true);
+  await until(() => seen.sent.some((m) => m.type === "memory_forget"));
+  assert.deepEqual(
+    contracts.validateMessage(seen.sent.find((m) => m.type === "memory_forget")),
+    [],
+  );
+  await bridge.shutdown();
+});
+
+test("main can re-send the memory context when the user changes the setting mid-session", async () => {
+  let enabled = false;
+  const { bridge, seen, until } = await started("flow", {
+    memory: {
+      context: () => ({ enabled, items: [] }),
+      recall: async () => ({ ok: false, detail: "" }),
+      saveRecap: async () => 0,
+    },
+  });
+  await until(() => seen.sent.filter((m) => m.type === "memory_context").length === 1);
+  enabled = true;
+  assert.equal(bridge.sendMemoryContext(), true);
+  await until(() => seen.sent.filter((m) => m.type === "memory_context").length === 2);
+  assert.equal(seen.sent.filter((m) => m.type === "memory_context")[1].payload.enabled, true);
+  await bridge.shutdown();
+});
+
+/** The real Python worker's fake session, with main's real memory service on a temp folder. */
+function memorySession(enabled) {
+  const dir = mkdtempSync(join(tmpdir(), "bitbot-e2e-memory-"));
+  const service = new MemoryService({ dir, embedder: syntheticEmbedder() });
+  if (enabled) service.setEnabled(true);
+  const h = harness("unused", {
+    ...real,
+    env: workerEnv(),
+    shutdownTimeoutMs: 3000,
+    memory: {
+      context: () => service.context(),
+      recall: (q) => service.recall(q),
+      saveRecap: (p) => service.saveRecap(p),
+    },
+  });
+  const cleanup = () => {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return { ...h, service, dir, cleanup };
+}
+
+test(
+  "end to end: a finished task is saved as a recap and found again, then Forget empties it",
+  { skip: !pythonOk && "Python worker not importable" },
+  async () => {
+    const { bridge, seen, until, service, cleanup } = memorySession(true);
+    try {
+      bridge.start();
+      await until(() => bridge.state === "listening", 15000);
+      bridge.sendText("Mic se model tak ka flow draw karo");
+      await until(() => bridge.state === "listening" && seen.diagrams.length === 1, 15000);
+      await waitFor(() => service.status().count === 1);
+      const found = await service.recall("mic model flow");
+      assert.equal(found.ok, true);
+      assert.match(found.detail, /Mic se model tak ka flow draw karo/);
+      assert.match(found.detail, /Drew a diagram/);
+
+      // The next session sees it in the context main sends the worker.
+      assert.equal(service.context().items.length, 1);
+
+      // Forget: Stop, delete, tell the worker. The session keeps working.
+      bridge.stopTask();
+      service.forgetAll();
+      assert.equal(bridge.sendMemoryForget(), true);
+      assert.equal(service.status().count, 0);
+      bridge.sendText("Mic se model tak ka flow draw karo");
+      await until(() => bridge.state === "listening" && seen.diagrams.length === 2, 15000);
+      await waitFor(() => service.status().count === 1);
+      assert.equal(seen.errors.length, 0);
+      await bridge.shutdown();
+    } finally {
+      cleanup();
+    }
+  },
+);
+
+test(
+  "end to end: with memory off nothing is saved and no memory file is created",
+  { skip: !pythonOk && "Python worker not importable" },
+  async () => {
+    const { bridge, seen, until, service, dir, cleanup } = memorySession(false);
+    try {
+      bridge.start();
+      await until(() => bridge.state === "listening", 15000);
+      bridge.sendText("Mic se model tak ka flow draw karo");
+      await until(() => bridge.state === "listening" && seen.diagrams.length === 1, 15000);
+      await new Promise((r) => setTimeout(r, 200));
+      assert.equal(service.status().count, 0);
+      assert.equal(existsSync(join(dir, "memory.sqlite")), false);
+      await bridge.shutdown();
+    } finally {
+      cleanup();
+    }
+  },
+);
+test("usage messages reach the cost meter; a bad one is dropped", async () => {
+  const { bridge, seen, until } = await started("usage");
+  bridge.sendMediaState({ mic: "live", screen: "active" });
+  await until(() => seen.usage.length === 2);
+  assert.deepEqual(seen.usage, [
+    { inputTokens: 120, outputTokens: 40 },
+    { inputTokens: 0, outputTokens: 5 },
+  ]);
+  assert.ok(seen.logs.some((l) => l.includes("dropped an invalid message")));
+});
+
+test("a rejected key shows the fix: the failure hint is added to session_failed", async () => {
+  const { bridge, seen, until } = harness("session-failed", {
+    failureHint: "Replace your Gemini API key, then start again.",
+  });
+  bridge.start();
+  await until(() => bridge.state === "error");
+  assert.match(seen.errors[0].message, /Replace your Gemini API key/);
+});
+
+test("the worker environment is read when a worker starts", async () => {
+  let calls = 0;
+  const { bridge, until } = harness("flow", {
+    env: () => {
+      calls++;
+      return { ...process.env, GEMINI_API_KEY: "fake-key-for-test" };
+    },
+  });
+  bridge.start();
+  await until(() => bridge.state === "listening");
+  assert.equal(calls, 1);
+});
+
+test("diagnostics redact the worker's original keys even after the next key is selected", async () => {
+  let selected = "synthetic-old-key";
+  const { bridge, seen, until } = await started("secret-diagnostic", {
+    env: () => ({
+      ...process.env,
+      GEMINI_API_KEY: selected,
+      GOOGLE_API_KEY: "synthetic-google-key",
+    }),
+  });
+  selected = "synthetic-new-key";
+  bridge.sendText("diagnostic request");
+  await until(() => seen.logs.some((line) => line.startsWith("worker: credentials: ")));
+  assert.equal(
+    seen.logs.find((line) => line.startsWith("worker: credentials: ")),
+    "worker: credentials: [redacted] [redacted]",
+  );
+});
+
+/** Screen hooks that record what main asked of them; click waits for release() if held. */
+function screenHooks({ hold = false, outcome = "verified" } = {}) {
+  const calls = { read: [], click: [], cancel: 0, signals: [] };
+  let release;
+  const held = hold ? new Promise((r) => (release = r)) : Promise.resolve();
+  return {
+    calls,
+    release: () => release?.(),
+    hooks: {
+      read: async (taskId, signal) => {
+        calls.read.push(taskId);
+        calls.signals.push(signal);
+        return { ok: true, snapshot_id: "s-1", detail: 'e1 Button "Turn on"' };
+      },
+      click: async (taskId, payload, signal) => {
+        calls.click.push({ taskId, payload });
+        calls.signals.push(signal);
+        await held;
+        return signal.aborted
+          ? { ok: false, outcome: "cancelled", detail: "Stopped." }
+          : { ok: outcome === "verified", outcome, detail: "Clicked." };
+      },
+      cancel: () => calls.cancel++,
+    },
+  };
+}
+
+test("read_screen and click_element are answered by main's screen hooks", async () => {
+  const { hooks, calls } = screenHooks();
+  const { bridge, seen, until } = await started("click", { screen: hooks });
+  const taskId = bridge.sendText("turn it on");
+  await until(() => seen.states.at(-1) === "listening" && calls.click.length === 1);
+  assert.deepEqual(calls.read, [taskId]);
+  assert.equal(calls.click[0].taskId, taskId);
+  assert.equal(calls.click[0].payload.snapshot_id, "s-1");
+  assert.deepEqual(calls.click[0].payload.expect, { name: "Turn off" });
+  const results = seen.sent.filter((m) => m.type === "tool_result").map((m) => m.payload);
+  assert.deepEqual(results, [
+    { call_id: "call-read", ok: true, detail: 'e1 Button "Turn on"', snapshot_id: "s-1" },
+    { call_id: "call-click", ok: true, outcome: "verified", detail: "Clicked." },
+  ]);
+  for (const m of seen.sent) assert.deepEqual(contracts.validateMessage(m), [], JSON.stringify(m));
+  await bridge.shutdown();
+});
+
+test("Stop aborts a click in flight, drops its answer and a late click from that task", async () => {
+  const { hooks, calls, release } = screenHooks({ hold: true });
+  const { bridge, seen, until } = await started("click", { screen: hooks });
+  bridge.sendText("turn it on");
+  await waitFor(() => calls.click.length === 1);
+  const cancelsBefore = calls.cancel;
+  bridge.stopTask();
+  assert.equal(calls.signals.at(-1).aborted, true);
+  assert.ok(calls.cancel > cancelsBefore);
+  release();
+  await until(() =>
+    seen.logs.some((l) => /click_element/.test(l) && /not the active task/.test(l)),
+  );
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(calls.click.length, 1);
+  assert.equal(
+    seen.sent.some((m) => m.type === "tool_result" && m.payload.call_id === "call-click"),
+    false,
+  );
+  await bridge.shutdown();
+});
+
+test("a new request aborts the previous task's click", async () => {
+  const { hooks, calls, release } = screenHooks({ hold: true });
+  const { bridge } = await started("click", { screen: hooks });
+  bridge.sendText("turn it on");
+  await waitFor(() => calls.click.length === 1);
+  bridge.sendText("never mind");
+  assert.equal(calls.signals.find((_, i) => i === 1).aborted, true);
+  release();
+  await bridge.shutdown();
+});
+
+test("without screen hooks, reading and clicking are refused as not available", async () => {
+  const { bridge, seen, until } = await started("click");
+  bridge.sendText("turn it on");
+  await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 2);
+  const results = seen.sent.filter((m) => m.type === "tool_result").map((m) => m.payload);
+  assert.equal(results[0].call_id, "call-read");
+  assert.equal(results[0].ok, false);
+  assert.deepEqual(
+    { call_id: results[1].call_id, ok: results[1].ok, outcome: results[1].outcome },
+    { call_id: "call-click", ok: false, outcome: "blocked" },
+  );
+  assert.match(results[1].detail, /not available/);
+  await bridge.shutdown();
+});
+
+test("a task that completes stops its click in flight", async () => {
+  const { hooks, calls, release } = screenHooks({ hold: true });
+  const { bridge, seen, until } = await started("click-complete", { screen: hooks });
+  bridge.sendText("turn it on");
+  await waitFor(() => calls.click.length === 1);
+  await until(() => seen.states.at(-1) === "listening");
+  assert.equal(calls.signals.at(-1).aborted, true);
+  release();
+  await bridge.shutdown();
 });

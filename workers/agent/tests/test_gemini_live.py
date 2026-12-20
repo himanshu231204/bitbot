@@ -385,6 +385,42 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             result = await self.session.read_screen(tool_context("slow-read"))
         self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
 
+    async def test_draw_on_screen_becomes_a_tool_call_in_contract_shape(self):
+        await self.session.start_turn(2, "circle the run button")
+        shapes = [
+            gemini_live.DrawShape(
+                kind="ellipse", x=100, y=120, width=80, height=60, label="Run", color="red"
+            ),
+            gemini_live.DrawShape(kind="arrow", x=300, y=300, x2=180, y2=160),
+            gemini_live.DrawShape(kind="stroke", points=[[1, 1], [5, 9]]),
+            gemini_live.DrawShape(kind="text", x=500, y=500, text="Step 1"),
+        ]
+        task = asyncio.create_task(
+            self.session.draw_on_screen(shapes, "replace", tool_context("fc-d"))
+        )
+        (event,) = await self.next_events(1)
+        self.assertEqual(event.name, "draw_on_screen")
+        self.assertEqual(
+            event.args,
+            {
+                "mode": "replace",
+                "shapes": [
+                    {
+                        "kind": "ellipse",
+                        "at": [100, 120],
+                        "size": [80, 60],
+                        "color": "red",
+                        "label": "Run",
+                    },
+                    {"kind": "arrow", "from": [300, 300], "to": [180, 160], "color": "mint"},
+                    {"kind": "stroke", "points": [[1, 1], [5, 9]], "color": "mint"},
+                    {"kind": "text", "at": [500, 500], "text": "Step 1", "color": "mint"},
+                ],
+            },
+        )
+        await self.session.send_tool_result("fc-d", True, "")
+        self.assertEqual((await task)["ok"], True)
+
     async def test_show_annotation_and_clear_become_tool_calls(self):
         await self.session.start_turn(2, "point")
         point = asyncio.create_task(
@@ -464,6 +500,9 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
                 "read_screen",
                 "show_annotation",
                 "clear_annotations",
+                "draw_on_screen",
+                "recall_memory",
+                "remember_preference",
                 "open_app",
                 "edit_file",
             },
@@ -471,10 +510,13 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         # ADK's live guide: a quick lookup blocks so the model waits for the
         # tree; proposals run in the background so speech keeps flowing.
         self.assertIs(tools["read_screen"].behavior, types.Behavior.BLOCKING)
+        self.assertIs(tools["recall_memory"].behavior, types.Behavior.BLOCKING)
         for name in (
             "draw_diagram",
             "show_annotation",
             "clear_annotations",
+            "draw_on_screen",
+            "remember_preference",
             "open_app",
             "edit_file",
         ):
@@ -1595,6 +1637,49 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
                 # Exponential backoff across 3 attempts: 0.02 + 0.04 + 0.08 = 0.14s.
                 self.assertGreaterEqual(elapsed, 0.10)
                 await runner.events.put(None)
+
+
+@unittest.skipIf(gemini_live is None, "google-adk is not installed")
+class GeminiUsageTest(unittest.TestCase):
+    """Synthetic cumulative-per-connection metadata exercises delta estimation."""
+
+    def make(self):
+        return GeminiLiveSession("test-model", runner_factory=lambda: None)
+
+    @staticmethod
+    def usage(prompt, response):
+        return event(
+            usage_metadata=types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=prompt, candidates_token_count=response
+            )
+        )
+
+    @staticmethod
+    def deltas(emitted):
+        return [(e.input_tokens, e.output_tokens) for e in emitted if e.kind == "usage"]
+
+    def test_cumulative_counts_become_deltas(self):
+        session = self.make()
+        self.assertEqual(self.deltas(session.translate(self.usage(100, 10))), [(100, 10)])
+        self.assertEqual(self.deltas(session.translate(self.usage(250, 30))), [(150, 20)])
+        # An unchanged total adds nothing.
+        self.assertEqual(self.deltas(session.translate(self.usage(250, 30))), [])
+
+    def test_new_stream_restarts_the_baseline_without_losing_spend(self):
+        session = self.make()
+        session.translate(self.usage(500, 50))
+        session.reset_usage_baseline()
+        # The new connection counts from zero: its first total is all new spend.
+        self.assertEqual(self.deltas(session.translate(self.usage(80, 8))), [(80, 8)])
+
+    def test_a_total_that_drops_is_treated_as_a_new_connection(self):
+        session = self.make()
+        session.translate(self.usage(500, 50))
+        self.assertEqual(self.deltas(session.translate(self.usage(20, 2))), [(20, 2)])
+
+    def test_missing_usage_metadata_emits_nothing(self):
+        session = self.make()
+        self.assertEqual(self.deltas(session.translate(event())), [])
 
 
 if __name__ == "__main__":

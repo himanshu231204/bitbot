@@ -9,6 +9,14 @@ const out = (type, task_id, payload = {}) =>
   process.stdout.write(`${JSON.stringify({ protocol_version: 0, type, task_id, payload })}\n`);
 const raw = (line) => process.stdout.write(`${line}\n`);
 
+const clickFor = (snapshotId) => ({
+  call_id: "call-click",
+  based_on_frame_id: null,
+  snapshot_id: snapshotId,
+  target: { ref: "e1" },
+  expect: { name: "Turn off" },
+});
+
 const goodDiagram = {
   nodes: [
     { id: "mic", label: "Mic" },
@@ -59,11 +67,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return;
     }
     // A late result for the cancelled task: the bridge must drop it.
+    if (scenario === "click") out("click_element", t, clickFor("s-late"));
     out("speech", t, { text: "late speech after cancel" });
     out("diagram_proposal", t, { call_id: "late", based_on_frame_id: null, diagram: goodDiagram });
     return;
   }
   if (msg.type === "media_state") {
+    if (scenario === "usage") {
+      out("usage", null, { input_tokens: 120, output_tokens: 40 });
+      out("usage", null, { input_tokens: -1, output_tokens: 0 }); // invalid: dropped
+      out("usage", null, { input_tokens: 0, output_tokens: 5 });
+    }
     if (scenario === "telemetry") {
       out("media_status", null, { event: "audio_dropped", count: 2, reason: "backpressure" });
       out("media_status", null, { event: "reconnecting", count: 0, reason: "go_away" });
@@ -82,8 +96,30 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     return;
   }
+  if (msg.type === "tool_result" && (scenario === "click" || scenario === "click-complete")) {
+    // Click what the read named, then finish once main answers the click.
+    // "click-complete" finishes without waiting for the click's answer.
+    if (msg.payload.call_id === "call-read") {
+      out("click_element", t, clickFor(msg.payload.snapshot_id ?? "s-missing"));
+      if (scenario === "click-complete") out("complete", t);
+    } else out("complete", t);
+    return;
+  }
+  if (msg.type === "tool_result" && scenario === "memory") {
+    out("memory_recap", t, { preferences: ["Uses Brave"] });
+    out("complete", t);
+    // A recap for the task that just finished is still welcome.
+    out("memory_recap", t, { summary: "Asked which browser; answered from memory." });
+    return;
+  }
   if (msg.type !== "request") return;
   switch (scenario) {
+    case "secret-diagnostic":
+      process.stderr.write(
+        `credentials: ${process.env.GEMINI_API_KEY} ${process.env.GOOGLE_API_KEY}\n`,
+      );
+      out("complete", t);
+      break;
     case "flow":
     case "hang":
       out("transcript", t, { role: "user", text: msg.payload.input.text, final: true });
@@ -169,10 +205,36 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("error", t, { code: "invalid_arguments", message: "ref 'x' is bad", recoverable: true });
       out("complete", t);
       break;
-    case "screen-read":
-      // Only read_screen, and no complete: the task stays active while main answers.
+    case "open-app":
+      // No complete: the task stays active while main answers.
+      out("open_app", t, { call_id: "call-open", app: "Notepad" });
+      break;
+    case "edit-file":
+      out("edit_file", t, { call_id: "call-edit", path: "notes.txt", content: "hello\n" });
+      break;
+    case "click":
+    case "click-complete":
       out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });
       break;
+    case "draw":
+      out("draw_on_screen", t, {
+        call_id: "call-draw",
+        based_on_frame_id: "f-1",
+        mode: "replace",
+        shapes: [{ kind: "ellipse", at: [100, 100], size: [50, 50], label: "Here" }],
+      });
+      out("clear_annotations", t, { call_id: "call-clear" });
+      out("complete", t);
+      break;
+    case "memory":
+      // The model waits for main's answer (see the tool_result branch above).
+      out("recall_memory", t, { call_id: "call-recall", query: "which browser do I use" });
+      break;
+    case "memory-stale":
+      out("memory_recap", "t-old", { summary: "from an old task" });
+      out("recall_memory", "t-old", { call_id: "call-old", query: "old" });
+      out("memory_recap", t, { summary: "current" });
+      break; // no complete: the test stops the task
     case "crash":
       process.exit(3);
   }

@@ -11,8 +11,29 @@ from typing import Any
 
 from . import PROTOCOL_VERSION
 
-DESKTOP_TYPES = {"request", "frame", "tool_result", "cancel", "shutdown", "media_state"}
-SESSION_TYPES = {"frame", "shutdown", "ready", "media_state", "voice_turn", "media_status"}
+DESKTOP_TYPES = {
+    "request",
+    "frame",
+    "tool_result",
+    "cancel",
+    "shutdown",
+    "media_state",
+    "memory_context",
+    "memory_forget",
+}
+SESSION_TYPES = {
+    "frame",
+    "shutdown",
+    "ready",
+    "media_state",
+    "voice_turn",
+    "media_status",
+    "memory_context",
+    "memory_forget",
+}
+MEMORY_KINDS = {"recap", "preference"}
+MAX_MEMORY_ITEMS = 8
+MAX_MEMORY_TEXT = 600
 
 
 class MalformedMessage(ValueError):
@@ -87,6 +108,18 @@ def decode(line: str) -> dict[str, Any]:
             raise MalformedMessage("media_state needs screen off, active, or paused")
         if "timing" in payload and not isinstance(payload["timing"], bool):
             raise MalformedMessage("media_state timing must be a boolean")
+    elif type_ == "memory_context":
+        if not isinstance(payload.get("enabled"), bool):
+            raise MalformedMessage("memory_context needs enabled true or false")
+        items = payload.get("items")
+        if not isinstance(items, list) or len(items) > MAX_MEMORY_ITEMS:
+            raise MalformedMessage(f"memory_context needs items, at most {MAX_MEMORY_ITEMS}")
+        for item in items:
+            if not isinstance(item, dict) or item.get("kind") not in MEMORY_KINDS:
+                raise MalformedMessage("memory_context items need kind recap or preference")
+            text = item.get("text")
+            if not isinstance(text, str) or not 1 <= len(text) <= MAX_MEMORY_TEXT:
+                raise MalformedMessage("memory_context items need text of 1 to 600 characters")
     elif type_ == "tool_result":
         if not isinstance(payload.get("call_id"), str) or not isinstance(payload.get("ok"), bool):
             raise MalformedMessage("tool_result needs call_id and ok")

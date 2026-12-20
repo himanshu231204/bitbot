@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host.js";
 
 /** Snapshot cap; screen-tools marks a full snapshot truncated. */
 export const MAX_CONTROLS = 80;
@@ -34,6 +35,15 @@ export interface UiaElement {
   name: string;
   type: string;
   bounds: UiaBounds;
+}
+/** A resolved element with the identity a native driver needs. Main only. */
+export interface NativeTarget {
+  element: UiaElement;
+  windowId: string;
+  processId: number;
+  runtimeId: string;
+  /** Exact (uncapped) control names in the same fresh read. */
+  visibleNames: string[];
 }
 export interface UiaSnapshot {
   id: string;
@@ -172,27 +182,14 @@ export function foregroundProcessScriptPath(directory: string = __dirname): stri
 /** Fixed local host; no data from the model or renderer enters the command line. */
 export async function readWindowsUia(signal?: AbortSignal): Promise<unknown> {
   if (process.platform !== "win32" || signal?.aborted) return null;
-  const systemRoot = process.env.SystemRoot;
-  if (!systemRoot || !path.isAbsolute(systemRoot)) return null;
-  const executable = path.join(
-    systemRoot,
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe",
-  );
-  const script = uiaScriptPath();
-  // Do not inherit provider credentials into the observation host.
-  const env = {
-    SystemRoot: systemRoot,
-    WINDIR: systemRoot,
-    TEMP: process.env.TEMP,
-    TMP: process.env.TMP,
-  };
+  const executable = powershellExecutable();
+  // Standard Windows locations only: no provider credentials reach the host.
+  const env = powershellEnv();
+  if (!executable || !env) return null;
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       executable,
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", script],
+      powershellArgs(uiaScriptPath()),
       {
         env,
         windowsHide: true,
@@ -210,6 +207,8 @@ export async function readWindowsUia(signal?: AbortSignal): Promise<unknown> {
         }
       },
     );
+    // An open stdin can keep powershell.exe waiting for input; send none.
+    child.stdin?.end();
   });
 }
 
@@ -260,6 +259,18 @@ export class UiaReader {
 
   /** Re-read instead of trusting old pixels. No action is dispatched by this class. */
   async resolve(snapshotId: string, ref: string, signal?: AbortSignal): Promise<UiaElement | null> {
+    return (await this.resolveTarget(snapshotId, ref, signal))?.element ?? null;
+  }
+
+  /**
+   * As resolve, plus the native identity a driver needs. Main only: the
+   * runtime id and window handle must never reach the worker or renderer.
+   */
+  async resolveTarget(
+    snapshotId: string,
+    ref: string,
+    signal?: AbortSignal,
+  ): Promise<NativeTarget | null> {
     const snapshot = this.latest;
     const wanted = snapshot?.refs.get(ref);
     if (!snapshot || snapshot.id !== snapshotId || !wanted || signal?.aborted) return null;
@@ -288,6 +299,29 @@ export class UiaReader {
       this.invalidate();
       return null;
     }
-    return publicElement(target, ref);
+    return {
+      element: publicElement(target, ref),
+      windowId: observation.windowId,
+      processId: observation.processId,
+      runtimeId: target.runtimeId,
+      visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
+    };
+  }
+
+  /**
+   * Control names in the window in front, or null if it is not the given
+   * window. Leaves the latest snapshot as it is; used to check a click's effect.
+   */
+  async namesIn(
+    windowId: string,
+    processId: number,
+    signal?: AbortSignal,
+  ): Promise<string[] | null> {
+    const epoch = this.epoch;
+    const observation = await this.read(signal);
+    if (!observation || epoch !== this.epoch || signal?.aborted) return null;
+    if (observation.windowId !== windowId || observation.processId !== processId) return null;
+    // A capped name is only a prefix, so it cannot prove an exact name is showing.
+    return observation.controls.filter((c) => !c.capped).map((c) => c.name);
   }
 }

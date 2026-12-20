@@ -9,7 +9,7 @@
  */
 
 import { type ChildProcess, type SpawnOptions } from "node:child_process";
-import path from "node:path";
+import { win32 as path } from "node:path";
 
 /** An allowlisted app: a display name and a plain .exe target path. */
 export interface InstalledApp {

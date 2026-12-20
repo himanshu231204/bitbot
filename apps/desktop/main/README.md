@@ -27,3 +27,7 @@ Invalidation drops the live snapshot and clears the overlay (`ScreenTools.invali
 ### Verification
 
 Run `npm run build -w @bitbot/desktop` and `node --test apps/desktop/test/ui-automation.test.mjs` for synthetic observations. On Windows 11, focus Notepad, Explorer and VS Code with synthetic content; invoke the compiled reader from a trusted main-process test harness and inspect locally. Move a window (including mixed-DPI monitors), resolve the same ref, and check that bounds update; switch foreground app, close a target, or press Stop and verify the result is unavailable. Test inaccessible/elevated windows, empty trees and password fields. If local PowerShell execution is blocked by policy, report unavailable rather than bypassing it. No raw trees, recordings or private screenshots should be attached to PRs.
+
+## Guide pointer foundation
+
+The pure `mapTarget` mapper and render-only `PointerOverlay` manager follow PR #104 Slice A. They are intentionally unwired from the production main process until trusted frame provenance, UIA consent/lifecycle and native acceptance are available. See [overlay README](../overlay/README.md).

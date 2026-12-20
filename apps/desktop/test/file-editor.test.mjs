@@ -131,7 +131,7 @@ describe("FileEditor.editFile", () => {
       });
       const r = await editor.editFile("link.txt", "nope", () => true);
       assert.equal(r.ok, false);
-      assert.match(r.detail, /symlink|plain text/);
+      assert.match(r.detail, /shortcut|symlink|plain text/);
       assert.equal(read(join(root, "real.txt")).toString("utf8"), "real content");
     } finally {
       cleanup();

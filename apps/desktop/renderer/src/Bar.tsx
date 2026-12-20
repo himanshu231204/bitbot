@@ -1,15 +1,31 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Mic, MicOff, MonitorOff, Pause, Play, Power, Send, Square } from "lucide-react";
+import {
+  Brain,
+  KeyRound,
+  Mic,
+  MicOff,
+  MonitorOff,
+  Pause,
+  Play,
+  Power,
+  Send,
+  Square,
+  Trash2,
+} from "lucide-react";
 import {
   MAX_TEXT_LENGTH,
+  type ApiKeyStatus,
   type BitBotApi,
   type BridgeState,
+  type CostStatus,
   type DiagramEvent,
   type MediaNotice,
+  type MemoryStatus,
   type MicStatus,
   type ScreenStatus,
   type TranscriptEvent,
 } from "../../shared/ipc";
+import { formatUsd } from "../../shared/pricing";
 import { micSharingLine, screenSharingLine } from "../../shared/sharing";
 import { startCapture } from "./mic/capture";
 import { startPlayback } from "./speech/playback";
@@ -32,6 +48,12 @@ const STATUS: Record<BridgeState, string> = {
   working: "Working…",
   error: "Session stopped",
 };
+
+function memoryLine(memory: MemoryStatus): string {
+  const saved = `${memory.count} ${memory.count === 1 ? "memory" : "memories"} saved`;
+  if (!memory.enabled) return memory.count > 0 ? `Memory is off · ${saved}` : "Memory is off";
+  return memory.count > 0 ? saved : "No memories saved yet";
+}
 
 function formatMediaNotice(notice: MediaNotice): string {
   const count = Number.isFinite(notice.count) && notice.count >= 0 ? Math.trunc(notice.count) : 0;
@@ -61,10 +83,22 @@ function formatMediaNotice(notice: MediaNotice): string {
  * The BitBot bar (docs/m1/ui-spec.md). Start, Stop and typed requests go
  * through the worker bridge (#9). The full transcript view arrives with #14.
  */
+/** Show the limitations of the estimate, even when a session has missing usage. */
+function formatCost(cost: CostStatus): string {
+  const limit =
+    cost.limitUsd === null
+      ? ""
+      : ` · estimate limit ${formatUsd(cost.limitUsd)} (not a billing cap)`;
+  if (cost.tracking === "unavailable" || cost.estimatedUsd === null)
+    return `Cost estimate not available: missing usage reports. Charges may continue.${limit}`;
+  return `Estimated cost ${formatUsd(cost.estimatedUsd)}${limit} · reference rates checked ${cost.ratesCheckedOn} (not verified for this model)`;
+}
+
 export function Bar() {
   const [state, setState] = useState<BridgeState>("idle");
   const [screenStatus, setScreenStatus] = useState<ScreenStatus>({ state: "off", to: "local" });
   const [notice, setNotice] = useState("");
+  const [cost, setCost] = useState<CostStatus | null>(null);
   const [lastLine, setLastLine] = useState("");
   const [text, setText] = useState("");
   const [transcriptEvents, setTranscriptEvents] = useState<TranscriptEvent[]>([]);
@@ -73,10 +107,22 @@ export function Bar() {
   const [about, setAbout] = useState("");
   const [bridgeOk, setBridgeOk] = useState(true);
   const [mic, setMic] = useState<MicStatus>({ state: "off", to: "local" });
+  const [memory, setMemory] = useState<MemoryStatus>({ enabled: false, count: 0 });
   // True while queued speech is still playing, which can outlast the task.
   const [speaking, setSpeaking] = useState(false);
   // Read by the audio callback, so Mute takes effect before React re-renders.
   const muted = useRef(false);
+  // The key is typed into this field and sent to main; it is never read back.
+  const [keyStatus, setKeyStatus] = useState<ApiKeyStatus>({ required: false, configured: false });
+  const [editingKey, setEditingKey] = useState(false);
+  const [keyText, setKeyText] = useState("");
+  const [keyProblem, setKeyProblem] = useState("");
+  const showKeyForm = keyStatus.required && (!keyStatus.configured || editingKey);
+  const refreshKeyStatus = () =>
+    window.bitbot
+      .apiKeyStatus()
+      .then(setKeyStatus)
+      .catch(() => {});
   const running = state === "listening" || state === "working";
   const inSession = running || state === "starting";
 
@@ -108,6 +154,7 @@ export function Bar() {
         setScreenStatus(value);
       }),
       window.bitbot.onMediaNotice((event) => setNotice(formatMediaNotice(event))),
+      window.bitbot.onCost(setCost),
       window.bitbot.onTranscript((e) => {
         setTranscriptEvents((current) => addTranscriptEvent(current, e));
         if (e.role === "model" && e.final) setLastLine(e.text);
@@ -122,8 +169,20 @@ export function Bar() {
           `Diagram ready: ${e.diagram.nodes.length} boxes, ${e.diagram.edges.length} arrows`,
         );
       }),
-      window.bitbot.onError((e) => setNotice(e.message)),
+      window.bitbot.onError((e) => {
+        setNotice(e.message);
+        if (e.code === "api_key_missing") void refreshKeyStatus();
+      }),
     ];
+    window.bitbot
+      .memoryStatus()
+      .then(setMemory)
+      .catch(() => {});
+    window.bitbot
+      .costStatus()
+      .then((value) => setCost((current) => current ?? value))
+      .catch(() => {});
+    void refreshKeyStatus();
     // After a page reload the worker may still be running; ask main where it stands.
     window.bitbot
       .sessionState()
@@ -256,6 +315,25 @@ export function Bar() {
       );
   };
 
+  // Main asks the user to confirm both of these in its own dialog, so the
+  // status it returns is the truth: it is unchanged if the user said no.
+  const toggleMemory = () => {
+    window.bitbot
+      .setMemoryEnabled(!memory.enabled)
+      .then(setMemory)
+      .catch(() => setNotice("The memory setting could not be changed."));
+  };
+  const forgetMemory = () => {
+    const before = memory.count;
+    window.bitbot
+      .forgetMemory()
+      .then((after) => {
+        setMemory(after);
+        if (before > 0 && after.count === 0) setNotice("Forgot all saved memories.");
+      })
+      .catch(() => setNotice("The saved memories could not be forgotten."));
+  };
+
   const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
 
   const toggleSession = () => {
@@ -263,6 +341,33 @@ export function Bar() {
     (ending ? window.bitbot.endSession() : window.bitbot.startSession()).catch(() =>
       setNotice(ending ? "The session could not be ended." : "The session could not be started."),
     );
+  };
+
+  const saveKey = (event: FormEvent) => {
+    event.preventDefault();
+    const typed = keyText;
+    window.bitbot
+      .setApiKey(typed)
+      .then((result) => {
+        if (!result.ok) return setKeyProblem(result.reason);
+        setKeyText("");
+        setKeyProblem("");
+        setEditingKey(false);
+        setNotice("");
+        void refreshKeyStatus();
+      })
+      .catch(() => setKeyProblem("The key could not be saved."));
+  };
+  const removeKey = () => {
+    window.bitbot
+      .removeApiKey()
+      .then(() => {
+        setKeyText("");
+        setKeyProblem("");
+        setEditingKey(false);
+        return refreshKeyStatus();
+      })
+      .catch(() => setKeyProblem("The key could not be removed."));
   };
 
   const submit = (event: FormEvent) => {
@@ -364,6 +469,80 @@ export function Bar() {
         </Button>
       </div>
 
+      <div id="memory" className="flex flex-wrap items-center gap-2 text-sm">
+        <Button
+          id="memory-toggle"
+          size="sm"
+          variant="outline"
+          aria-pressed={memory.enabled}
+          title={
+            memory.enabled
+              ? "Stop saving new memories. Saved ones stay until you forget them."
+              : "Save short text notes about your tasks on this computer"
+          }
+          onClick={toggleMemory}
+        >
+          <Brain /> Remember conversations
+        </Button>
+        <Button
+          id="memory-forget"
+          size="sm"
+          variant="outline"
+          disabled={memory.count === 0}
+          title="Delete every saved memory"
+          onClick={forgetMemory}
+        >
+          <Trash2 /> Forget everything
+        </Button>
+        <p id="memory-status" role="status" className="text-muted-foreground">
+          {memoryLine(memory)}
+        </p>
+      </div>
+      {showKeyForm && (
+        <form id="api-key" autoComplete="off" className="flex flex-col gap-2" onSubmit={saveKey}>
+          <p className="text-sm">
+            BitBot needs a Gemini API key. Your spoken and typed requests and the screen you share
+            are sent to Google. On the free tier, Google may use that content to improve its
+            products. The key is kept in Windows secure storage and is never shown again.
+          </p>
+          <label className="sr-only" htmlFor="api-key-text">
+            Gemini API key
+          </label>
+          <div className="flex gap-2">
+            <Input
+              id="api-key-text"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Paste your Gemini API key"
+              value={keyText}
+              onChange={(e) => setKeyText(e.target.value)}
+            />
+            <Button type="submit" size="sm" disabled={!keyText.trim()}>
+              Save key
+            </Button>
+          </div>
+          {keyStatus.configured && (
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setEditingKey(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={removeKey}>
+                Remove saved key
+              </Button>
+            </div>
+          )}
+          <p role="alert" className="min-h-4 text-xs text-destructive">
+            {keyProblem}
+          </p>
+        </form>
+      )}
+
       <form id="ask" autoComplete="off" className="flex gap-2" onSubmit={submit}>
         <label className="sr-only" htmlFor="ask-text">
           Type a request
@@ -394,12 +573,28 @@ export function Bar() {
       <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
         {lastLine}
       </p>
+      {cost && cost.tracking !== "waiting" && (
+        <p id="cost" data-testid="cost" className="text-xs text-muted-foreground">
+          {formatCost(cost)}
+        </p>
+      )}
       <p id="notice" role="alert" className="line-clamp-2 min-h-4 text-xs text-muted-foreground">
         {notice}
       </p>
 
-      <footer id="about" className="mt-auto text-xs text-muted-foreground">
-        {about}
+      <footer id="about" className="mt-auto flex items-center gap-2 text-xs text-muted-foreground">
+        <span>{about}</span>
+        {keyStatus.required && keyStatus.configured && !editingKey && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => setEditingKey(true)}
+          >
+            <KeyRound /> Replace API key
+          </Button>
+        )}
       </footer>
     </main>
   );

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/himanshu231204/bitbot/packages/contracts/schema/message.v0.schema.json",
   "title": "BitBot desktop-worker message (v0, draft)",
-  "description": "One newline-delimited JSON control message on the worker's private stdin or stdout. Desktop sends request, frame, tool_result, cancel, media_state and shutdown. The worker sends the rest. read_screen, show_annotation and clear_annotations are requests from the model that only Electron main can answer. Frame and audio bytes travel on the loopback media channel announced in ready (see workers/agent/bitbot_worker/media.py); these messages carry only metadata.",
+  "description": "One newline-delimited JSON control message on the worker's private stdin or stdout. Desktop sends request, frame, tool_result, cancel, media_state, memory_context, memory_forget and shutdown. The worker sends the rest. read_screen, show_annotation, clear_annotations, draw_on_screen, click_element and recall_memory are requests from the model that only Electron main can answer; memory_recap is a proposal main may refuse. Frame and audio bytes travel on the loopback media channel announced in ready (see workers/agent/bitbot_worker/media.py); these messages carry only metadata.",
   "type": "object",
   "required": ["protocol_version", "type", "task_id", "payload"],
   "additionalProperties": false,
@@ -24,6 +24,8 @@
         "read_screen",
         "show_annotation",
         "clear_annotations",
+        "click_element",
+        "draw_on_screen",
         "complete",
         "interrupted",
         "error",
@@ -31,11 +33,16 @@
         "media_status",
         "timing",
         "open_app",
-        "edit_file"
+        "edit_file",
+        "memory_context",
+        "memory_forget",
+        "recall_memory",
+        "memory_recap",
+        "usage"
       ]
     },
     "task_id": {
-      "description": "The task this message belongs to. Null only for session-level messages: frame, shutdown, media_state, ready, voice_turn, media_status, and an error or timing event that no task caused.",
+      "description": "The task this message belongs to. Null only for session-level messages: frame, shutdown, media_state, ready, voice_turn, media_status, usage, and an error or timing event that no task caused.",
       "type": ["string", "null"],
       "minLength": 1
     },
@@ -46,7 +53,17 @@
       "if": {
         "properties": {
           "type": {
-            "enum": ["frame", "shutdown", "ready", "voice_turn", "media_state", "media_status"]
+            "enum": [
+              "frame",
+              "shutdown",
+              "ready",
+              "voice_turn",
+              "media_state",
+              "media_status",
+              "memory_context",
+              "memory_forget",
+              "usage"
+            ]
           }
         }
       },
@@ -67,6 +84,10 @@
               "read_screen",
               "show_annotation",
               "clear_annotations",
+              "click_element",
+              "draw_on_screen",
+              "recall_memory",
+              "memory_recap",
               "complete",
               "interrupted",
               "open_app",
@@ -159,6 +180,10 @@
                 "description": "For read_screen: the UI Automation snapshot that detail describes. Element refs in detail are valid only with this ID.",
                 "type": "string",
                 "minLength": 1
+              },
+              "outcome": {
+                "description": "For click_element: what happened. verified means a fresh read showed the expected change; blocked means main refused before anything moved.",
+                "enum": ["verified", "not_verified", "blocked", "cancelled", "failed"]
               }
             }
           }
@@ -190,7 +215,7 @@
             "required": ["session"],
             "additionalProperties": false,
             "properties": {
-              "session": { "enum": ["fake", "gemini_live"] },
+              "session": { "enum": ["fake", "gemini_live", "ollama"] },
               "media": {
                 "description": "Loopback media channel: connect to 127.0.0.1 on this port and send the token first.",
                 "type": "object",
@@ -309,6 +334,60 @@
       }
     },
     {
+      "if": { "properties": { "type": { "const": "click_element" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "description": "A proposal to click one element from a read_screen snapshot. Electron main checks the task, the snapshot's age, the foreground window and the element on a fresh read, clicks only if all still match, and answers with tool_result. Its outcome is verified only when a control named expect.name newly appears.",
+            "type": "object",
+            "required": ["call_id", "based_on_frame_id", "snapshot_id", "target", "expect"],
+            "additionalProperties": false,
+            "properties": {
+              "call_id": { "type": "string", "minLength": 1 },
+              "based_on_frame_id": { "type": ["string", "null"] },
+              "snapshot_id": { "type": "string", "minLength": 1 },
+              "target": {
+                "type": "object",
+                "required": ["ref"],
+                "additionalProperties": false,
+                "properties": { "ref": { "$ref": "#/$defs/element_ref" } }
+              },
+              "expect": {
+                "type": "object",
+                "required": ["name"],
+                "additionalProperties": false,
+                "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 120 } }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "draw_on_screen" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "description": "A proposal to draw free-form shapes over the user's desktop. Coordinates are 0 to 1000 across the whole captured frame (0,0 top left, 1000,1000 bottom right), so the model never needs pixel sizes. Electron main checks the frame is current, maps the shapes to physical screen pixels and paints them in click-through overlays. mode replace clears earlier shapes first; add keeps them.",
+            "type": "object",
+            "required": ["call_id", "based_on_frame_id", "mode", "shapes"],
+            "additionalProperties": false,
+            "properties": {
+              "call_id": { "type": "string", "minLength": 1 },
+              "based_on_frame_id": { "type": "string", "minLength": 1 },
+              "mode": { "enum": ["replace", "add"] },
+              "shapes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 24,
+                "items": { "$ref": "#/$defs/draw_shape" }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": { "properties": { "type": { "const": "error" } } },
       "then": {
         "properties": {
@@ -403,6 +482,96 @@
       }
     },
     {
+      "if": { "properties": { "type": { "const": "memory_context" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "description": "Main tells the worker whether long-term memory is on and, when it is, the few saved memories to add to the model's instructions. Sent once per session after ready. Text only.",
+            "type": "object",
+            "required": ["enabled", "items"],
+            "additionalProperties": false,
+            "properties": {
+              "enabled": { "type": "boolean" },
+              "items": {
+                "type": "array",
+                "maxItems": 8,
+                "items": { "$ref": "#/$defs/memory_item" }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "memory_forget" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "description": "The user chose Forget everything. The worker drops its short-term memory (the live conversation kept across Stop) and any recap it has not sent.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "recall_memory" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "description": "The model asks main to search saved memories. Main answers with tool_result: detail lists the matches, one per line, or says memory is off.",
+            "type": "object",
+            "required": ["call_id", "query"],
+            "additionalProperties": false,
+            "properties": {
+              "call_id": { "type": "string", "minLength": 1 },
+              "query": { "type": "string", "minLength": 1, "maxLength": 300 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "memory_recap" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "description": "A proposal to remember something about the task named in task_id: a short recap of what was asked and done, and any preferences the user stated. Main decides whether to save it; the worker never writes to disk. The finished task is still accepted until the next request or Stop.",
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+              "preferences": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5,
+                "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "usage" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "description": "New provider tokens since the last usage message. Main prices them; the worker never sees prices.",
+            "type": "object",
+            "required": ["input_tokens", "output_tokens"],
+            "additionalProperties": false,
+            "properties": {
+              "input_tokens": { "type": "integer", "minimum": 0 },
+              "output_tokens": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": { "properties": { "type": { "const": "timing" } } },
       "then": {
         "properties": {
@@ -475,6 +644,86 @@
     }
   ],
   "$defs": {
+    "draw_coord": { "type": "number", "minimum": 0, "maximum": 1000 },
+    "draw_size": { "type": "number", "minimum": 1, "maximum": 1000 },
+    "draw_point": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "$ref": "#/$defs/draw_coord" }
+    },
+    "draw_extent": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "$ref": "#/$defs/draw_size" }
+    },
+    "draw_color": { "enum": ["mint", "red", "yellow", "blue", "white"] },
+    "draw_label": { "type": "string", "minLength": 1, "maxLength": 60 },
+    "draw_shape": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "from", "to"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "arrow" },
+            "from": { "$ref": "#/$defs/draw_point" },
+            "to": { "$ref": "#/$defs/draw_point" },
+            "color": { "$ref": "#/$defs/draw_color" },
+            "label": { "$ref": "#/$defs/draw_label" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "at", "size"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "enum": ["box", "ellipse", "highlight"] },
+            "at": { "$ref": "#/$defs/draw_point" },
+            "size": { "$ref": "#/$defs/draw_extent" },
+            "color": { "$ref": "#/$defs/draw_color" },
+            "label": { "$ref": "#/$defs/draw_label" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "points"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "stroke" },
+            "points": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 64,
+              "items": { "$ref": "#/$defs/draw_point" }
+            },
+            "color": { "$ref": "#/$defs/draw_color" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "at", "text"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "text" },
+            "at": { "$ref": "#/$defs/draw_point" },
+            "text": { "$ref": "#/$defs/draw_label" },
+            "color": { "$ref": "#/$defs/draw_color" }
+          }
+        }
+      ]
+    },
+    "memory_item": {
+      "description": "One saved memory as shown to the model: a recap of an earlier task, or a preference.",
+      "type": "object",
+      "required": ["kind", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["recap", "preference"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 600 }
+      }
+    },
     "element_ref": {
       "description": "A short element reference such as e12, valid only inside the snapshot that listed it.",
       "type": "string",

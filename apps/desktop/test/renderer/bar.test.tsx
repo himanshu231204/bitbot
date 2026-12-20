@@ -26,6 +26,9 @@ type BitBot = {
   screenStatus: ReturnType<typeof vi.fn>;
   setScreenPaused: ReturnType<typeof vi.fn>;
   playbackFlushed: ReturnType<typeof vi.fn>;
+  apiKeyStatus: ReturnType<typeof vi.fn>;
+  setApiKey: ReturnType<typeof vi.fn>;
+  removeApiKey: ReturnType<typeof vi.fn>;
   startSession: ReturnType<typeof vi.fn>;
   endSession: ReturnType<typeof vi.fn>;
   stopTask: ReturnType<typeof vi.fn>;
@@ -34,10 +37,15 @@ type BitBot = {
   setMuted: ReturnType<typeof vi.fn>;
   sendMicAudio: ReturnType<typeof vi.fn>;
   micFailed: ReturnType<typeof vi.fn>;
+  memoryStatus: ReturnType<typeof vi.fn>;
+  setMemoryEnabled: ReturnType<typeof vi.fn>;
+  forgetMemory: ReturnType<typeof vi.fn>;
   onMicStatus: ReturnType<typeof vi.fn>;
   onState: ReturnType<typeof vi.fn>;
   onScreenStatus: ReturnType<typeof vi.fn>;
   onMediaNotice: ReturnType<typeof vi.fn>;
+  costStatus: ReturnType<typeof vi.fn>;
+  onCost: ReturnType<typeof vi.fn>;
   onTranscript: ReturnType<typeof vi.fn>;
   onSpeech: ReturnType<typeof vi.fn>;
   onSpeechAudio: ReturnType<typeof vi.fn>;
@@ -50,6 +58,7 @@ let onStateCb: ((s: string) => void) | null;
 let onMicStatusCb: ((s: { state: string; to: string }) => void) | null;
 let onScreenStatusCb: ((s: { state: string; to: string }) => void) | null;
 let onMediaNoticeCb: ((n: { event: string; count: number; reason?: string }) => void) | null;
+let onCostCb: ((c: any) => void) | null;
 let onTranscriptCb: ((e: any) => void) | null;
 let onSpeechAudioCb: ((e: any) => void) | null;
 let onDiagramCb: ((e: any) => void) | null;
@@ -62,6 +71,9 @@ function makeBitbot(): BitBot {
     screenStatus: vi.fn().mockResolvedValue({ state: "off", to: "local" }),
     setScreenPaused: vi.fn().mockResolvedValue(undefined),
     playbackFlushed: vi.fn(),
+    apiKeyStatus: vi.fn().mockResolvedValue({ required: false, configured: false }),
+    setApiKey: vi.fn().mockResolvedValue({ ok: true }),
+    removeApiKey: vi.fn().mockResolvedValue(undefined),
     startSession: vi.fn().mockResolvedValue(undefined),
     endSession: vi.fn().mockResolvedValue(undefined),
     stopTask: vi.fn().mockResolvedValue(undefined),
@@ -70,6 +82,11 @@ function makeBitbot(): BitBot {
     setMuted: vi.fn().mockResolvedValue(undefined),
     sendMicAudio: vi.fn(),
     micFailed: vi.fn().mockResolvedValue(undefined),
+    memoryStatus: vi.fn().mockResolvedValue({ enabled: false, count: 0 }),
+    setMemoryEnabled: vi
+      .fn()
+      .mockImplementation(async (enabled: boolean) => ({ enabled, count: 0 })),
+    forgetMemory: vi.fn().mockResolvedValue({ enabled: true, count: 0 }),
     onMicStatus: vi.fn((cb) => {
       onMicStatusCb = cb;
       return vi.fn();
@@ -84,6 +101,11 @@ function makeBitbot(): BitBot {
     }),
     onMediaNotice: vi.fn((cb) => {
       onMediaNoticeCb = cb;
+      return vi.fn();
+    }),
+    costStatus: vi.fn().mockResolvedValue(null),
+    onCost: vi.fn((cb) => {
+      onCostCb = cb;
       return vi.fn();
     }),
     onTranscript: vi.fn((cb) => {
@@ -111,6 +133,7 @@ const actMic = (s: { state: string; to: string }) => act(() => onMicStatusCb!(s)
 const actScreen = (s: { state: string; to: string }) => act(() => onScreenStatusCb!(s));
 const actMediaNotice = (n: { event: string; count: number; reason?: string }) =>
   act(() => onMediaNoticeCb!(n));
+const actCost = (c: any) => act(() => onCostCb!(c));
 const actTranscript = (e: any) => act(() => onTranscriptCb!(e));
 const actSpeechAudio = (e: any) => act(() => onSpeechAudioCb!(e));
 const actDiagram = (e: any) => act(() => onDiagramCb!(e));
@@ -126,6 +149,7 @@ beforeEach(() => {
   onScreenStatusCb = null;
   onMediaNoticeCb = null;
   onTranscriptCb = null;
+  onCostCb = null;
   onSpeechAudioCb = null;
   onDiagramCb = null;
   onErrorCb = null;
@@ -479,4 +503,187 @@ test("Canvas: cleared when a new session starts", () => {
   expect(screen.getByRole("region", { name: "Diagram" })).toBeInTheDocument();
   actState("starting");
   expect(screen.queryByRole("region", { name: "Diagram" })).not.toBeInTheDocument();
+});
+
+test("Remember conversations starts off, and says nothing is saved", async () => {
+  render(<Bar />);
+  const toggle = await screen.findByRole("button", { name: /Remember conversations/ });
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: /Forget everything/ })).toBeDisabled();
+  expect(screen.getByText(/Memory is off/)).toBeInTheDocument();
+});
+
+test("turning Remember conversations on asks main and shows the result", async () => {
+  render(<Bar />);
+  const toggle = await screen.findByRole("button", { name: /Remember conversations/ });
+  fireEvent.click(toggle);
+  await act(async () => {});
+  expect(bitbot.setMemoryEnabled).toHaveBeenCalledWith(true);
+  expect(screen.getByRole("button", { name: /Remember conversations/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+test("if the user says no in main's dialog the toggle stays off", async () => {
+  bitbot.setMemoryEnabled.mockResolvedValue({ enabled: false, count: 0 });
+  render(<Bar />);
+  fireEvent.click(await screen.findByRole("button", { name: /Remember conversations/ }));
+  await act(async () => {});
+  expect(screen.getByRole("button", { name: /Remember conversations/ })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+});
+
+test("shows how many memories are saved and lets the user forget them", async () => {
+  bitbot.memoryStatus.mockResolvedValue({ enabled: true, count: 3 });
+  render(<Bar />);
+  expect(await screen.findByText(/3 memories saved/)).toBeInTheDocument();
+  const forget = screen.getByRole("button", { name: /Forget everything/ });
+  expect(forget).toBeEnabled();
+  fireEvent.click(forget);
+  await act(async () => {});
+  expect(bitbot.forgetMemory).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(/No memories saved/)).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(/forgot/i);
+});
+
+test("Forget everything leaves the count alone when the user cancels", async () => {
+  bitbot.memoryStatus.mockResolvedValue({ enabled: true, count: 3 });
+  bitbot.forgetMemory.mockResolvedValue({ enabled: true, count: 3 });
+  render(<Bar />);
+  fireEvent.click(await screen.findByRole("button", { name: /Forget everything/ }));
+  await act(async () => {});
+  expect(screen.getByText(/3 memories saved/)).toBeInTheDocument();
+  expect(screen.getByRole("alert")).not.toHaveTextContent(/forgot/i);
+});
+
+test("a failing memory call is reported, not thrown", async () => {
+  bitbot.setMemoryEnabled.mockRejectedValue(new Error("nope"));
+  render(<Bar />);
+  fireEvent.click(await screen.findByRole("button", { name: /Remember conversations/ }));
+  await act(async () => {});
+  expect(screen.getByRole("alert")).toHaveTextContent(/memory setting/i);
+});
+
+test("the memory row never sends text anywhere itself", async () => {
+  render(<Bar />);
+  await screen.findByRole("button", { name: /Remember conversations/ });
+  expect(bitbot.sendText).not.toHaveBeenCalled();
+});
+
+const cost = (over: Record<string, unknown> = {}) => ({
+  inputTokens: 1000,
+  outputTokens: 100,
+  estimatedUsd: 0.0042,
+  tracking: "tracking",
+  limitUsd: null,
+  limitReached: false,
+  ratesCheckedOn: "2026-12-19",
+  ...over,
+});
+
+test("the bar shows a running cost estimate labelled as an estimate, with the rate date", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actCost(cost({ estimatedUsd: 1.234 }));
+  const line = screen.getByTestId("cost");
+  expect(line.textContent).toContain("$1.23");
+  expect(line.textContent?.toLowerCase()).toContain("estimate");
+  expect(line.textContent).toContain("2026-12-19");
+  expect(line.textContent).toMatch(/not verified for this model/i);
+});
+
+test("a spend under one cent says so instead of showing $0.00", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actCost(cost());
+  expect(screen.getByTestId("cost").textContent).toContain("<$0.01");
+});
+
+test("the limit is shown beside the estimate", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actCost(cost({ estimatedUsd: 0.5, limitUsd: 2 }));
+  expect(screen.getByTestId("cost").textContent).toContain("estimate limit $2.00");
+  expect(screen.getByTestId("cost").textContent).toMatch(/not a billing cap/i);
+});
+
+test("when a later usage report is missing the bar warns the estimate is unavailable", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actCost(cost({ limitUsd: 2 }));
+  await actCost(cost({ estimatedUsd: null, tracking: "unavailable", limitUsd: 2 }));
+  const line = screen.getByTestId("cost");
+  expect(line.textContent).toMatch(/not available/i);
+  expect(line.textContent).toMatch(/missing usage/i);
+  expect(line.textContent).toContain("estimate limit $2.00");
+  expect(line.textContent).toMatch(/not a billing cap/i);
+});
+
+test("no cost line before a session reports anything", async () => {
+  render(<Bar />);
+  await actState("listening");
+  expect(screen.queryByTestId("cost")).toBeNull();
+});
+
+test("a spend-limit error is shown to the person", async () => {
+  render(<Bar />);
+  await actState("listening");
+  await actError({
+    code: "spend_limit",
+    message: "BitBot reached this session's spend limit",
+    recoverable: true,
+  });
+  expect(screen.getByRole("alert").textContent).toContain("spend limit");
+});
+
+// First-run API key setup (issue #17). The key goes to main once and is never shown again.
+test("a Gemini session without a key asks for it and saves it without echoing it", async () => {
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });
+  render(<Bar />);
+  const field = (await screen.findByLabelText(/gemini api key/i)) as HTMLInputElement;
+  expect(field.type).toBe("password");
+  expect(field.autocomplete).toBe("off");
+  fireEvent.change(field, { target: { value: "  fake-test-key  " } });
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: true });
+  await act(async () => {
+    fireEvent.submit(field.closest("form")!);
+  });
+  expect(bitbot.setApiKey).toHaveBeenCalledWith("  fake-test-key  ");
+  expect(screen.queryByLabelText(/gemini api key/i)).toBeNull();
+  expect(document.body.innerHTML).not.toContain("fake-test-key");
+});
+
+test("a rejected key stays on the form with the reason", async () => {
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });
+  bitbot.setApiKey.mockResolvedValue({ ok: false, reason: "Copy it again." });
+  render(<Bar />);
+  const field = await screen.findByLabelText(/gemini api key/i);
+  fireEvent.change(field, { target: { value: "bad key" } });
+  await act(async () => {
+    fireEvent.submit(field.closest("form")!);
+  });
+  expect(await screen.findByText(/copy it again/i)).toBeTruthy();
+  expect(screen.getByLabelText(/gemini api key/i)).toBeTruthy();
+});
+
+test("the fake session needs no key and shows no key form", async () => {
+  render(<Bar />);
+  await screen.findByText(/BitBot 0.2.0/);
+  expect(screen.queryByLabelText(/gemini api key/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: /api key/i })).toBeNull();
+});
+
+test("a saved key can be replaced or removed from the bar", async () => {
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: true });
+  render(<Bar />);
+  fireEvent.click(await screen.findByRole("button", { name: /replace api key/i }));
+  expect(await screen.findByLabelText(/gemini api key/i)).toBeTruthy();
+  bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /remove saved key/i }));
+  });
+  expect(bitbot.removeApiKey).toHaveBeenCalled();
 });
