@@ -216,6 +216,17 @@ function publicElement(c: Control, ref: string): UiaElement {
   return { ref, name: c.name, type: c.type, bounds: { ...c.bounds } };
 }
 
+/** A control of a fresh read with the native identity a driver or the pointer needs. */
+function nativeTarget(observation: Observation, control: Control, ref: string): NativeTarget {
+  return {
+    element: publicElement(control, ref),
+    windowId: observation.windowId,
+    processId: observation.processId,
+    runtimeId: control.runtimeId,
+    visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
+  };
+}
+
 export class UiaReader {
   private epoch = 0;
   private resolveSequence = 0;
@@ -299,13 +310,7 @@ export class UiaReader {
       this.invalidate();
       return null;
     }
-    return {
-      element: publicElement(target, ref),
-      windowId: observation.windowId,
-      processId: observation.processId,
-      runtimeId: target.runtimeId,
-      visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
-    };
+    return nativeTarget(observation, target, ref);
   }
 
   /**
@@ -332,13 +337,7 @@ export class UiaReader {
         control.type === type,
     );
     if (!found) return null;
-    return {
-      element: publicElement(found, ref),
-      windowId: observation.windowId,
-      processId: observation.processId,
-      runtimeId: found.runtimeId,
-      visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
-    };
+    return nativeTarget(observation, found, ref);
   }
 
   /**
