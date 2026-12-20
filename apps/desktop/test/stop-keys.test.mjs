@@ -210,3 +210,54 @@ test("the Windows watch reports nothing after its host exits, and needs Windows'
   assert.equal(child.killed, false);
   assert.equal(windowsEscapeWatch({ env: {}, spawn, script: "x.ps1" }), undefined);
 });
+
+test("Escape presses are timed by the host, so two slow presses read together do not stop", () => {
+  const { spawn, started } = fakeSpawn();
+  const watch = windowsEscapeWatch({ env: windowsEnv, spawn, script: "x.ps1" });
+  let stops = 0;
+  const keys = new StopKeys({
+    stop: () => {
+      stops += 1;
+    },
+    register: () => true,
+    unregister: () => {},
+    escapeWatch: watch,
+    // Receipt time never moves: only the host's times can tell the presses apart.
+    now: () => 0,
+  });
+  keys.arm();
+  const { child } = started[0];
+  child.stdout.emit("data", `esc 5000\nesc ${5000 + DOUBLE_ESCAPE_MS + 200}\n`);
+  assert.equal(stops, 0);
+  child.stdout.emit("data", `esc ${5000 + DOUBLE_ESCAPE_MS + 700}\n`);
+  assert.equal(stops, 1);
+  keys.disarm();
+});
+
+test("host press times wrap around like the Windows tick count", () => {
+  const s = setup();
+  s.keys.arm();
+  s.keys.escape(1000);
+  s.keys.escape(1000 + DOUBLE_ESCAPE_MS + 1);
+  assert.equal(s.stops(), 0);
+  s.keys.disarm();
+  s.keys.arm();
+  s.keys.escape(2 ** 32 - 100);
+  s.keys.escape(300);
+  assert.equal(s.stops(), 1);
+});
+
+test("a lost Escape watch does not claim the shortcut works", () => {
+  const { spawn, started } = fakeSpawn();
+  const logs = [];
+  const watch = windowsEscapeWatch({
+    env: windowsEnv,
+    spawn,
+    script: "x.ps1",
+    log: (line) => logs.push(line),
+  });
+  watch(() => {});
+  started[0].child.emit("exit");
+  assert.equal(logs.length, 1);
+  assert.doesNotMatch(logs[0], /shortcut/i);
+});

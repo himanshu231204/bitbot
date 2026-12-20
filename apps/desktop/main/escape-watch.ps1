@@ -1,7 +1,7 @@
 # Fixed Escape watch host (#98). Takes no arguments and reads nothing but the
 # end of its stdin, which tells it to exit. A low-level keyboard hook prints
-# "esc" once per physical Escape press (not repeats while held, not input
-# another program injected). Every key, Escape included, is passed on
+# "esc <tick ms>" once per physical Escape press (not repeats while held, not
+# a hold that began before the watch, not input another program injected). Every key, Escape included, is passed on
 # unchanged: the hook only watches, and it never sees or prints any other key.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -29,6 +29,7 @@ public static class BitBotEscapeWatch {
     [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
     [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     // Kept in a static field so the collector cannot free the callback.
     static HookProc proc = Hook;
     static IntPtr hook = IntPtr.Zero;
@@ -41,7 +42,8 @@ public static class BitBotEscapeWatch {
                 if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) {
                     if (!down) {
                         down = true;
-                        try { Console.Out.WriteLine("esc"); Console.Out.Flush(); } catch { }
+                        // The key's own time, so main can time presses it reads together.
+                        try { Console.Out.WriteLine("esc " + k.time); Console.Out.Flush(); } catch { }
                     }
                 } else if (message == WM_KEYUP || message == WM_SYSKEYUP) {
                     down = false;
@@ -58,6 +60,9 @@ public static class BitBotEscapeWatch {
         });
         stdinWatch.IsBackground = true;
         stdinWatch.Start();
+        // An Escape already held when the watch starts must be released before
+        // it counts, or its first repeat would read as a fresh press.
+        down = (GetAsyncKeyState((int)VK_ESCAPE) & 0x8000) != 0;
         hook = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
         if (hook == IntPtr.Zero) return 1;
         MSG msg;

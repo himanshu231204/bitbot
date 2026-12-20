@@ -15,8 +15,14 @@ export const STOP_ACCELERATOR = "CommandOrControl+Alt+Shift+X";
 /** Two Escape presses this close together are a Stop. */
 export const DOUBLE_ESCAPE_MS = 1_000;
 
-/** Starts watching for Escape presses; returns a function that stops watching. */
-export type EscapeWatch = (onEscape: () => void) => () => void;
+/**
+ * Starts watching for Escape presses; returns a function that stops watching.
+ * A watch that can tell when each key went down passes that time, in ms.
+ */
+export type EscapeWatch = (onEscape: (atMs?: number) => void) => () => void;
+
+/** The Windows tick count in a keyboard hook is 32 bits of milliseconds and wraps. */
+const TICK_WRAP = 2 ** 32;
 
 export interface StopKeysOptions {
   /** Called once per Stop, from the shortcut or a double Escape. */
@@ -66,7 +72,7 @@ export class StopKeys {
     if (!this.shortcut) this.options.log?.(`Stop shortcut ${this.accelerator} is unavailable.`);
     if (this.options.escapeWatch) {
       try {
-        this.endWatch = this.options.escapeWatch(() => this.escape());
+        this.endWatch = this.options.escapeWatch((atMs) => this.escape(atMs));
       } catch {
         this.endWatch = null;
         this.options.log?.("Double Escape from other apps is unavailable.");
@@ -91,11 +97,17 @@ export class StopKeys {
     end?.();
   }
 
-  /** One physical Escape press, from any app. */
-  escape(): void {
+  /**
+   * One physical Escape press, from any app. atMs is when the key went down,
+   * by the watch's own clock, so presses read together are still timed apart.
+   * Without it, the time of arrival stands in.
+   */
+  escape(atMs?: number): void {
     if (!this.armed) return;
-    const now = this.now();
-    if (this.lastEscape !== null && now - this.lastEscape <= DOUBLE_ESCAPE_MS) {
+    const now = atMs ?? this.now();
+    let elapsed = this.lastEscape === null ? Infinity : now - this.lastEscape;
+    if (elapsed < 0) elapsed += TICK_WRAP;
+    if (elapsed <= DOUBLE_ESCAPE_MS) {
       this.lastEscape = null;
       this.fire();
       return;
@@ -166,9 +178,7 @@ export function windowsEscapeWatch(
     const lost = () => {
       if (ended) return;
       ended = true;
-      options.log?.(
-        "Double Escape from other apps stopped working; the Stop shortcut still works.",
-      );
+      options.log?.("Double Escape from other apps stopped working.");
     };
     child.on("error", lost);
     child.on("exit", lost);
@@ -176,10 +186,14 @@ export function windowsEscapeWatch(
     child.stdout?.on("data", (chunk: string) => {
       if (ended) return;
       pending += chunk;
-      // Only whole lines count, and only the one word the host may print.
+      // Only whole lines count, and only what the host may print: "esc" and
+      // the key's tick time in ms.
       const lines = pending.split(/\r?\n/);
-      pending = (lines.pop() ?? "").slice(-16);
-      for (const line of lines) if (line.trim() === "esc") onEscape();
+      pending = (lines.pop() ?? "").slice(-32);
+      for (const line of lines) {
+        const press = /^esc(?: ([0-9]{1,10}))?$/.exec(line.trim());
+        if (press) onEscape(press[1] === undefined ? undefined : Number(press[1]));
+      }
     });
     return () => {
       if (ended) return;
