@@ -84,6 +84,7 @@ import { ScreenActions, type PointerTarget } from "./screen-actions";
 import { PointerOverlay } from "./pointer-overlay";
 import { mapTarget } from "./pointer-geometry";
 import type { PointerDisplay } from "./pointer-types";
+import { StopKeys, windowsEscapeWatch } from "./stop-keys";
 import { runPowerShellScript } from "./powershell-host";
 import { UiaReader, appShortcutsScriptPath, foregroundProcessScriptPath } from "./ui-automation";
 import { PowerShellActionDriver } from "./action-driver";
@@ -877,6 +878,18 @@ function createBridge(
       screen.removeListener("display-metrics-changed", clearPointer);
     });
   }
+  // Stop from any app while a task runs: a global shortcut, and on Windows a
+  // double Escape seen system-wide. Both use the bar's Stop path (#98).
+  const stopKeys = new StopKeys({
+    stop: () => bridge.stopTask(),
+    register: (key, callback) => globalShortcut.register(key, callback),
+    unregister: (key) => globalShortcut.unregister(key),
+    escapeWatch:
+      process.platform === "win32"
+        ? windowsEscapeWatch({ log: (line) => console.error(`[bitbot] ${line}`) })
+        : undefined,
+    log: (line) => console.error(`[bitbot] ${line}`),
+  });
   const bridge: WorkerBridge = new WorkerBridge({
     command,
     args,
@@ -898,6 +911,7 @@ function createBridge(
       state: (state) => {
         const wasStarting = lastState === "starting";
         lastState = state;
+        stopKeys.setActive(state === "working");
         // The media channel lives only as long as the session.
         if (state === "idle" || state === "error") closeMedia();
         send(EVENTS.state, state);
@@ -929,6 +943,7 @@ function createBridge(
         capture?.refresh();
       },
       ending: () => {
+        stopKeys.disarm();
         desktopDrawing?.clear();
         screenActions?.clearPointer();
         closeMedia();
