@@ -30,4 +30,4 @@ Run `npm run build -w @bitbot/desktop` and `node --test apps/desktop/test/ui-aut
 
 ## Guide pointer foundation
 
-The Windows preview uses `mapTarget` and `PointerOverlay` when screen sharing and `BITBOT_DESKTOP_ACTIONS=1` are on. A fresh UI Automation read resolves the control before paint. While visible, the pointer rechecks the target and clears on a change, display changes, task completion or after 10 seconds. Frame provenance and native acceptance remain pending. See the [overlay README](../overlay/README.md).
+The Windows preview uses `mapTarget` and `PointerOverlay` when screen sharing and `BITBOT_DESKTOP_ACTIONS=1` are on. A fresh UI Automation read resolves the control before paint. While visible, the pointer rechecks the target and clears on a change, display changes, Stop, a new request or after 10 seconds. It stays up when the turn ends, so it is still visible while BitBot speaks. Frame provenance and native acceptance remain pending. See the [overlay README](../overlay/README.md).

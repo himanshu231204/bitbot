@@ -96,8 +96,11 @@ export interface ScreenHooks {
     proposal: PointProposal,
     signal: AbortSignal,
   ): Promise<{ ok: boolean; detail: string }>;
-  /** Forget every screen read, so no earlier proposal can run. */
-  cancel(): void;
+  /**
+   * Forget every screen read, so no earlier proposal can run. keepPointer is
+   * set at the end of a turn, when a pointer shown during it may stay up.
+   */
+  cancel(options?: { keepPointer?: boolean }): void;
 }
 
 export interface MemoryContext {
@@ -675,7 +678,8 @@ export class WorkerBridge {
     }
     this.screenAbort?.controller.abort();
     this.screenAbort = null;
-    this.options.screen?.cancel();
+    if (options.keepWrites) this.options.screen?.cancel({ keepPointer: true });
+    else this.options.screen?.cancel();
   }
 
   private answerScreen(taskId: string, payload: Record<string, unknown>): void {
