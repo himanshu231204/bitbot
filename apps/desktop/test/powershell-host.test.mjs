@@ -110,3 +110,39 @@ test("both helpers load the providers that describe Win32 and Windows Forms cont
     assert.match(source, /UIAutomationClientsideProviders/, name);
   }
 });
+
+test("runPowerShellScript starts the inbox PowerShell with the fixed args and env and closes stdin", async () => {
+  const { runPowerShellScript } = await import("../dist/main/powershell-host.js");
+  const calls = [];
+  let stdinEnded = false;
+  const exec = (file, args, options, callback) => {
+    calls.push({ file, args, options });
+    setImmediate(() => callback(null, '[{"name":"Notepad"}]'));
+    return { stdin: { end: () => (stdinEnded = true) } };
+  };
+  const out = await runPowerShellScript("C:\\app\\app-shortcuts.ps1", { env: machine, exec });
+  assert.equal(out, '[{"name":"Notepad"}]');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].file, powershellExecutable(machine));
+  assert.deepEqual(calls[0].args, powershellArgs("C:\\app\\app-shortcuts.ps1"));
+  assert.deepEqual(calls[0].options.env, powershellEnv(machine));
+  assert.equal(calls[0].options.windowsHide, true);
+  assert.equal(calls[0].options.timeout, 5000);
+  assert.equal(stdinEnded, true);
+});
+
+test("runPowerShellScript returns null without SystemRoot, on an error, or when aborted", async () => {
+  const { runPowerShellScript } = await import("../dist/main/powershell-host.js");
+  let started = 0;
+  const exec = (file, args, options, callback) => {
+    started++;
+    setImmediate(() => callback(new Error("boom"), ""));
+    return { stdin: { end() {} } };
+  };
+  assert.equal(await runPowerShellScript("x.ps1", { env: { TEMP: "C:\\t" }, exec }), null);
+  assert.equal(started, 0, "no SystemRoot starts nothing");
+  assert.equal(await runPowerShellScript("x.ps1", { env: machine, exec }), null);
+  const aborted = AbortSignal.abort();
+  assert.equal(await runPowerShellScript("x.ps1", { env: machine, exec, signal: aborted }), null);
+  assert.equal(started, 1, "an aborted call starts nothing");
+});

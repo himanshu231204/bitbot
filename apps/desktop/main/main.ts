@@ -22,7 +22,7 @@ import {
   systemPreferences,
   type IpcMainInvokeEvent,
 } from "electron";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import path from "node:path";
@@ -72,6 +72,7 @@ import { createOverlayWindow } from "./overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
 import { ScreenActions } from "./screen-actions";
+import { runPowerShellScript } from "./powershell-host";
 import { UiaReader, appShortcutsScriptPath, foregroundProcessScriptPath } from "./ui-automation";
 import { PowerShellActionDriver } from "./action-driver";
 import { formatUsd, PRICING } from "../shared/pricing";
@@ -423,97 +424,40 @@ const DESKTOP_ACTIONS = process.env.BITBOT_DESKTOP_ACTIONS === "1" && process.pl
  */
 const ASK_ACTIONS = GEMINI || DESKTOP_ACTIONS;
 
-const POWERSHELL = path.join(
-  process.env.SystemRoot || "",
-  "System32",
-  "WindowsPowerShell",
-  "v1.0",
-  "powershell.exe",
-);
-
-function hostEnv(): NodeJS.ProcessEnv {
-  const systemRoot = process.env.SystemRoot;
-  const env: NodeJS.ProcessEnv = {};
-  if (systemRoot) {
-    env.SystemRoot = systemRoot;
-    env.WINDIR = systemRoot;
-  }
-  env.TEMP = process.env.TEMP;
-  env.TMP = process.env.TMP;
-  return env;
-}
-
-function runHost(script: string): Promise<unknown> {
-  return new Promise((resolve) => {
-    if (!POWERSHELL) return resolve(null);
-    execFile(
-      POWERSHELL,
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", script],
-      {
-        env: hostEnv(),
-        windowsHide: true,
-        timeout: 5000,
-        maxBuffer: 256 * 1024,
-        encoding: "utf8",
-      },
-      (error, stdout) => {
-        if (error) return resolve(null);
-        try {
-          resolve(JSON.parse(stdout));
-        } catch {
-          resolve(null);
-        }
-      },
-    );
-  });
-}
-
-function runHostText(script: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    if (!POWERSHELL) return resolve(null);
-    execFile(
-      POWERSHELL,
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", script],
-      {
-        env: hostEnv(),
-        windowsHide: true,
-        timeout: 5000,
-        maxBuffer: 256 * 1024,
-        encoding: "utf8",
-      },
-      (error, stdout) => {
-        if (error) return resolve(null);
-        resolve(typeof stdout === "string" ? stdout : null);
-      },
-    );
-  });
-}
-
-const systemRoot = process.env.SystemRoot || "";
-const sys32 = path.join(systemRoot, "System32");
+// Fixed, trusted targets. Without an absolute SystemRoot none of the Windows
+// ones is listed, so a relative path can never resolve against cwd.
+const systemRoot = process.env.SystemRoot ?? "";
+const sys32 = path.win32.isAbsolute(systemRoot) ? path.win32.join(systemRoot, "System32") : null;
 const BUILTIN_APPS: InstalledApp[] = [
-  { name: "Notepad", targetPath: path.join(sys32, "notepad.exe") },
-  { name: "Calculator", targetPath: path.join(sys32, "calc.exe") },
-  { name: "Paint", targetPath: path.join(sys32, "mspaint.exe") },
-  { name: "Explorer", targetPath: path.join(sys32, "explorer.exe") },
-  { name: "VS Code", targetPath: path.join("C:\\Program Files\\Microsoft VS Code\\Code.exe") },
+  ...(sys32
+    ? [
+        { name: "Notepad", targetPath: path.win32.join(sys32, "notepad.exe") },
+        { name: "Calculator", targetPath: path.win32.join(sys32, "calc.exe") },
+        { name: "Paint", targetPath: path.win32.join(sys32, "mspaint.exe") },
+        { name: "Explorer", targetPath: path.win32.join(systemRoot, "explorer.exe") },
+      ]
+    : []),
+  { name: "VS Code", targetPath: "C:\\Program Files\\Microsoft VS Code\\Code.exe" },
   {
     name: "Brave",
-    targetPath: path.join(
-      "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-    ),
+    targetPath: "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
   },
-].filter((app) => existsSync(app.targetPath));
+].filter((app) => process.platform === "win32" && existsSync(app.targetPath));
 
 async function listInstalledApps(): Promise<InstalledApp[]> {
-  const output = await runHost(appShortcutsScriptPath());
-  const entries = Array.isArray(output) ? output : [];
-  return parseAppShortcuts(entries, BUILTIN_APPS, existsSync);
+  const output = await runPowerShellScript(appShortcutsScriptPath());
+  let entries: unknown = [];
+  try {
+    entries = output ? JSON.parse(output) : [];
+  } catch {
+    entries = [];
+  }
+  return parseAppShortcuts(Array.isArray(entries) ? entries : [], BUILTIN_APPS, existsSync);
 }
 
 async function foregroundImageName(): Promise<string | null> {
-  const output = await runHostText(foregroundProcessScriptPath());
-  return typeof output === "string" && output.trim() !== "" ? output : null;
+  const output = await runPowerShellScript(foregroundProcessScriptPath());
+  return typeof output === "string" && output.trim() !== "" ? output.trim() : null;
 }
 
 /**
