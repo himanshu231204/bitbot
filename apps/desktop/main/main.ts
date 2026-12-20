@@ -858,6 +858,8 @@ function registerIpc(
     workspaceRoot: () => workspaceRoot,
     confirm: (summary) => confirmEditFile(bar, summary),
     isCurrentTask: () => handle?.bridge.activeTask !== null,
+    timing: timingLog,
+    now: () => performance.now(),
   });
   const screenTools = new ScreenTools({
     reader: new UiaReader(),

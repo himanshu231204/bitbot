@@ -21,11 +21,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-
-export interface ScreenToolResult {
-  ok: boolean;
-  detail: string;
-}
+import type { ScreenToolResult } from "./screen-tools";
+import type { TimingLog } from "./timing-log";
 
 export interface FileEditorDeps {
   /** The session's chosen workspace folder (absolute, main-only). Null until chosen. */
@@ -34,12 +31,17 @@ export interface FileEditorDeps {
   confirm: (summary: { basename: string; oldLines: number; newLines: number }) => Promise<boolean>;
   /** True while this request's task is still the bridge's active task. */
   isCurrentTask: () => boolean;
+  /** Opt-in timing logger; records `verified_action` on an applied edit. */
+  timing?: Pick<TimingLog, "record">;
+  /** Monotonic millisecond clock override for tests. */
+  now?: () => number;
 }
 
 const NO_FOLDER = "No workspace folder is chosen for this session, so I can't edit files.";
 const OUTSIDE = "That file is outside the shared folder, so I won't edit it.";
 const NOT_FOUND = "I can't find that file in the shared folder.";
 const NOT_TEXT = "That file isn't plain text, so I won't overwrite it.";
+const CONTENT_TOO_LARGE = "That edit is too large (over 64 KiB), so I won't write it.";
 const HARD_LINK = "That file has other hard links, so renaming it would split them.";
 const EDIT_SYMLINK = "That file is a shortcut, so I won't edit it directly.";
 const EDIT_WRITE_FAILED = "I couldn't write the file right now.";
@@ -154,7 +156,7 @@ export class FileEditor {
 
     // 6. Proposed content is bounded and strict UTF-8 (encodable).
     const newBytes = Buffer.from(content, "utf-8");
-    if (newBytes.length > MAX_CONTENT_BYTES) return { ok: false, detail: NOT_TEXT };
+    if (newBytes.length > MAX_CONTENT_BYTES) return { ok: false, detail: CONTENT_TOO_LARGE };
 
     // 7. Confirmation names the file and the size of the change.
     const confirmed = await this.deps.confirm({
@@ -194,6 +196,16 @@ export class FileEditor {
         // Temp file best-effort cleanup; nothing more to do.
       }
       return { ok: false, detail: EDIT_WRITE_FAILED };
+    }
+
+    try {
+      this.deps.timing?.record({
+        domain: "desktop",
+        tsMs: this.deps.now ? this.deps.now() : performance.now(),
+        stage: "verified_action",
+      });
+    } catch {
+      // Timing must never fail an applied edit.
     }
 
     return {

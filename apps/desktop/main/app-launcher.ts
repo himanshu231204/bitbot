@@ -114,7 +114,6 @@ export class AppLauncher implements AppLauncherLike {
 
   async launch(app: InstalledApp): Promise<{ verified: boolean }> {
     if (this.launchCount >= LAUNCH_CAP) return { verified: false };
-    this.launchCount++;
     try {
       this.deps.spawn(app.targetPath, [], {
         detached: true,
@@ -126,6 +125,7 @@ export class AppLauncher implements AppLauncherLike {
     } catch {
       return { verified: false };
     }
+    this.launchCount++;
     return this.poll(app);
   }
 

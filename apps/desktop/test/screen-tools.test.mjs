@@ -317,38 +317,50 @@ test("openApp refuses an ambiguous app name", async () => {
   assert.equal(launcher.calls.launch, 0);
 });
 
-test("openApp opens and verifies the app is in front", async () => {
+test("openApp opens and verifies the app is in front, recording verified_action timing", async () => {
   const launcher = fakeLauncher(
     { kind: "one", app: { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" } },
     true,
   );
+  const timing = fakeTiming();
   const tools = new ScreenTools({
     reader: fakeReader(snapshot()),
     canRead: () => true,
     canActions: () => true,
     launcher,
+    timing,
+    now: () => 4242,
   });
   const result = await tools.openApp("Notepad");
   assert.equal(result.ok, true);
   assert.match(result.detail, /opened Notepad and verified it is in front/);
   assert.equal(launcher.calls.launch, 1);
+  assert.deepEqual(timing.records, [
+    { domain: "desktop", tsMs: 4242, stage: "verified_action" },
+  ]);
 });
 
-test("openApp opens but could not verify is still ok", async () => {
+test("openApp opens but could not verify is still ok, recording verified_action timing", async () => {
   const launcher = fakeLauncher(
     { kind: "one", app: { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" } },
     false,
   );
+  const timing = fakeTiming();
   const tools = new ScreenTools({
     reader: fakeReader(snapshot()),
     canRead: () => true,
     canActions: () => true,
     launcher,
+    timing,
+    now: () => 4242,
   });
   const result = await tools.openApp("Notepad");
   assert.equal(result.ok, true);
   assert.match(result.detail, /could not verify/);
   assert.equal(launcher.calls.launch, 1);
+  assert.deepEqual(timing.records, [
+    { domain: "desktop", tsMs: 4242, stage: "verified_action" },
+  ]);
 });
 
 test("openApp refuses beyond the per-session launch cap", async () => {

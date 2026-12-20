@@ -302,10 +302,13 @@ describe("FileEditor.editFile", () => {
       writeFileSync(full, "original\n");
       chmodSync(full, 0o644);
       const beforeMode = statSync(full).mode & 0o7777;
+      const timing = { records: [], record: (input) => timing.records.push(input) };
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
         isCurrentTask: () => true,
+        timing,
+        now: () => 4242,
       });
       const r = await editor.editFile("notes.txt", "replacement\n", () => true);
       assert.equal(r.ok, true);
@@ -314,6 +317,30 @@ describe("FileEditor.editFile", () => {
       assert.equal(statSync(full).mode & 0o7777, beforeMode, "mode bits preserved");
       const leftovers = readdirSync(root).filter((name) => name.startsWith(".bitbot-edit-"));
       assert.deepEqual(leftovers, [], "no temp file left behind");
+      assert.deepEqual(timing.records, [
+        { domain: "desktop", tsMs: 4242, stage: "verified_action" },
+      ]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("refuses content over 64 KiB with a size reason, leaving the file untouched", async () => {
+    const { root, cleanup } = makeWorkspace();
+    try {
+      const full = join(root, "notes.txt");
+      writeFileSync(full, "original\n");
+      const before = read(full);
+      const bigContent = "x".repeat(64 * 1024 + 1);
+      const editor = new FileEditor({
+        workspaceRoot: () => root,
+        confirm: async () => true,
+        isCurrentTask: () => true,
+      });
+      const r = await editor.editFile("notes.txt", bigContent, () => true);
+      assert.equal(r.ok, false);
+      assert.match(r.detail, /too large|64 KiB/);
+      assert.deepEqual(read(full), before);
     } finally {
       cleanup();
     }

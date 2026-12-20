@@ -467,6 +467,7 @@ export class WorkerBridge {
       case "show_annotation":
       case "clear_annotations":
       case "open_app":
+      case "edit_file":
         void this.onScreenRequest(taskId, msg.type, p);
         return;
       case "interrupted":
@@ -509,7 +510,14 @@ export class WorkerBridge {
   }
 
   private screenRefusal(type: string): ScreenToolResult {
-    const what = type === "read_screen" ? "Reading the screen's controls" : "Pointing on screen";
+    const what =
+      type === "read_screen"
+        ? "Reading the screen's controls"
+        : type === "show_annotation" || type === "clear_annotations"
+          ? "Pointing on screen"
+          : type === "open_app"
+            ? "Opening an app"
+            : "Editing a file";
     return { ok: false, detail: `${what} is not available yet in this version of BitBot.` };
   }
 

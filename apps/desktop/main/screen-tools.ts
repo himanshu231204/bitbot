@@ -140,17 +140,25 @@ export class ScreenTools {
     } catch {
       return { ok: false, detail: COULD_NOT_POINT };
     }
-    this.deps.timing?.record({
-      domain: "desktop",
-      tsMs: this.deps.now ? this.deps.now() : performance.now(),
-      stage: "overlay_display",
-    });
+    try {
+      this.deps.timing?.record({
+        domain: "desktop",
+        tsMs: this.deps.now ? this.deps.now() : performance.now(),
+        stage: "overlay_display",
+      });
+    } catch {
+      // Timing must never fail an action.
+    }
     return { ok: true, detail: "A ring is being shown on that control." };
   }
 
   /** Remove every ring and label. Always ok, even when nothing is shown. */
   clearAnnotations(): ScreenToolResult {
-    this.deps.overlay?.clear();
+    try {
+      this.deps.overlay?.clear();
+    } catch {
+      // Always ok: a failing overlay clear must not refuse.
+    }
     return { ok: true, detail: "Annotations removed." };
   }
 
@@ -178,6 +186,15 @@ export class ScreenTools {
       if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
       const { verified } = await launcher.launch(resolution.app);
       this.launchCount++;
+      try {
+        this.deps.timing?.record({
+          domain: "desktop",
+          tsMs: this.deps.now ? this.deps.now() : performance.now(),
+          stage: "verified_action",
+        });
+      } catch {
+        // Timing must never fail an action.
+      }
       if (verified) return { ok: true, detail: OPEN_VERIFIED(resolution.app.name) };
       return { ok: true, detail: OPEN_UNVERIFIED(resolution.app.name) };
     } finally {
