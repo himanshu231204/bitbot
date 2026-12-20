@@ -1,6 +1,6 @@
 """The live model session the worker drives.
 
-gemini_live.py implements it with Gemini Live through ADK run_live. The fake
+providers/gemini/live.py implements it with Gemini Live through ADK run_live. The fake
 session in fake_live.py implements it for offline tests.
 """
 

@@ -18,4 +18,4 @@ live = ["google-adk>=2.16.1,<3"]
 dev = ["jsonschema>=4.26"]
 
 [tool.setuptools]
-packages = ["bitbot_worker"]
+packages = ["bitbot_worker", "bitbot_worker.providers", "bitbot_worker.providers.gemini"]
