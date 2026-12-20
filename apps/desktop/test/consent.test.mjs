@@ -52,10 +52,18 @@ test("open apps only => actions on, no workspace and no folder picker", async ()
   assert.equal(dialog.calls.showOpenDialog, 0);
 });
 
-test("grant actions but cancel the folder picker => actions stay on for open_app only", async () => {
+test("grant actions but cancel the folder picker => no actions at all", async () => {
   const dialog = dialogWith(2, { canceled: true, filePaths: [] });
   assert.deepEqual(await askActions(actionsPrompt(), dialog), {
-    actionsConsent: true,
+    actionsConsent: false,
+    workspaceRoot: null,
+  });
+});
+
+test("an empty folder choice counts as a cancel", async () => {
+  const dialog = dialogWith(2, { canceled: false, filePaths: [] });
+  assert.deepEqual(await askActions(actionsPrompt(), dialog), {
+    actionsConsent: false,
     workspaceRoot: null,
   });
 });

@@ -47,6 +47,9 @@ export async function askActions(
   const { filePaths, canceled } = await dialog.showOpenDialog({
     properties: ["openDirectory", "createDirectory"],
   });
+  // Cancelling the picker takes back the whole choice: the user asked for
+  // actions with a folder, so no folder means no actions, not apps only.
   const root = canceled ? null : (filePaths[0] ?? null);
+  if (!root) return { actionsConsent: false, workspaceRoot: null };
   return { actionsConsent: true, workspaceRoot: root };
 }
