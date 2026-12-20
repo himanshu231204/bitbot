@@ -18,7 +18,7 @@ function fakeLauncher(resolution, verified, calls = { resolve: 0, launch: 0 }) {
     },
     launch: async (app) => {
       calls.launch++;
-      return { verified };
+      return { launched: true, verified };
     },
   };
 }
@@ -209,7 +209,7 @@ test("editFile refuses busy while openApp is in flight", async () => {
     launch: async (app) => {
       launcher.calls.launch++;
       await launchHold;
-      return { verified: true };
+      return { launched: true, verified: true };
     },
   };
   const tools = new ScreenTools({
@@ -225,4 +225,20 @@ test("editFile refuses busy while openApp is in flight", async () => {
   launchHoldRelease();
   const r1 = await first;
   assert.equal(r1.ok, true);
+});
+
+test("a launch the launcher refused is reported as not opened, and a new session resets the launcher", async () => {
+  let resets = 0;
+  const launcher = {
+    resolve: async () => ({ kind: "one", app: { name: "Notepad", targetPath: "C:\\n.exe" } }),
+    launch: async () => ({ launched: false, verified: false }),
+    resetCount: () => resets++,
+  };
+  const tools = new ScreenTools({ canActions: () => true, launcher });
+  const result = await tools.openApp("Notepad");
+  assert.equal(result.ok, false);
+  assert.doesNotMatch(result.detail, /opened/);
+  assert.match(result.detail, /limit/);
+  tools.resetLaunchCount();
+  assert.equal(resets, 1);
 });

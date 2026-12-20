@@ -22,10 +22,58 @@ export interface AppLauncherLike {
   resolve(
     name: string,
   ): Promise<{ kind: "one"; app: InstalledApp } | { kind: "none" } | { kind: "ambiguous" }>;
-  launch(app: InstalledApp): Promise<{ verified: boolean }>;
+  /** launched is false when nothing was started (over the cap or spawn failed). */
+  launch(app: InstalledApp): Promise<{ launched: boolean; verified: boolean }>;
+  /** A new session starts with a fresh launch budget. */
+  resetCount?(): void;
 }
 
 const LAUNCH_CAP = 10;
+
+/**
+ * Targets the model may never open, whatever the Start menu offers: shells,
+ * terminals, script hosts and system tools that run other code or change
+ * the machine. Compared by lower-case file name.
+ */
+const DENIED_TARGETS = new Set([
+  "bash.exe",
+  "certutil.exe",
+  "cmd.exe",
+  "conhost.exe",
+  "cscript.exe",
+  "diskpart.exe",
+  "mmc.exe",
+  "msiexec.exe",
+  "mshta.exe",
+  "powershell.exe",
+  "powershell_ise.exe",
+  "pwsh.exe",
+  "reg.exe",
+  "regedit.exe",
+  "regedt32.exe",
+  "rundll32.exe",
+  "schtasks.exe",
+  "windowsterminal.exe",
+  "wscript.exe",
+  "wsl.exe",
+  "wt.exe",
+]);
+
+/** Start-menu folders that hold admin tools rather than apps. */
+const DENIED_FOLDERS = ["administrative tools", "windows tools", "system tools"];
+
+/** Uninstallers: "Uninstall ..." shortcuts and unins000.exe-style targets. */
+function isUninstaller(name: string, target: string): boolean {
+  const file = path.basename(target).toLowerCase();
+  return /\buninstall/i.test(name) || /^unins(t|tall)?\d*/.test(file);
+}
+
+function isDenied(name: string, target: string, folder: string): boolean {
+  if (DENIED_TARGETS.has(path.basename(target).toLowerCase())) return true;
+  if (isUninstaller(name, target)) return true;
+  const parts = folder.toLowerCase().split(/[\\/]/);
+  return DENIED_FOLDERS.some((denied) => parts.includes(denied));
+}
 const DEFAULT_TIMEOUT_MS = 5000;
 const POLL_INTERVAL_MS = 250;
 
@@ -33,8 +81,9 @@ const POLL_INTERVAL_MS = 250;
  * Pure parser for host-enumerated shortcuts merged with the built-in table.
  * Keeps only entries whose target ends in `.exe` (case-insensitive), whose
  * arguments trim to empty, and whose target exists; packaged/activation
- * entries with no plain target path are dropped. Built-ins are trusted and
- * appended, deduped by target path against the scanned entries.
+ * entries with no plain target path are dropped, and so are shells, script
+ * hosts, admin tools and uninstallers. Built-ins are trusted and appended,
+ * deduped by target path against the scanned entries.
  */
 export function parseAppShortcuts(
   input: unknown,
@@ -58,6 +107,7 @@ export function parseAppShortcuts(
       if (!name || !target) continue;
       if (!target.toLowerCase().endsWith(".exe")) continue;
       if (typeof args !== "string" || args.trim() !== "") continue;
+      if (isDenied(name, target, folderOf(entry))) continue;
       if (!exists(target)) continue;
       add({ name, targetPath: target });
     }
@@ -74,6 +124,11 @@ function targetOf(entry: unknown): string {
   if (entry === null || typeof entry !== "object") return "";
   const record = entry as Record<string, unknown>;
   return typeof record.targetPath === "string" ? record.targetPath : "";
+}
+function folderOf(entry: unknown): string {
+  if (entry === null || typeof entry !== "object") return "";
+  const record = entry as Record<string, unknown>;
+  return typeof record.folder === "string" ? record.folder : "";
 }
 function argumentsOf(entry: unknown): unknown {
   if (entry === null || typeof entry !== "object") return undefined;
@@ -112,8 +167,12 @@ export class AppLauncher implements AppLauncherLike {
     return prefix.length > 1 ? { kind: "ambiguous" } : { kind: "none" };
   }
 
-  async launch(app: InstalledApp): Promise<{ verified: boolean }> {
-    if (this.launchCount >= LAUNCH_CAP) return { verified: false };
+  resetCount(): void {
+    this.launchCount = 0;
+  }
+
+  async launch(app: InstalledApp): Promise<{ launched: boolean; verified: boolean }> {
+    if (this.launchCount >= LAUNCH_CAP) return { launched: false, verified: false };
     try {
       this.deps.spawn(app.targetPath, [], {
         detached: true,
@@ -123,10 +182,10 @@ export class AppLauncher implements AppLauncherLike {
         env: cleanedEnv(),
       });
     } catch {
-      return { verified: false };
+      return { launched: false, verified: false };
     }
     this.launchCount++;
-    return this.poll(app);
+    return { launched: true, ...(await this.poll(app)) };
   }
 
   private async poll(app: InstalledApp): Promise<{ verified: boolean }> {

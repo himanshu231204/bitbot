@@ -22,6 +22,8 @@ const APP_NOT_FOUND = (name: string) => `I don't have an app called "${name}" in
 const APP_AMBIGUOUS = (name: string) =>
   `More than one app matches "${name}", so I won't open either.`;
 const OPEN_CAP = "BitBot has reached its session limit for opening apps.";
+const OPEN_NOT_STARTED =
+  "BitBot could not open that app: it may have reached its session limit for opening apps.";
 const OPEN_VERIFIED = (name: string) => `opened ${name} and verified it is in front`;
 const OPEN_UNVERIFIED = (name: string) => `opened ${name} but could not verify it is in front`;
 const OPEN_APP_CAP = 10;
@@ -67,7 +69,8 @@ export class ScreenTools {
         return { ok: false, detail: APP_AMBIGUOUS(appName) };
       }
       if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
-      const { verified } = await launcher.launch(resolution.app);
+      const { launched, verified } = await launcher.launch(resolution.app);
+      if (!launched) return { ok: false, detail: OPEN_NOT_STARTED };
       this.launchCount++;
       try {
         this.deps.timing?.record({
@@ -112,5 +115,6 @@ export class ScreenTools {
   /** Reset the per-session action launch budget; main calls this when a session begins. */
   resetLaunchCount(): void {
     this.launchCount = 0;
+    this.deps.launcher?.resetCount?.();
   }
 }

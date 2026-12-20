@@ -20,6 +20,7 @@ try {
                 name = $_.BaseName
                 targetPath = $target
                 arguments = "$($lnk.Arguments)"
+                folder = $_.DirectoryName
             }
         }
     }
