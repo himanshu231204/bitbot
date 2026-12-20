@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Split the bar UI without changing what it renders: `renderer/src/Bar.tsx` moved to `renderer/src/bar/`, with its header, session controls, API key form, request box and memory controls as separate components, its effects as hooks (`hooks.ts`) and its text formatting in `format.ts`.
+- Split `GeminiLiveSession` without changing behaviour: frame and audio input moved from `gemini_live.py` to `gemini_media.py`, the tool calls to `gemini_desktop_tools.py` and event translation to `gemini_events.py`. `gemini_live.py` keeps the stream, turns and reconnects.
 - Split the worker's two largest modules without changing behaviour: tool argument checks moved from `worker.py` to `tool_args.py` and task recap notes to `task_notes.py`; the Gemini Live instructions moved from `gemini_live.py` to `gemini_prompt.py` and its tool argument models to `gemini_tools.py`.
 - Grouped Electron main modules by responsibility so contributors can find actions, capture, memory, overlay and worker-session code in dedicated folders.
 
@@ -20,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Compact floating BitBot voice bar (#81 UI slice): original bundled mascot, separate mic/screen indicators, Start/End, Mute, Pause and Stop remain visible; expand for typing, transcript, memory, key setup and canvas. Fixed bounded view sizing and Ctrl+Shift+Space reveal/focus (idle-only shortcut hiding). Live pointer and Windows hardware acceptance remain pending.
 - Gemini Live can propose verified clicks on Windows controls from a `read_screen` snapshot with `BITBOT_DESKTOP_ACTIONS=1`, active screen sharing and explicit click consent for the session.
 - Gemini Live can show a click-through guide pointer at a resolved Windows control. It follows its control when the window moves or resizes and stays up after BitBot finishes the turn. It clears when the control or window is gone, another window comes to the front, the display changes, sharing is paused, you press Stop or start a new request, or after 10 seconds. Windows hardware verification is pending.
+
+### Fixed
+
+- A Gemini API key typed while the previous one was still being saved is no longer cleared when that save finishes.
 
 ## [0.4.0] - 2026-12-20
 

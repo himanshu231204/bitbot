@@ -17,7 +17,7 @@ from bitbot_worker import protocol
 from .helpers import VALIDATOR, Harness, request
 
 try:
-    from bitbot_worker import gemini_live, gemini_tools
+    from bitbot_worker import gemini_desktop_tools, gemini_live, gemini_media, gemini_tools
     from bitbot_worker.gemini_live import GeminiLiveSession
     from google.adk.agents.live_request_queue import LiveRequest
     from google.adk.events import Event
@@ -268,7 +268,7 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(queued(self.session), [])
 
     async def test_frames_are_limited_to_one_per_interval_keeping_the_newest(self):
-        with mock.patch.object(gemini_live, "FRAME_INTERVAL_S", 0.05):
+        with mock.patch.object(gemini_media, "FRAME_INTERVAL_S", 0.05):
             await self.session.send_frame_image("f-1", b"1")
             await self.session.send_frame_image("f-2", b"2")
             await self.session.send_frame_image("f-3", b"3")
@@ -363,7 +363,7 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_unanswered_call_times_out(self):
         await self.session.start_turn(1, "draw")
-        with mock.patch.object(gemini_live, "TOOL_RESULT_TIMEOUT_S", 0.02):
+        with mock.patch.object(gemini_desktop_tools, "TOOL_RESULT_TIMEOUT_S", 0.02):
             result = await self.session.draw_diagram([], [], tool_context("slow"))
             self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
 
@@ -384,16 +384,16 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_screen_gives_up_sooner_than_other_tools(self):
         await self.session.start_turn(1, "where")
-        with mock.patch.object(gemini_live, "READ_SCREEN_TIMEOUT_S", 0.02):
+        with mock.patch.object(gemini_desktop_tools, "READ_SCREEN_TIMEOUT_S", 0.02):
             result = await self.session.read_screen(tool_context("slow-read"))
         self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
 
     async def test_edit_file_waits_for_the_confirmation_past_the_usual_timeout(self):
         # Main keeps its Apply/Discard dialog open for up to 120 s, so the worker
         # must not report "did not answer" while the user is still deciding.
-        self.assertGreaterEqual(gemini_live.EDIT_FILE_TIMEOUT_S, 150)
+        self.assertGreaterEqual(gemini_desktop_tools.EDIT_FILE_TIMEOUT_S, 150)
         await self.session.start_turn(1, "edit notes")
-        with mock.patch.object(gemini_live, "TOOL_RESULT_TIMEOUT_S", 0.02):
+        with mock.patch.object(gemini_desktop_tools, "TOOL_RESULT_TIMEOUT_S", 0.02):
             call = asyncio.create_task(
                 self.session.edit_file("notes.txt", "hi\n", tool_context("fc-edit"))
             )
@@ -478,7 +478,7 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
         value = {"kind": "type_text", "text": "hello"}
         task = asyncio.create_task(
             self.session.desktop_input(
-                "s-4", gemini_live.DesktopInput(**value), tool_context("fc-input")
+                "s-4", gemini_tools.DesktopInput(**value), tool_context("fc-input")
             )
         )
         (event,) = await self.next_events(1)
@@ -497,7 +497,7 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             {"kind": "type_text", "text": "hello", "unexpected": "field"},
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                gemini_live.DesktopInput(**invalid)
+                gemini_tools.DesktopInput(**invalid)
 
     async def test_open_app_proposal_reaches_ask_desktop_and_returns_desktop_result(self):
         await self.session.start_turn(2, "open notepad")
@@ -660,7 +660,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
         session = GeminiLiveSession("test-model", runner_factory=factory)
         with (
             mock.patch.dict(os.environ, FAKE_KEY),
-            mock.patch.object(gemini_live, "FRAME_INTERVAL_S", 0.02),
+            mock.patch.object(gemini_media, "FRAME_INTERVAL_S", 0.02),
         ):
             async with Harness(session) as h:
                 await h.send(
@@ -809,7 +809,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
         )
         with (
             mock.patch.dict(os.environ, FAKE_KEY),
-            mock.patch.object(gemini_live, "FRAME_INTERVAL_S", 0.02),
+            mock.patch.object(gemini_media, "FRAME_INTERVAL_S", 0.02),
         ):
             await session.start()
             try:
@@ -872,7 +872,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
         session = GeminiLiveSession("test-model", runner_factory=factory)
         with (
             mock.patch.dict(os.environ, FAKE_KEY),
-            mock.patch.object(gemini_live, "FRAME_INTERVAL_S", 0.02),
+            mock.patch.object(gemini_media, "FRAME_INTERVAL_S", 0.02),
         ):
             await session.start()
             try:
@@ -1246,7 +1246,7 @@ class GeminiLiveContinuousSessionTest(unittest.IsolatedAsyncioTestCase):
         session = GeminiLiveSession("test-model", runner_factory=factory)
         with (
             mock.patch.dict(os.environ, FAKE_KEY),
-            mock.patch.object(gemini_live, "TOOL_RESULT_TIMEOUT_S", 0.05),
+            mock.patch.object(gemini_desktop_tools, "TOOL_RESULT_TIMEOUT_S", 0.05),
         ):
             await session.start()
             try:
