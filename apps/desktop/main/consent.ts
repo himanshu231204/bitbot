@@ -71,10 +71,10 @@ export interface ConfirmPrompt {
 
 export function desktopClickPrompt(): ConfirmPrompt {
   return {
-    message: "Let BitBot click controls for this session?",
+    message: "Let BitBot click and use limited native input for this session?",
     detail:
-      "BitBot can move your mouse and click controls in the foreground app while you share the screen.",
-    buttons: ["Keep clicks off", "Allow clicks"],
+      "BitBot can move your mouse and click controls while you share the screen, and type, use navigation keys and scroll in the supported focused Notepad editor. It cannot submit commands or use unrestricted keyboard shortcuts.",
+    buttons: ["Keep input off", "Allow clicks and input"],
   };
 }
 

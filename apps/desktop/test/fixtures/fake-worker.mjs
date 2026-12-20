@@ -17,6 +17,13 @@ const clickFor = (snapshotId) => ({
   expect: { name: "Turn off" },
 });
 
+const inputFor = (snapshotId) => ({
+  call_id: "call-input",
+  based_on_frame_id: "f-1",
+  snapshot_id: snapshotId,
+  input: { kind: "type_text", text: "hello" },
+});
+
 const goodDiagram = {
   nodes: [
     { id: "mic", label: "Mic" },
@@ -68,6 +75,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     // A late result for the cancelled task: the bridge must drop it.
     if (scenario === "click") out("click_element", t, clickFor("s-late"));
+    if (scenario === "native-input") out("desktop_input", t, inputFor("s-late"));
     out("speech", t, { text: "late speech after cancel" });
     out("diagram_proposal", t, { call_id: "late", based_on_frame_id: null, diagram: goodDiagram });
     return;
@@ -94,6 +102,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         at_ms: 250.5,
       });
     }
+    return;
+  }
+  if (msg.type === "tool_result" && scenario === "native-input") {
+    if (msg.payload.call_id === "call-read")
+      out("desktop_input", t, inputFor(msg.payload.snapshot_id));
+    else out("complete", t);
     return;
   }
   if (msg.type === "tool_result" && (scenario === "click" || scenario === "click-complete")) {
@@ -233,6 +247,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("edit_file", t, { call_id: "call-edit", path: "notes.txt", content: "hello\n" });
       out("complete", t);
       break;
+    case "native-input":
     case "click":
     case "click-complete":
       out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });

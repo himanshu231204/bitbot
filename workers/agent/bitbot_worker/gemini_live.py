@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from google.adk.agents import LiveRequestQueue
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .live import LiveEvent
 
@@ -141,7 +141,12 @@ snapshot_id, the control's ref (such as e12), and expect_name: the exact name
 of a control that should newly appear after the click. Electron main checks the
 task, consent and a fresh read before moving the mouse; if it says blocked, not
 available or not confirmed, tell the user plainly.
-You cannot type text yet.
+When explicitly asked to type or navigate in Notepad, call read_screen first.
+If it says a supported focused editor is available, call desktop_input with
+the snapshot_id and one bounded input. Never use it for credentials or submit
+commands, and never repeat an unverified input automatically. It only works
+with user-approved native input and the same focused editor. Other apps are
+not supported for native typing yet.
 """
 
 
@@ -205,6 +210,18 @@ class DiagramEdge(BaseModel):
     source: str = Field(description="id of the node the arrow starts at")
     target: str = Field(description="id of the node the arrow points to")
     label: str = Field(default="", description="Optional text on the arrow")
+
+
+class DesktopInput(BaseModel):
+    """One bounded input operation; only fields for the selected kind are allowed."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["type_text", "press_key", "scroll"]
+    text: str | None = None
+    key: Literal["Tab", "Shift+Tab", "Left", "Right", "Up", "Down", "Home", "End"] | None = None
+    direction: Literal["up", "down"] | None = None
+    pages: int | None = None
 
 
 class DrawShape(BaseModel):
@@ -459,7 +476,7 @@ class GeminiLiveSession:
             self._adk = (runner, sessions, session_id)
             return runner, user_id, session_id
 
-        blocking = {self.read_screen, self.recall_memory, self.click_element}
+        blocking = {self.read_screen, self.recall_memory, self.click_element, self.desktop_input}
         tools = []
         for method in (
             self.draw_diagram,
@@ -467,6 +484,7 @@ class GeminiLiveSession:
             self.show_annotation,
             self.clear_annotations,
             self.click_element,
+            self.desktop_input,
             self.draw_on_screen,
             self.recall_memory,
             self.remember_preference,
@@ -1092,6 +1110,20 @@ class GeminiLiveSession:
         """
         args = {"snapshot_id": snapshot_id, "ref": ref, "expect_name": expect_name}
         return await self._ask_desktop("click_element", args, tool_context)
+
+    async def desktop_input(self, snapshot_id: str, input: DesktopInput, tool_context) -> dict:
+        """Request one input in the supported focused local editor from read_screen.
+
+        Args:
+          snapshot_id: The latest snapshot with an eligible focused editor.
+          input: type_text (1–256 printable characters, no newline), press_key
+            (navigation only), or scroll (up/down, one to three pages).
+        A dispatched result is not verified; do not repeat it automatically.
+        """
+        value = input.model_dump(exclude_none=True) if isinstance(input, BaseModel) else input
+        return await self._ask_desktop(
+            "desktop_input", {"snapshot_id": snapshot_id, "input": value}, tool_context
+        )
 
     async def open_app(self, app: str, tool_context) -> dict:
         """Ask Electron main to open an app by name. The model only proposes; main decides.

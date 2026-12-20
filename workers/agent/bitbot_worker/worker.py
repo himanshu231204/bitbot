@@ -191,6 +191,43 @@ def _click_element(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]
     }
 
 
+INPUT_KEYS = ("Tab", "Shift+Tab", "Left", "Right", "Up", "Down", "Home", "End")
+INPUT_FORBIDDEN = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
+)
+
+
+def _desktop_input(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    snapshot_id, value = args.get("snapshot_id"), args.get("input")
+    if set(args) != {"snapshot_id", "input"} or not isinstance(snapshot_id, str) or not snapshot_id:
+        raise _BadArguments("invalid_arguments", "A current screen snapshot is required.")
+    if not isinstance(value, dict):
+        raise _BadArguments("invalid_arguments", "Input must be a supported object.")
+    kind = value.get("kind")
+    valid = False
+    if kind == "type_text":
+        text = value.get("text")
+        valid = (
+            set(value) == {"kind", "text"}
+            and isinstance(text, str)
+            and 1 <= len(text) <= 256
+            and not INPUT_FORBIDDEN.search(text)
+        )
+    elif kind == "press_key":
+        valid = set(value) == {"kind", "key"} and value.get("key") in INPUT_KEYS
+    elif kind == "scroll":
+        pages = value.get("pages")
+        valid = (
+            set(value) == {"kind", "direction", "pages"}
+            and value.get("direction") in ("up", "down")
+            and type(pages) is int
+            and 1 <= pages <= 3
+        )
+    if not valid:
+        raise _BadArguments("invalid_arguments", "Invalid or unsupported desktop input.")
+    return {"based_on_frame_id": frame_id, "snapshot_id": snapshot_id, "input": value}
+
+
 def _open_app(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
     app = args.get("app")
     if not isinstance(app, str):
@@ -292,6 +329,7 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "show_annotation": ("show_annotation", _show_annotation),
     "clear_annotations": ("clear_annotations", _clear_annotations),
     "click_element": ("click_element", _click_element),
+    "desktop_input": ("desktop_input", _desktop_input),
     "open_app": ("open_app", _open_app),
     "edit_file": ("edit_file", _edit_file),
     "draw_on_screen": ("draw_on_screen", _draw_on_screen),

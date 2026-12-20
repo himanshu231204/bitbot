@@ -693,3 +693,138 @@ test("pointing and then clicking at once lets both finish", async () => {
   assert.equal((await clicked).outcome, "verified");
   actions.cancel();
 });
+
+function inputSetup(options = {}) {
+  const focus = { runtimeId: "9.1", eligible: true };
+  const screen = { value: window([button("Turn on")], { focusedInput: focus }) };
+  const sent = [];
+  const actions = new ScreenActions({
+    reader: new UiaReader(async () => {
+      options.onRead?.();
+      return screen.value;
+    }),
+    driver: {
+      click: async () => ({ ok: false }),
+      input: async (target, value, sig) => {
+        sent.push({ target, value });
+        return options.dispatch ? options.dispatch(sig) : { ok: true };
+      },
+    },
+    enabled: options.enabled ?? (() => true),
+    canClick: options.canClick ?? (() => true),
+    now: options.now,
+  });
+  return { actions, screen, sent };
+}
+
+const inputProposal = (snapshotId, input = { kind: "type_text", text: "hello" }) => ({
+  call_id: "input-1",
+  based_on_frame_id: "f-1",
+  snapshot_id: snapshotId,
+  input,
+});
+
+test("an eligible focused input dispatches once, without claiming verification", async () => {
+  const { actions, sent } = inputSetup();
+  const read = await actions.read("task", signal());
+  assert.match(read.detail, /focused editor/i);
+  const result = await actions.input("task", inputProposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "not_verified");
+  assert.equal(result.ok, false);
+  assert.deepEqual(sent, [
+    {
+      target: { windowId: "22", processId: 123, runtimeId: "9.1" },
+      value: { kind: "type_text", text: "hello" },
+    },
+  ]);
+  assert.equal(result.detail.includes("hello"), false);
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(sent.length, 1);
+});
+
+test("input rejects forbidden keys, stale and foreign snapshots, focus changes and denied consent", async () => {
+  let now = 1000;
+  let allow = true;
+  const { actions, screen, sent } = inputSetup({ now: () => now, canClick: () => allow });
+  let read = await actions.read("task", signal());
+  assert.equal(
+    (await actions.input("other", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(
+    (
+      await actions.input(
+        "task",
+        inputProposal(read.snapshot_id, { kind: "press_key", key: "Enter" }),
+        signal(),
+      )
+    ).outcome,
+    "blocked",
+  );
+  read = await actions.read("task", signal());
+  now += 10001;
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  read = await actions.read("task", signal());
+  allow = false;
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  allow = true;
+  read = await actions.read("task", signal());
+  screen.value.focusedInput = { runtimeId: "9.2", eligible: true };
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(sent.length, 0);
+});
+
+test("Stop invalidates input and a queued second action cannot run", async () => {
+  let resolve;
+  const { actions, sent } = inputSetup({
+    dispatch: () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  });
+  const read = await actions.read("task", signal());
+  const pending = actions.input("task", inputProposal(read.snapshot_id), signal());
+  while (!resolve) await new Promise((r) => setImmediate(r));
+  const next = await actions.read("task", signal());
+  assert.equal(
+    (await actions.click("task", proposal(next.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  actions.cancel();
+  resolve({ ok: true });
+  assert.equal((await pending).outcome, "cancelled");
+  assert.equal(
+    (await actions.input("task", inputProposal(next.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(sent.length, 1);
+});
+
+test("native input rechecks freshness after asynchronous focus resolution", async () => {
+  let now = 1000;
+  let reads = 0;
+  const { actions, sent } = inputSetup({
+    now: () => now,
+    onRead: () => {
+      if (++reads === 2) now += 10001;
+    },
+  });
+  const read = await actions.read("task", signal());
+  assert.equal(
+    (await actions.input("task", inputProposal(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(sent.length, 0);
+});

@@ -42,3 +42,19 @@ Run `npm run build -w @bitbot/desktop` and `node --test apps/desktop/test/ui-aut
 ## Guide pointer foundation
 
 The Windows preview uses `mapTarget` and `PointerOverlay` when screen sharing and `BITBOT_DESKTOP_ACTIONS=1` are on. A fresh UI Automation read resolves the control before paint. While visible, the pointer rechecks the target and clears on a change, display changes, Stop, a new request or after 10 seconds. It stays up when the turn ends, so it is still visible while BitBot speaks. Frame provenance and native acceptance remain pending. See the [overlay README](../overlay/README.md).
+
+## Bounded native input (#37 pilot)
+
+With the Windows desktop-actions preview, screen sharing and the explicit **Allow clicks and input** session grant, read_screen can indicate an eligible focused Notepad editor without exposing its identity or value. Each desktop_input proposal consumes a fresh task-bound snapshot. The trusted main gate serializes it with clicks; the fixed UIA host checks supported Notepad installation, foreground window/process, focus identity and writable, non-password control before dispatch. The tool accepts one short printable text insertion (up to 256 code points), one navigation key or up to three pages of scroll. No clipboard, Enter, arbitrary shortcut or shell. Other apps are refused. Stop cancels queued work but cannot roll back input already accepted by Windows. Results report uncertainty rather than claiming the goal was verified. Real Windows checks remain pending.
+
+For a manual native acceptance check on a disposable Windows desktop (no real documents open), build the desktop workspace, then use PowerShell from the repository root:
+
+```powershell
+$env:BITBOT_NATIVE_INPUT_SMOKE = '1'
+node apps/desktop/test/fixtures/input-smoke/run.mjs
+Remove-Item Env:BITBOT_NATIVE_INPUT_SMOKE
+```
+
+This opt-in harness opens a unique blank synthetic Notepad file, checks typing independently, proves Home moved the caret with a marker insertion and verifies stale scroll is blocked after Stop. Close/discard that test document and remove its temporary folder manually. Do not use the fixture on a working desktop or include private screenshots or documents in evidence.
+
+Manually verify that Find/Replace and file dialogs are ineligible and no input is sent. For successful page scrolling use a disposable multi-page fixture and observe the view moving without modifying its content. Unknown Notepad editor identities are deliberately refused.

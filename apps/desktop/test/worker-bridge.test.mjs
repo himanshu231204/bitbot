@@ -1507,3 +1507,50 @@ test("a new request after the turn completes cancels a pending edit", async () =
   assert.equal(req.signal.aborted, true);
   await bridge.shutdown();
 });
+
+test("native input bridge correlates the original proposal and refuses late input after Stop", async () => {
+  const { hooks } = screenHooks();
+  const inputs = [];
+  let release;
+  hooks.input = async (taskId, proposal, signal) => {
+    inputs.push({ taskId, proposal, signal });
+    await new Promise((r) => {
+      release = r;
+    });
+    return { ok: false, outcome: "not_verified", detail: "Dispatched, not verified." };
+  };
+  const { bridge, seen, until } = await started("native-input", { screen: hooks });
+  try {
+    const taskId = bridge.sendText("type hello");
+    await waitFor(() => inputs.length === 1);
+    assert.equal(inputs[0].taskId, taskId);
+    assert.equal(inputs[0].proposal.snapshot_id, "s-1");
+    assert.deepEqual(inputs[0].proposal.input, { kind: "type_text", text: "hello" });
+    release();
+    await until(() =>
+      seen.sent.some((m) => m.type === "tool_result" && m.payload.call_id === "call-input"),
+    );
+    assert.equal(
+      seen.sent.find((m) => m.payload.call_id === "call-input").payload.outcome,
+      "not_verified",
+    );
+    await until(() => bridge.state === "listening" || seen.states.at(-1) === "listening");
+    bridge.sendText("type again");
+    await waitFor(() => inputs.length === 2);
+    bridge.stopTask();
+    assert.equal(inputs[1].signal.aborted, true);
+    release();
+    await until(() =>
+      seen.logs.some((l) => /desktop_input/.test(l) && /not the active task/.test(l)),
+    );
+    assert.equal(inputs.length, 2);
+    assert.equal(
+      seen.sent.filter((m) => m.type === "tool_result" && m.payload.call_id === "call-input")
+        .length,
+      1,
+    );
+  } finally {
+    release?.();
+    await bridge.shutdown();
+  }
+});

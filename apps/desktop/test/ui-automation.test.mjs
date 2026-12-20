@@ -195,3 +195,29 @@ test("packaged PowerShell host uses a real unpacked path; development uses dist"
   assert.equal(uiaScriptPath(), script);
   assert.ok(existsSync(script));
 });
+
+test("focused editor eligibility is public but focus identity is private and revalidated", async () => {
+  const focus = { runtimeId: "99.1", eligible: true };
+  let data = window([control("1.2")], { focusedInput: focus });
+  const reader = new UiaReader(async () => data);
+  const snapshot = await reader.capture();
+  assert.equal(snapshot.inputAvailable, true);
+  assert.equal(JSON.stringify(snapshot).includes("99.1"), false);
+  assert.deepEqual(await reader.resolveInputTarget(snapshot.id), {
+    windowId: "22",
+    processId: 123,
+    runtimeId: "99.1",
+  });
+  for (const bad of [
+    { focusedInput: { runtimeId: "99.2", eligible: true } },
+    { focusedInput: { runtimeId: "99.1", eligible: false } },
+    { focusedInput: null },
+    { processId: 555 },
+    { windowId: "55" },
+  ]) {
+    data = window([control("1.2")], { focusedInput: focus });
+    const next = await reader.capture();
+    data = { ...data, ...bad };
+    assert.equal(await reader.resolveInputTarget(next.id), null);
+  }
+});

@@ -121,6 +121,41 @@ class ClickElementArgumentTests(unittest.TestCase):
                 worker_module._click_element(args, None)
 
 
+class DesktopInputTests(unittest.TestCase):
+    def test_registered_proposals_match_schema(self):
+        kind, build = _TOOLS["desktop_input"]
+        self.assertEqual(kind, "desktop_input")
+        for value in (
+            {"kind": "type_text", "text": "Namaste नमस्ते"},
+            {"kind": "press_key", "key": "Shift+Tab"},
+            {"kind": "scroll", "direction": "down", "pages": 2},
+        ):
+            expected = {"based_on_frame_id": "f-2", "snapshot_id": "s-4", "input": value}
+            self.assertEqual(build({"snapshot_id": "s-4", "input": value}, "f-2"), expected)
+            self.assertEqual(
+                list(
+                    VALIDATOR.iter_errors(protocol.make(kind, "t-1", {"call_id": "c", **expected}))
+                ),
+                [],
+            )
+
+    def test_invalid_input_never_becomes_a_proposal(self):
+        for value in (
+            {"kind": "type_text", "text": ""},
+            {"kind": "type_text", "text": "x" * 257},
+            {"kind": "type_text", "text": "x\n"},
+            {"kind": "type_text", "text": "x\u202e"},
+            {"kind": "press_key", "key": "Enter"},
+            {"kind": "press_key", "key": "Tab", "extra": 1},
+            {"kind": "scroll", "direction": "down", "pages": True},
+            {"kind": "scroll", "direction": "up", "pages": 1.5},
+        ):
+            with self.subTest(value=value), self.assertRaises(_BadArguments):
+                worker_module._desktop_input({"snapshot_id": "s", "input": value}, "f")
+        with self.assertRaises(_BadArguments):
+            worker_module._desktop_input({"input": {"kind": "press_key", "key": "Tab"}}, "f")
+
+
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
     def assert_all_valid(self, harness: Harness) -> None:
         for message in harness.out:

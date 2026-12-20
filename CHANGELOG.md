@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Add an opt-in Windows native input pilot for focused Notepad text insertion, navigation keys and page scrolling with fresh focus checks and Stop cancellation.
+
 ### Changed
 
 - Grouped Electron main modules by responsibility so contributors can find actions, capture, memory, overlay and worker-session code in dedicated folders.

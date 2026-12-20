@@ -4,7 +4,7 @@
  * driver and checks the result on a fresh read before reporting success.
  */
 import { setTimeout as delay } from "node:timers/promises";
-import type { NativeTarget, UiaBounds, UiaReader } from "./ui-automation";
+import type { FocusedInputTarget, NativeTarget, UiaBounds, UiaReader } from "./ui-automation";
 import type { TimingRecordInput } from "../timing-log";
 
 export const MAX_SNAPSHOT_AGE_MS = 10_000;
@@ -16,9 +16,60 @@ export const POINTER_MOVE_TOLERANCE_PX = 4;
 export type ClickOutcome = "verified" | "not_verified" | "blocked" | "cancelled" | "failed";
 export type DriverResult = { ok: true; method: "invoke" | "mouse" } | { ok: false };
 
+export type NativeInput =
+  | { kind: "type_text"; text: string }
+  | {
+      kind: "press_key";
+      key: "Tab" | "Shift+Tab" | "Left" | "Right" | "Up" | "Down" | "Home" | "End";
+    }
+  | { kind: "scroll"; direction: "up" | "down"; pages: number };
+
+export interface InputProposal {
+  call_id: string;
+  based_on_frame_id: string | null;
+  snapshot_id: string;
+  input: NativeInput;
+}
+
+/** Independent boundary check; malformed proposals never reach the native host. */
+export function validNativeInput(value: unknown): value is NativeInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  const count = Object.keys(v).length;
+  if (v.kind === "type_text")
+    return (
+      count === 2 &&
+      typeof v.text === "string" &&
+      [...v.text].length >= 1 &&
+      [...v.text].length <= 256 &&
+      !/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/u.test(
+        v.text,
+      )
+    );
+  if (v.kind === "press_key")
+    return (
+      count === 2 &&
+      ["Tab", "Shift+Tab", "Left", "Right", "Up", "Down", "Home", "End"].includes(v.key as string)
+    );
+  return (
+    v.kind === "scroll" &&
+    count === 3 &&
+    (v.direction === "up" || v.direction === "down") &&
+    typeof v.pages === "number" &&
+    Number.isInteger(v.pages) &&
+    v.pages >= 1 &&
+    v.pages <= 3
+  );
+}
+
 export interface ActionDriver {
   /** Moves the real pointer to the target and clicks it. Must stop on abort. */
   click(target: NativeTarget, signal: AbortSignal): Promise<DriverResult>;
+  input?(
+    target: FocusedInputTarget,
+    value: NativeInput,
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; blocked?: boolean }>;
 }
 
 export interface ClickProposal {
@@ -60,7 +111,10 @@ export interface ClickResult {
 }
 
 export interface ScreenActionsOptions {
-  reader: Pick<UiaReader, "capture" | "resolveTarget" | "locate" | "namesIn" | "invalidate">;
+  reader: Pick<
+    UiaReader,
+    "capture" | "resolveTarget" | "locate" | "namesIn" | "invalidate" | "resolveInputTarget"
+  >;
   driver: ActionDriver;
   /** Optional click-through pointer overlay for show_annotation. */
   pointer?: PointerTarget;
@@ -277,7 +331,14 @@ export class ScreenActions {
     const detail = snapshot.elements
       .map((e) => `${e.ref} ${e.type} ${JSON.stringify(e.name)}`)
       .join("\n");
-    return { ok: true, snapshot_id: snapshot.id, detail: detail || "No controls were found." };
+    const hint = snapshot.inputAvailable
+      ? "Supported focused editor available for desktop_input."
+      : "";
+    return {
+      ok: true,
+      snapshot_id: snapshot.id,
+      detail: [detail, hint].filter(Boolean).join("\n") || "No controls were found.",
+    };
   }
 
   async click(
@@ -334,6 +395,75 @@ export class ScreenActions {
         detail: `Clicked ${name}, but "${expected}" did not appear, so the result is not confirmed.`,
       };
     } finally {
+      this.busy = false;
+    }
+  }
+
+  async input(
+    taskId: string,
+    proposal: InputProposal,
+    callerSignal: AbortSignal,
+  ): Promise<ClickResult> {
+    const stopped: ClickResult = {
+      ok: false,
+      outcome: "cancelled",
+      detail: "Input stopped; any already dispatched input may remain.",
+    };
+    if (!this.options.enabled() || !this.options.canClick())
+      return blocked("Native input is not allowed for this session.");
+    if (this.busy || !this.options.driver.input || !validNativeInput(proposal.input))
+      return blocked("Native input is busy, unavailable or unsupported.");
+    const snapshot = this.latest;
+    if (!snapshot || snapshot.id !== proposal.snapshot_id || snapshot.taskId !== taskId)
+      return blocked("That screen read is not current. Read the screen again first.");
+    this.latest = null;
+    if (this.now() - snapshot.atMs > (this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS))
+      return blocked("That screen read is too old. Read the screen again first.");
+    const signal = this.guard(callerSignal);
+    if (signal.aborted) return stopped;
+    this.busy = true;
+    const generation = this.readGeneration;
+    let dispatchStarted = false;
+    this.mark("action_proposed", taskId);
+    try {
+      const target = await this.options.reader.resolveInputTarget(snapshot.id, signal);
+      if (signal.aborted) return stopped;
+      if (!target || !this.options.enabled() || !this.options.canClick())
+        return blocked("The focused editor changed or native input is no longer allowed.");
+      // A newer observation supersedes this request even if its focus is identical.
+      if (this.readGeneration !== generation || this.latest !== null)
+        return blocked("A newer screen read replaced this one.");
+      const remaining =
+        (this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS) - (this.now() - snapshot.atMs);
+      if (remaining <= 0) return blocked("That screen read expired. Read the screen again first.");
+      dispatchStarted = true;
+      const dispatchSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.ceil(remaining))]);
+      const result = await this.options.driver.input(target, proposal.input, dispatchSignal);
+      if (signal.aborted) return stopped;
+      if (result.blocked) return blocked("Windows refused input before dispatch.");
+      if (result.ok) this.mark("input_dispatched", taskId);
+      return {
+        ok: false,
+        outcome: result.ok ? "not_verified" : "failed",
+        detail: result.ok
+          ? "Windows accepted the input; its effect was not independently verified. Do not repeat automatically."
+          : "Native input was refused or its outcome is unknown. Do not repeat automatically.",
+      };
+    } catch {
+      return signal.aborted
+        ? stopped
+        : {
+            ok: false,
+            outcome: "failed",
+            detail: "Native input outcome is unknown. Do not repeat automatically.",
+          };
+    } finally {
+      if (dispatchStarted && !signal.aborted) {
+        // Any read taken during dispatch may describe pre-input state.
+        this.latest = null;
+        this.readGeneration += 1;
+        this.options.reader.invalidate();
+      }
       this.busy = false;
     }
   }

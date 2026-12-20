@@ -470,6 +470,32 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
         await self.session.send_tool_result("fc-clk", True, "Clicked.")
         self.assertEqual(await asyncio.wait_for(task, 1), {"ok": True, "detail": "Clicked."})
 
+    async def test_desktop_input_correlates_result(self):
+        await self.session.start_turn(2, "type test")
+        value = {"kind": "type_text", "text": "hello"}
+        task = asyncio.create_task(
+            self.session.desktop_input(
+                "s-4", gemini_live.DesktopInput(**value), tool_context("fc-input")
+            )
+        )
+        (event,) = await self.next_events(1)
+        self.assertEqual(
+            (event.name, event.args), ("desktop_input", {"snapshot_id": "s-4", "input": value})
+        )
+        await self.session.send_tool_result("fc-input", False, "Dispatched, not verified.")
+        self.assertEqual(
+            await asyncio.wait_for(task, 1), {"ok": False, "detail": "Dispatched, not verified."}
+        )
+
+    def test_desktop_input_model_does_not_coerce_or_discard_invalid_fields(self):
+        for invalid in (
+            {"kind": "scroll", "direction": "down", "pages": True},
+            {"kind": "scroll", "direction": "down", "pages": "1"},
+            {"kind": "type_text", "text": "hello", "unexpected": "field"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                gemini_live.DesktopInput(**invalid)
+
     async def test_open_app_proposal_reaches_ask_desktop_and_returns_desktop_result(self):
         await self.session.start_turn(2, "open notepad")
         call = asyncio.create_task(self.session.open_app("Notepad", tool_context("fc-o")))
@@ -533,6 +559,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
                 "show_annotation",
                 "clear_annotations",
                 "click_element",
+                "desktop_input",
                 "draw_on_screen",
                 "recall_memory",
                 "remember_preference",
@@ -546,6 +573,7 @@ class GeminiLiveSetupTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(tools["recall_memory"].behavior, types.Behavior.BLOCKING)
         # A click waits for main's verified or not-confirmed answer.
         self.assertIs(tools["click_element"].behavior, types.Behavior.BLOCKING)
+        self.assertIs(tools["desktop_input"].behavior, types.Behavior.BLOCKING)
         for name in (
             "draw_diagram",
             "show_annotation",

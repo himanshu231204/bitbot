@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { askActions } from "../dist/main/actions/actions-consent.js";
-import { actionsPrompt } from "../dist/main/consent.js";
+import { actionsPrompt, desktopClickPrompt } from "../dist/main/consent.js";
 
 function dialogWith(messageBoxResponse, openDialogResult) {
   const calls = { showMessageBox: 0, showOpenDialog: 0 };
@@ -80,4 +80,12 @@ test("no actions => both off and no folder picker is offered", async () => {
 test("a response with no matching choice starts no session", async () => {
   const dialog = dialogWith(-1, { canceled: true, filePaths: [] });
   assert.equal(await askActions(actionsPrompt(), dialog), null);
+});
+
+test("explicit native input opt-in names typing, scrolling and navigation", () => {
+  const prompt = desktopClickPrompt();
+  assert.match(prompt.detail, /typ/i);
+  assert.match(prompt.detail, /scroll/i);
+  assert.match(prompt.detail, /navigation/i);
+  assert.match(prompt.buttons[0], /off/i);
 });
