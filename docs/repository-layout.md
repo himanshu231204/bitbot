@@ -16,6 +16,7 @@ bitbot/
 │       │   └── session/               # Worker bridge, media client, API key store, cost meter
 │       ├── preload/                   # contextBridge APIs for the bar and overlay windows
 │       ├── renderer/src/              # Bar UI (React, Vite, Tailwind)
+│       │   ├── bar/                   # The bar: state, controls, forms and keyboard shortcuts
 │       │   ├── canvas/                # Editable diagrams
 │       │   ├── mic/                   # Mic capture worklet
 │       │   ├── speech/                # Speech playback worklet
@@ -64,7 +65,7 @@ Each workspace has a README that goes into more detail. [Electron main](../apps/
 - **Electron main:** put new code in the folder that matches its job: `actions/`, `capture/`, `memory/`, `overlay/` or `session/`. Keep `main.ts` for wiring, and add a folder only for a new kind of job. `session/worker-bridge.ts` has no Electron import, so its tests can drive it with the fake worker. Keep it that way.
 - **PowerShell scripts:** keep them in `main/actions/`. The build copies `main/actions/*.ps1` and the packaged app unpacks only that path, so a script anywhere else is missing from the installer.
 - **IPC:** a new call goes in `shared/ipc.ts`, `preload/preload.ts` and an `ipcMain.handle` in main that checks every argument.
-- **Renderer:** put a new bar feature in its own folder under `renderer/src/`, as `canvas/`, `mic/` and `speech/` are.
+- **Renderer:** put a new bar control or form in `renderer/src/bar/`, and a new feature in its own folder under `renderer/src/`, as `canvas/`, `mic/` and `speech/` are.
 - **Worker:** put a new model adapter in `bitbot_worker/` next to `fake_live.py`, `gemini_live.py` and `ollama_live.py`, behind the `LiveSession` interface in `live.py`.
 - **Messages:** change the schema in `packages/contracts/schema` and the fixtures in `tests/fixtures/messages` in the same PR as the code that sends a new message.
 - **Tests:** desktop tests go in `apps/desktop/test`, renderer tests in `apps/desktop/test/renderer`, worker tests in `workers/agent/tests`, and anything that spans packages in the root `tests/`. Use synthetic inputs only.
@@ -76,7 +77,7 @@ These folders are not on `main`. Create one in the PR that needs it, and move on
 
 | Area | Add when | Folder |
 | --- | --- | --- |
-| Renderer | A feature needs more than one or two files, or `Bar.tsx` is split | `renderer/src/<feature>/`, for example `bar/` or `transcript/` |
+| Renderer | A feature needs more than one or two files | `renderer/src/<feature>/`, for example `transcript/` |
 | Desktop tests | The test folder gets hard to scan | `test/<folder>/`, matching the `main/` folders |
 | Worker | Splitting `gemini_live.py` or `worker.py` leaves several modules for one job | `bitbot_worker/<job>/`, for example `providers/` |
 | Integrations | `host.mjs` is split | `src/host/` |
