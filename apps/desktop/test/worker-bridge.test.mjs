@@ -1397,3 +1397,25 @@ test("a task that completes stops its click in flight", async () => {
   release();
   await bridge.shutdown();
 });
+
+test("edit_file from the worker reaches the screenTools handler and its answer rides tool_result", async () => {
+  const requests = [];
+  const handler = async (req) => {
+    requests.push(req);
+    return { ok: true, detail: "edited notes.txt" };
+  };
+  const { bridge, seen, until } = await started("edit-file", { screenTools: handler });
+  bridge.sendText("add hello to notes.txt");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  assert.equal(bridge.dropped.invalid, 0);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].type, "edit_file");
+  assert.deepEqual(requests[0].payload, {
+    call_id: "call-edit",
+    path: "notes.txt",
+    content: "hello\n",
+  });
+  const result = seen.sent.find((m) => m.type === "tool_result");
+  assert.deepEqual(result.payload, { call_id: "call-edit", ok: true, detail: "edited notes.txt" });
+  await bridge.shutdown();
+});
