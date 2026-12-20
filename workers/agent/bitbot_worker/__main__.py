@@ -83,7 +83,7 @@ def main() -> int:
             parser.error(str(exc))
     else:
         try:
-            from .gemini_live import DEFAULT_MODEL, GeminiLiveSession
+            from .providers.gemini.live import DEFAULT_MODEL, GeminiLiveSession
         except ImportError as exc:
             write_stdout(
                 protocol.make(

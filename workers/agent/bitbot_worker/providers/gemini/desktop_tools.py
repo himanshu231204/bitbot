@@ -11,15 +11,15 @@ import time
 import uuid
 from typing import Any
 
-from .gemini_prompt import _one_line
-from .gemini_tools import (
+from ...live import LiveEvent
+from .prompt import _one_line
+from .tools import (
     DiagramEdge,
     DiagramNode,
     DrawShape,
     diagram_from_args,
     draw_shapes_from_args,
 )
-from .live import LiveEvent
 
 TOOL_RESULT_TIMEOUT_S = 15.0
 # read_screen blocks the model until main answers, so it must give up quickly.

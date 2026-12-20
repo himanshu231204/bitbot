@@ -25,11 +25,11 @@ from typing import Any
 
 from google.adk.agents import LiveRequestQueue
 
-from .gemini_desktop_tools import _DesktopToolsMixin
-from .gemini_events import _EventsMixin
-from .gemini_media import LatestFrame, _FrameAudioMixin
-from .gemini_prompt import build_instruction
-from .live import LiveEvent
+from ...live import LiveEvent
+from .desktop_tools import _DesktopToolsMixin
+from .events import _EventsMixin
+from .media import LatestFrame, _FrameAudioMixin
+from .prompt import build_instruction
 
 DEFAULT_MODEL = "gemini-3.8-live"
 APP_NAME = "bitbot"
