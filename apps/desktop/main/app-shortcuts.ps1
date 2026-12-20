@@ -3,6 +3,8 @@
 # shortcut targets with empty arguments are eligible for the allowlist.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Node decodes this output as UTF-8; Windows PowerShell 5.1 defaults to the OEM code page.
+try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
 try {
     $shell = New-Object -ComObject WScript.Shell
     $folders = @($shell.SpecialFolders("StartMenu"), $shell.SpecialFolders("CommonStartMenu"))
@@ -20,6 +22,7 @@ try {
                 name = $_.BaseName
                 targetPath = $target
                 arguments = "$($lnk.Arguments)"
+                workingDirectory = [Environment]::ExpandEnvironmentVariables("$($lnk.WorkingDirectory)")
                 folder = $_.DirectoryName
             }
         }

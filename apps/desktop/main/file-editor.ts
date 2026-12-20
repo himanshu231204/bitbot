@@ -71,7 +71,9 @@ function lineCount(text: string): number {
 function isWithin(child: string, root: string): boolean {
   if (child === root) return true;
   const relative = path.relative(root, child);
-  return !relative.startsWith("..") && !path.isAbsolute(relative);
+  // Only a parent segment leaves the root; a folder named "..notes" does not.
+  const leaves = relative === ".." || relative.startsWith(`..${path.sep}`);
+  return !leaves && !path.isAbsolute(relative);
 }
 
 export class FileEditor {
@@ -177,7 +179,17 @@ export class FileEditor {
     // 8. Task-epoch re-check after the dialog answers.
     if (!current()) return { ok: false, detail: NOT_CURRENT };
 
-    // 9. Re-stat: mtimeMs/size must match the proposal-time snapshot.
+    // 9. The folder must still be the one checked before the dialog: a folder
+    //    swapped for a link elsewhere must not carry the write out of the workspace.
+    try {
+      if (realpathSync(parent) !== realParent) return { ok: false, detail: CHANGED_UNDERNEATH };
+    } catch {
+      return { ok: false, detail: CHANGED_UNDERNEATH };
+    }
+
+    // 10. Re-stat and re-read: identity, mtimeMs, size and the bytes themselves
+    //     must match the proposal-time snapshot, so an outside edit that kept the
+    //     size and time is not overwritten.
     let after: Stats;
     try {
       // lstat, as before the dialog: a file swapped for a link must not pass
@@ -190,21 +202,28 @@ export class FileEditor {
       !after.isFile() ||
       after.dev !== targetStat.dev ||
       after.ino !== targetStat.ino ||
+      after.nlink !== 1 ||
       after.mtimeMs !== targetStat.mtimeMs ||
       after.size !== targetStat.size
     ) {
       return { ok: false, detail: CHANGED_UNDERNEATH };
     }
+    try {
+      if (!readFileSync(target).equals(existing)) return { ok: false, detail: CHANGED_UNDERNEATH };
+    } catch {
+      return { ok: false, detail: CHANGED_UNDERNEATH };
+    }
 
-    // 10. Atomic write: temp file in the same directory carrying the target's
-    //     mode bits, then rename over the target. Temp cleaned on every path.
-    const dir = path.dirname(target);
+    // 11. Atomic write: temp file in the checked real folder carrying the
+    //     target's mode bits, then rename over the target. Temp cleaned on every path.
+    const dir = realParent;
+    const destination = path.join(realParent, path.basename(target));
     const tmp = path.join(dir, `${TMP_PREFIX}${randomUUID()}${TMP_SUFFIX}`);
     try {
       const outBytes = hasBom ? Buffer.concat([BOM, newBytes]) : newBytes;
       writeFileSync(tmp, outBytes);
       chmodSync(tmp, targetStat.mode & 0o7777);
-      renameSync(tmp, target);
+      renameSync(tmp, destination);
     } catch {
       try {
         unlinkSync(tmp);

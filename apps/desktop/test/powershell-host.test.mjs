@@ -146,3 +146,23 @@ test("runPowerShellScript returns null without SystemRoot, on an error, or when 
   assert.equal(await runPowerShellScript("x.ps1", { env: machine, exec, signal: aborted }), null);
   assert.equal(started, 1, "an aborted call starts nothing");
 });
+
+test("every PowerShell host script is copied into the build and writes UTF-8", async () => {
+  const { readdirSync, readFileSync, existsSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const { join: joinPath } = await import("node:path");
+  const app = fileURLToPath(new URL("..", import.meta.url));
+  const scripts = readdirSync(joinPath(app, "main")).filter((f) => f.endsWith(".ps1"));
+  assert.ok(scripts.length >= 4, "expected the host scripts in main/");
+  for (const script of scripts) {
+    assert.ok(
+      existsSync(joinPath(app, "dist", "main", script)),
+      `${script} is missing from dist/main`,
+    );
+    assert.match(
+      readFileSync(joinPath(app, "main", script), "utf8"),
+      /\[Console\]::OutputEncoding\s*=\s*\[System\.Text\.UTF8Encoding\]::new\(\$false\)/,
+      `${script} must set UTF-8 console output`,
+    );
+  }
+});

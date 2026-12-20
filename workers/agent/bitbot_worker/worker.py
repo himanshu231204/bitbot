@@ -187,8 +187,11 @@ def _edit_file(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
             problems.append("path must not be empty")
         elif len(path) > MAX_PATH:
             problems.append(f"path must be at most {MAX_PATH} characters")
-        elif _DRIVE_PREFIX.match(path) or path.startswith("\\\\") or path.startswith("/"):
+        elif _DRIVE_PREFIX.match(path) or path.startswith(("\\", "/")):
             problems.append("path must be relative, not a drive, UNC or rooted path")
+        elif ".." in path:
+            # Same rule as message.v0.schema.json: no ".." anywhere in the path.
+            problems.append("path must stay inside the shared folder (no '..')")
     if not isinstance(content, str):
         problems.append("content must be text")
     elif len(content) > MAX_CONTENT:

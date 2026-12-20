@@ -40,7 +40,10 @@ function read(p) {
 
 function waitFor(check, ms = 5000) {
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("timed out waiting for condition")), ms);
+    const t = setTimeout(() => {
+      clearInterval(iv);
+      reject(new Error("timed out waiting for condition"));
+    }, ms);
     const iv = setInterval(() => {
       if (check()) {
         clearTimeout(t);
@@ -432,6 +435,77 @@ test("a file swapped for a link while the confirmation is open is not written", 
     assert.equal(r.ok, false, "the swapped target must be refused");
     assert.equal(lstatSync(full).isSymbolicLink(), true, "the link was left in place");
     assert.equal(read(decoy).toString("utf8"), "SAME\n");
+  } finally {
+    cleanup();
+  }
+});
+
+test("a same-size rewrite with the time put back while the confirmation is open is not overwritten", async () => {
+  const { utimesSync } = await import("node:fs");
+  const { root, cleanup } = makeWorkspace();
+  try {
+    const full = write(root, "notes.txt", Buffer.from("same\n"));
+    utimesSync(full, 1_700_000_000, 1_700_000_000);
+    const { calls, confirm, release } = controllableConfirm();
+    const editor = new FileEditor({ workspaceRoot: () => root, confirm });
+    const pending = editor.editFile("notes.txt", "replacement\n", () => true);
+    await waitFor(() => calls.length === 1);
+    writeFileSync(full, "SAME\n");
+    utimesSync(full, 1_700_000_000, 1_700_000_000);
+    release(true);
+    const r = await pending;
+    assert.equal(r.ok, false, "the outside edit must not be overwritten");
+    assert.match(r.detail, /changed|underneath/);
+    assert.equal(read(full).toString("utf8"), "SAME\n");
+  } finally {
+    cleanup();
+  }
+});
+
+test("a folder swapped for a link to outside the workspace while the confirmation is open is not written", async () => {
+  const { renameSync } = await import("node:fs");
+  const { root, cleanup } = makeWorkspace();
+  const outside = mkdtempSync(join(tmpdir(), "bitbot-outside-"));
+  try {
+    const full = write(root, join("sub", "notes.txt"), Buffer.from("same\n"));
+    const { calls, confirm, release } = controllableConfirm();
+    const editor = new FileEditor({ workspaceRoot: () => root, confirm });
+    const pending = editor.editFile("sub/notes.txt", "replacement\n", () => true);
+    await waitFor(() => calls.length === 1);
+    // The same file (same inode, size and time) now sits outside, behind a folder link.
+    try {
+      linkSync(full, join(outside, "notes.txt"));
+      renameSync(join(root, "sub"), join(root, "moved"));
+      symlinkSync(outside, join(root, "sub"), "dir");
+    } catch (err) {
+      if (err.code === "EPERM" || err.code === "EACCES" || err.code === "EXDEV")
+        return release(true);
+      throw err;
+    }
+    release(true);
+    const r = await pending;
+    assert.equal(r.ok, false, "a write through the swapped folder must be refused");
+    assert.equal(read(join(outside, "notes.txt")).toString("utf8"), "same\n");
+  } finally {
+    cleanup();
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("a folder whose real name starts with two dots is still inside the workspace", async () => {
+  const { root, cleanup } = makeWorkspace();
+  try {
+    const full = write(root, join("..notes", "a.txt"), Buffer.from("old\n"));
+    try {
+      symlinkSync(join(root, "..notes"), join(root, "link"), "dir");
+    } catch (err) {
+      if (err.code === "EPERM" || err.code === "EACCES") return;
+      throw err;
+    }
+    const editor = new FileEditor({ workspaceRoot: () => root, confirm: async () => true });
+    const r = await editor.editFile("link/a.txt", "new\n", () => true);
+    assert.equal(r.ok, true, `expected the edit to go through, got: ${r.detail}`);
+    assert.equal(read(full).toString("utf8"), "new\n");
   } finally {
     cleanup();
   }
