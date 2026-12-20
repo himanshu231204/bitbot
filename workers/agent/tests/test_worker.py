@@ -129,6 +129,7 @@ class DesktopInputTests(unittest.TestCase):
             {"kind": "type_text", "text": "Namaste नमस्ते"},
             {"kind": "press_key", "key": "Shift+Tab"},
             {"kind": "scroll", "direction": "down", "pages": 2},
+            {"kind": "control", "ref": "e2", "state": "checked"},
         ):
             expected = {"based_on_frame_id": "f-2", "snapshot_id": "s-4", "input": value}
             self.assertEqual(build({"snapshot_id": "s-4", "input": value}, "f-2"), expected)
@@ -149,6 +150,9 @@ class DesktopInputTests(unittest.TestCase):
             {"kind": "press_key", "key": "Tab", "extra": 1},
             {"kind": "scroll", "direction": "down", "pages": True},
             {"kind": "scroll", "direction": "up", "pages": 1.5},
+            {"kind": "control", "ref": "e0", "state": "checked"},
+            {"kind": "control", "ref": "e1", "state": "unchecked", "extra": 1},
+            {"kind": "control", "ref": "e1", "state": "unselected"},
         ):
             with self.subTest(value=value), self.assertRaises(_BadArguments):
                 tool_args._desktop_input({"snapshot_id": "s", "input": value}, "f")

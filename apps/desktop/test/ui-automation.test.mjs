@@ -221,3 +221,21 @@ test("focused editor eligibility is public but focus identity is private and rev
     assert.equal(await reader.resolveInputTarget(next.id), null);
   }
 });
+
+test("semantic states are exposed only for supported control types; stale state is not resolved", async () => {
+  let data = window([
+    control("1.2", "Toggle", { type: "CheckBox", state: "unchecked" }),
+    control("1.3", "Menu", { type: "ComboBox", state: "collapsed" }),
+    control("1.4", "Fake", { type: "Button", state: "checked" }),
+    control("1.5", "Secret", { type: "Edit", state: "checked" }),
+  ]);
+  const reader = new UiaReader(async () => data);
+  const snapshot = await reader.capture();
+  assert.deepEqual(
+    snapshot.elements.map((e) => e.state),
+    ["unchecked", "collapsed", undefined],
+  );
+  data = window([control("1.2", "Toggle", { type: "CheckBox", state: "checked" })]);
+  assert.equal((await reader.resolveTarget(snapshot.id, "e1"))?.element.state, "checked");
+  assert.equal(await reader.resolveTarget(snapshot.id, "e1", undefined, true), null);
+});

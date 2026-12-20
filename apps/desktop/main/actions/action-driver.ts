@@ -6,7 +6,12 @@
  */
 import { execFile } from "node:child_process";
 import path from "node:path";
-import type { FocusedInputTarget, NativeTarget } from "./ui-automation";
+import {
+  canSetControlState,
+  type DesiredControlState,
+  type FocusedInputTarget,
+  type NativeTarget,
+} from "./ui-automation";
 import {
   validNativeInput,
   type ActionDriver,
@@ -45,6 +50,7 @@ export const windowsClickHost: ClickHost = (input, signal) => {
       { env, windowsHide: true, timeout: 5000, maxBuffer: 4096, signal, encoding: "utf8" },
       (error, stdout) => resolve(error || signal.aborted ? null : stdout),
     );
+    child.stdin?.on("error", () => {});
     child.stdin?.end(input);
   });
 };
@@ -92,13 +98,43 @@ export class PowerShellActionDriver implements ActionDriver {
     value: NativeInput,
     signal: AbortSignal,
   ): Promise<{ ok: boolean; blocked?: boolean }> {
-    if (signal.aborted || !validNativeInput(value)) return { ok: false };
+    if (signal.aborted || !validNativeInput(value) || value.kind === "control")
+      return { ok: false };
     try {
       const output = await this.inputHost(JSON.stringify({ ...target, input: value }), signal);
       const answer = output ? JSON.parse(output) : null;
       if (!signal.aborted && answer?.ok === false && answer?.blocked === true)
         return { ok: false, blocked: true };
       return { ok: !signal.aborted && answer?.ok === true };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  async control(
+    target: NativeTarget,
+    desired: DesiredControlState,
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; blocked?: boolean }> {
+    if (signal.aborted || !canSetControlState(target.element.state, desired))
+      return { ok: false, blocked: true };
+    try {
+      const output = await this.host(
+        JSON.stringify({
+          windowId: target.windowId,
+          processId: target.processId,
+          runtimeId: target.runtimeId,
+          name: target.element.name,
+          type: target.element.type,
+          move: CLICK_MOVE,
+          semantic: { before: target.element.state, desired },
+        }),
+        signal,
+      );
+      const answer = output ? JSON.parse(output) : null;
+      if (!signal.aborted && answer?.ok === false && answer?.blocked === true)
+        return { ok: false, blocked: true };
+      return { ok: !signal.aborted && answer?.ok === true && answer?.method === "semantic" };
     } catch {
       return { ok: false };
     }

@@ -445,6 +445,18 @@
                         "maximum": 3
                       }
                     }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "ref", "state"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": { "const": "control" },
+                      "ref": { "type": "string", "pattern": "^e[1-9][0-9]?(?![\\s\\S])" },
+                      "state": {
+                        "enum": ["checked", "unchecked", "selected", "expanded", "collapsed"]
+                      }
+                    }
                   }
                 ]
               }

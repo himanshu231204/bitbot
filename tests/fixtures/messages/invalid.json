@@ -79,6 +79,7 @@
   {"why": "desktop input float page", "message": {"protocol_version": 0, "type": "desktop_input", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "input": {"kind": "scroll", "direction": "up", "pages": 1.5}}}},
   {"why": "desktop input too many pages", "message": {"protocol_version": 0, "type": "desktop_input", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "input": {"kind": "scroll", "direction": "down", "pages": 4}}}},
   {"why": "missing input snapshot", "message": {"protocol_version": 0, "type": "desktop_input", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "input": {"kind": "press_key", "key": "Tab"}}}},
+  {"why": "invalid semantic ref", "message": {"protocol_version": 0, "type": "desktop_input", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "input": {"kind": "control", "ref": "e0", "state": "selected"}}}},
   {"why": "invalid browser proposal", "message": {"protocol_version": 0, "type": "browser_navigate", "task_id": "t-1", "payload": {"call_id": "c", "url": "file:///secret"}}},
   {"why": "invalid browser proposal", "message": {"protocol_version": 0, "type": "browser_navigate", "task_id": null, "payload": {"call_id": "c", "url": "https://example.com/"}}},
   {"why": "invalid browser proposal", "message": {"protocol_version": 0, "type": "browser_read_page", "task_id": "t-1", "payload": {"call_id": "c", "script": "x"}}},

@@ -870,3 +870,156 @@ test("a timing log failure on input does not leave native input stuck as busy", 
   assert.equal(result.outcome, "not_verified");
   assert.equal(sent.length, 1);
 });
+
+function semanticSetup({
+  change = true,
+  initial = "unchecked",
+  allow = () => true,
+  dispatch,
+  replacement,
+  verifyRead,
+} = {}) {
+  const control = { ...button("Option"), type: "CheckBox", state: initial };
+  const screen = { value: window([control]) };
+  const calls = [];
+  const actions = new ScreenActions({
+    reader: new UiaReader(async (sig) => {
+      if (calls.length && verifyRead) await verifyRead(sig);
+      return screen.value;
+    }),
+    driver: {
+      click: async () => ({ ok: false }),
+      control: async (target, state, sig) => {
+        calls.push({ target, state });
+        if (dispatch) await dispatch(sig);
+        if (change) screen.value = window([{ ...control, state, ...replacement }]);
+        return { ok: true };
+      },
+    },
+    enabled: () => true,
+    canClick: allow,
+    verifyTimeoutMs: 30,
+    verifyIntervalMs: 1,
+  });
+  return { actions, screen, calls, control };
+}
+const semantic = (id, state = "checked") =>
+  inputProposal(id, { kind: "control", ref: "e1", state });
+
+test("semantic input reads state, dispatches once, and independently verifies the same control", async () => {
+  const { actions, calls } = semanticSetup();
+  const read = await actions.read("task", signal());
+  assert.match(read.detail, /unchecked/);
+  assert.equal(
+    (await actions.input("task", semantic(read.snapshot_id), signal())).outcome,
+    "verified",
+  );
+  assert.equal(
+    (await actions.input("task", semantic(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].target.element.state, "unchecked");
+});
+
+test("semantic input refuses stale, unsupported, already satisfied and foreign state", async () => {
+  const { actions, calls, screen, control } = semanticSetup();
+  let read = await actions.read("task", signal());
+  assert.equal(
+    (await actions.input("other", semantic(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(
+    (await actions.input("task", semantic(read.snapshot_id, "expanded"), signal())).outcome,
+    "blocked",
+  );
+  read = await actions.read("task", signal());
+  screen.value = window([{ ...control, state: "checked" }]);
+  assert.equal(
+    (await actions.input("task", semantic(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  read = await actions.read("task", signal());
+  assert.equal(
+    (await actions.input("task", semantic(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("semantic host acceptance is not enough to verify an unchanged state", async () => {
+  const { actions, calls } = semanticSetup({ change: false });
+  const read = await actions.read("task", signal());
+  assert.equal(
+    (await actions.input("task", semantic(read.snapshot_id), signal())).outcome,
+    "not_verified",
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("semantic input refuses without consent and never claims success on an aborted request", async () => {
+  const denied = semanticSetup({ allow: () => false });
+  const read = await denied.actions.read("task", signal());
+  assert.equal(
+    (await denied.actions.input("task", semantic(read.snapshot_id), signal())).outcome,
+    "blocked",
+  );
+  assert.equal(denied.calls.length, 0);
+  const stopped = semanticSetup();
+  const current = await stopped.actions.read("task", signal());
+  const abort = new AbortController();
+  abort.abort();
+  assert.equal(
+    (await stopped.actions.input("task", semantic(current.snapshot_id), abort.signal)).outcome,
+    "cancelled",
+  );
+  assert.equal(stopped.calls.length, 0);
+});
+
+test("semantic verification refuses a same-name different-runtime control", async () => {
+  const { actions, calls } = semanticSetup({ replacement: { runtimeId: "77.2" } });
+  const read = await actions.read("task", signal());
+  assert.equal(
+    (await actions.input("task", semantic(read.snapshot_id), signal())).outcome,
+    "not_verified",
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("Stop during semantic dispatch cancels the result", async () => {
+  let started;
+  const entered = new Promise((resolve) => {
+    started = resolve;
+  });
+  const { actions } = semanticSetup({
+    dispatch: (sig) =>
+      new Promise((resolve) => {
+        started();
+        sig.addEventListener("abort", resolve, { once: true });
+      }),
+  });
+  const read = await actions.read("task", signal());
+  const pending = actions.input("task", semantic(read.snapshot_id), signal());
+  await entered;
+  actions.cancel();
+  assert.equal((await pending).outcome, "cancelled");
+});
+
+test("Stop during independent semantic verification cancels even when target matches", async () => {
+  let started;
+  const entered = new Promise((resolve) => {
+    started = resolve;
+  });
+  const { actions } = semanticSetup({
+    verifyRead: (sig) =>
+      new Promise((resolve) => {
+        started();
+        sig.addEventListener("abort", resolve, { once: true });
+      }),
+  });
+  const read = await actions.read("task", signal());
+  const pending = actions.input("task", semantic(read.snapshot_id), signal());
+  await entered;
+  actions.cancel();
+  assert.equal((await pending).outcome, "cancelled");
+});

@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+    . (Join-Path $PSScriptRoot "uia-control-state.ps1")
     # PowerShell does not load the client-side providers that describe Win32
     # and Windows Forms controls; without them a button reads as a Pane.
     # In Windows PowerShell 5.1 the first registration often throws and the
@@ -72,7 +73,14 @@ public static class BitBotForeground {
             $name = $name.Substring(0, [Math]::Min(120, $name.Length))
             $identity = $element.GetRuntimeId() -join '.'
             if ([string]::IsNullOrWhiteSpace($identity)) { continue }
-            $controls.Add(@{ runtimeId = $identity; name = $name; type = $type; sensitive = $false; bounds = $rect })
+            $entryControl = @{ runtimeId = $identity; name = $name; type = $type; sensitive = $false; bounds = $rect }
+            if ($current.ProcessId -eq $processId) {
+                try {
+                    $semanticState = Get-BitBotControlState $element $type
+                    if ($null -ne $semanticState) { $entryControl.state = $semanticState.state }
+                } catch { }
+            }
+            $controls.Add($entryControl)
         } catch { continue }
     }
     # Reject focus/window geometry changes while traversing instead of publishing mixed state.

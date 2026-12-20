@@ -5,8 +5,11 @@
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $ProgressPreference = 'SilentlyContinue'
+$semanticRequested = $false
+$attempted = $false
 try {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+    . (Join-Path $PSScriptRoot "uia-control-state.ps1")
     # PowerShell does not load the client-side providers that describe Win32
     # and Windows Forms controls; without them a button reads as a Pane.
     # In Windows PowerShell 5.1 the first registration often throws and the
@@ -51,6 +54,14 @@ public static class BitBotInput {
     # Node writes UTF-8; the console code page may not be, so read the raw stream.
     $stdin = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), (New-Object System.Text.UTF8Encoding($false)))
     $request = $stdin.ReadToEnd() | ConvertFrom-Json
+    $semanticRequested = $null -ne $request.PSObject.Properties['semantic']
+    if ($semanticRequested) {
+        $semantic = $request.semantic
+        if (@($request.PSObject.Properties).Count -ne 7 -or $null -eq $semantic -or
+            @($semantic.PSObject.Properties).Count -ne 2 -or $semantic.before -isnot [string] -or $semantic.desired -isnot [string]) { throw 'Invalid' }
+        $transition = "$($semantic.before):$($semantic.desired)"
+        if ($transition -cnotin @('checked:unchecked','unchecked:checked','unselected:selected','expanded:collapsed','collapsed:expanded')) { throw 'Invalid' }
+    }
     # The reader's normalisation, so the same control compares equal here.
     function Get-Label($value) {
         if ($null -eq $value) { return '' }
@@ -88,6 +99,11 @@ public static class BitBotInput {
         try {
             $sibling = $walker.GetNextSibling($entry.element)
             if ($null -ne $sibling) { $stack.Push(@{ element = $sibling; depth = $entry.depth }) }
+            if ($semanticRequested) {
+                $candidate = $entry.element.Current
+                $candidateType = $candidate.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+                if ($candidate.IsPassword -or $candidateType -cin @('Edit','Document')) { continue }
+            }
             if (($entry.element.GetRuntimeId() -join '.') -eq $request.runtimeId) { $found = $entry.element; break }
             if ($entry.depth -lt 12) {
                 $descendant = $walker.GetFirstChild($entry.element)
@@ -99,6 +115,35 @@ public static class BitBotInput {
     $current = $found.Current
     $type = $current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
     if ($current.IsPassword -or $current.IsOffscreen -or $type -ne $request.type -or (Get-Label $current.Name) -ne $request.name) { throw 'Target' }
+    # Semantic requests use only the fixed, state-aware UIA patterns. No cursor or raw input fallback.
+    if ($semanticRequested) {
+        if ($current.ProcessId -ne [uint32]$request.processId -or -not $current.IsEnabled) { throw 'Target' }
+        $state = Get-BitBotControlState $found $type
+        if ($null -eq $state -or $state.state -cne $semantic.before) { throw 'State' }
+        $now = $found.Current
+        if (-not (Test-Front) -or $now.ProcessId -ne [uint32]$request.processId -or
+            $now.IsPassword -or $now.IsOffscreen -or -not $now.IsEnabled -or
+            ($found.GetRuntimeId() -join '.') -cne $request.runtimeId -or
+            ($now.ControlType.ProgrammaticName -replace '^ControlType\.', '') -cne $request.type -or
+            (Get-Label $now.Name) -cne $request.name) { throw 'Target' }
+        $state = Get-BitBotControlState $found $type
+        if ($null -eq $state -or $state.state -cne $semantic.before -or -not (Test-Front)) { throw 'State' }
+        $attempted = $true
+        switch -CaseSensitive ($semantic.desired) {
+            # Toggle once only; UIA providers can cycle through Indeterminate.
+            'checked' { $state.pattern.Toggle() }
+            'unchecked' { $state.pattern.Toggle() }
+            'selected' {
+                if ($state.multiple) { $state.pattern.AddToSelection() }
+                else { $state.pattern.Select() }
+            }
+            'expanded' { $state.pattern.Expand() }
+            'collapsed' { $state.pattern.Collapse() }
+            default { throw 'Invalid' }
+        }
+        '{"ok":true,"method":"semantic"}'
+        return
+    }
     $rect = $current.BoundingRectangle
     if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { throw 'Target' }
     $endX = [int][Math]::Round($rect.X + $rect.Width / 2)
@@ -154,5 +199,6 @@ public static class BitBotInput {
         if ([BitBotInput]::Click()) { '{"ok":true,"method":"mouse"}' } else { throw 'Input' }
     }
 } catch {
-    '{"ok":false}'
+    if ($semanticRequested -and -not $attempted) { '{"ok":false,"blocked":true}' }
+    else { '{"ok":false}' }
 }

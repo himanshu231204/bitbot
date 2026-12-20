@@ -493,6 +493,21 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(task, 1), {"ok": False, "detail": "Dispatched, not verified."}
         )
 
+    async def test_semantic_control_correlates_result(self):
+        await self.session.start_turn(2, "check option")
+        value = {"kind": "control", "ref": "e2", "state": "checked"}
+        task = asyncio.create_task(
+            self.session.desktop_input(
+                "s-4", gemini_tools.DesktopInput(**value), tool_context("fc-control")
+            )
+        )
+        (event,) = await self.next_events(1)
+        self.assertEqual(
+            (event.name, event.args), ("desktop_input", {"snapshot_id": "s-4", "input": value})
+        )
+        await self.session.send_tool_result("fc-control", True, "State verified.")
+        self.assertEqual(await asyncio.wait_for(task, 1), {"ok": True, "detail": "State verified."})
+
     def test_desktop_input_model_does_not_coerce_or_discard_invalid_fields(self):
         for invalid in (
             {"kind": "scroll", "direction": "down", "pages": True},

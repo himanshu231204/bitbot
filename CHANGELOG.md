@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Add state-aware Windows accessibility controls for checkbox, selection and expand/collapse operations, with fresh target checks and independent verification.
 - Opt-in direct Playwright SDK browser tools for navigation, page reading, confirmed clicks and text fill, scrolling, and tabs in an isolated browser context (#40 preview).
 
 - Add an opt-in Windows native input pilot for focused Notepad text insertion, navigation keys and page scrolling with fresh focus checks and Stop cancellation.
