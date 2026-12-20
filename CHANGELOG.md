@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Split `GeminiLiveSession` without changing behaviour: frame and audio input moved from `gemini_live.py` to `gemini_media.py`, the tool calls to `gemini_desktop_tools.py` and event translation to `gemini_events.py`. `gemini_live.py` keeps the stream, turns and reconnects.
 - Split the worker's two largest modules without changing behaviour: tool argument checks moved from `worker.py` to `tool_args.py` and task recap notes to `task_notes.py`; the Gemini Live instructions moved from `gemini_live.py` to `gemini_prompt.py` and its tool argument models to `gemini_tools.py`.
 - Grouped Electron main modules by responsibility so contributors can find actions, capture, memory, overlay and worker-session code in dedicated folders.
 
