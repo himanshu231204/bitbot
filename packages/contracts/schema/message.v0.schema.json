@@ -531,7 +531,10 @@
               "interrupted_task_id": { "type": "string", "minLength": 1 }
             },
             "if": { "properties": { "reason": { "const": "barge_in" } } },
-            "then": { "properties": { "interrupted_task_id": true }, "required": ["interrupted_task_id"] },
+            "then": {
+              "properties": { "interrupted_task_id": true },
+              "required": ["interrupted_task_id"]
+            },
             "else": { "properties": { "interrupted_task_id": false } }
           }
         }
