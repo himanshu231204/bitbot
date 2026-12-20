@@ -27,7 +27,9 @@ class DesktopInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    kind: Literal["type_text", "press_key", "scroll"]
+    kind: Literal["type_text", "press_key", "scroll", "control"]
+    ref: str | None = None
+    state: Literal["checked", "unchecked", "selected", "expanded", "collapsed"] | None = None
     text: str | None = None
     key: Literal["Tab", "Shift+Tab", "Left", "Right", "Up", "Down", "Home", "End"] | None = None
     direction: Literal["up", "down"] | None = None

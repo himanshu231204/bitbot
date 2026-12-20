@@ -73,7 +73,7 @@ export function desktopClickPrompt(): ConfirmPrompt {
   return {
     message: "Let BitBot click and use limited native input for this session?",
     detail:
-      "BitBot can move your mouse and click controls while you share the screen, and type, use navigation keys and scroll in the supported focused Notepad editor. Its keyboard input cannot press Enter or use other keyboard shortcuts.",
+      "BitBot can move your mouse, click controls, and change supported checkbox, selection and expanded states while you share the screen. It can also type, use navigation keys and scroll in the supported focused Notepad editor. Its keyboard input cannot press Enter or use other keyboard shortcuts.",
     buttons: ["Keep input off", "Allow clicks and input"],
   };
 }

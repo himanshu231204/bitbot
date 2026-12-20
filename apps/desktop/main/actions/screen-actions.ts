@@ -4,7 +4,14 @@
  * driver and checks the result on a fresh read before reporting success.
  */
 import { setTimeout as delay } from "node:timers/promises";
-import type { FocusedInputTarget, NativeTarget, UiaBounds, UiaReader } from "./ui-automation";
+import {
+  canSetControlState,
+  type DesiredControlState,
+  type FocusedInputTarget,
+  type NativeTarget,
+  type UiaBounds,
+  type UiaReader,
+} from "./ui-automation";
 import type { TimingRecordInput } from "../timing-log";
 
 export const MAX_SNAPSHOT_AGE_MS = 10_000;
@@ -16,13 +23,16 @@ export const POINTER_MOVE_TOLERANCE_PX = 4;
 export type ClickOutcome = "verified" | "not_verified" | "blocked" | "cancelled" | "failed";
 export type DriverResult = { ok: true; method: "invoke" | "mouse" } | { ok: false };
 
+export type SemanticInput = { kind: "control"; ref: string; state: DesiredControlState };
+
 export type NativeInput =
   | { kind: "type_text"; text: string }
   | {
       kind: "press_key";
       key: "Tab" | "Shift+Tab" | "Left" | "Right" | "Up" | "Down" | "Home" | "End";
     }
-  | { kind: "scroll"; direction: "up" | "down"; pages: number };
+  | { kind: "scroll"; direction: "up" | "down"; pages: number }
+  | SemanticInput;
 
 export interface InputProposal {
   call_id: string;
@@ -36,6 +46,13 @@ export function validNativeInput(value: unknown): value is NativeInput {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const v = value as Record<string, unknown>;
   const count = Object.keys(v).length;
+  if (v.kind === "control")
+    return (
+      count === 3 &&
+      typeof v.ref === "string" &&
+      /^e[1-9][0-9]?(?![\s\S])/u.test(v.ref) &&
+      ["checked", "unchecked", "selected", "expanded", "collapsed"].includes(v.state as string)
+    );
   if (v.kind === "type_text")
     return (
       count === 2 &&
@@ -65,6 +82,11 @@ export function validNativeInput(value: unknown): value is NativeInput {
 export interface ActionDriver {
   /** Moves the real pointer to the target and clicks it. Must stop on abort. */
   click(target: NativeTarget, signal: AbortSignal): Promise<DriverResult>;
+  control?(
+    target: NativeTarget,
+    desired: DesiredControlState,
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; blocked?: boolean }>;
   input?(
     target: FocusedInputTarget,
     value: NativeInput,
@@ -200,9 +222,16 @@ export class ScreenActions {
     return run;
   }
 
-  private resolveTarget(snapshotId: string, ref: string, signal: AbortSignal) {
+  private resolveTarget(
+    snapshotId: string,
+    ref: string,
+    signal: AbortSignal,
+    requireState = false,
+  ) {
     const run = this.resolveQueue.then(() =>
-      signal.aborted ? null : this.options.reader.resolveTarget(snapshotId, ref, signal),
+      signal.aborted
+        ? null
+        : this.options.reader.resolveTarget(snapshotId, ref, signal, requireState),
     );
     this.resolveQueue = run.catch(() => null);
     return run;
@@ -338,7 +367,10 @@ export class ScreenActions {
     };
     this.mark("screen_observed", taskId);
     const detail = snapshot.elements
-      .map((e) => `${e.ref} ${e.type} ${JSON.stringify(e.name)}`)
+      .map(
+        (e) =>
+          `${e.ref} ${e.type} ${JSON.stringify(e.name)}${e.state ? ` [state: ${e.state}]` : ""}`,
+      )
       .join("\n");
     const hint = snapshot.inputAvailable
       ? "Supported focused editor available for desktop_input."
@@ -420,7 +452,13 @@ export class ScreenActions {
     };
     if (!this.options.enabled() || !this.options.canClick())
       return blocked("Native input is not allowed for this session.");
-    if (this.busy || !this.options.driver.input || !validNativeInput(proposal.input))
+    if (
+      this.busy ||
+      !validNativeInput(proposal.input) ||
+      (proposal.input.kind === "control"
+        ? !this.options.driver.control
+        : !this.options.driver.input)
+    )
       return blocked("Native input is busy, unavailable or unsupported.");
     const snapshot = this.latest;
     if (!snapshot || snapshot.id !== proposal.snapshot_id || snapshot.taskId !== taskId)
@@ -436,6 +474,63 @@ export class ScreenActions {
     try {
       // Inside try, so a timing log failure cannot leave input marked busy.
       this.mark("action_proposed", taskId);
+      const op = proposal.input;
+      if (op.kind === "control") {
+        const target = await this.resolveTarget(snapshot.id, op.ref, signal, true);
+        if (signal.aborted) return stopped;
+        if (
+          !target ||
+          !canSetControlState(target.element.state, op.state) ||
+          !this.options.enabled() ||
+          !this.options.canClick()
+        )
+          return blocked("The control changed, already matches, or does not support this state.");
+        if (this.readGeneration !== generation || this.latest !== null)
+          return blocked("A newer screen read replaced this one.");
+        const remaining =
+          (this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS) - (this.now() - snapshot.atMs);
+        if (remaining <= 0)
+          return blocked("That screen read expired. Read the screen again first.");
+        dispatchStarted = true;
+        const dispatchSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.ceil(remaining))]);
+        const result = await this.options.driver.control!(target, op.state, dispatchSignal);
+        if (signal.aborted || !this.options.enabled() || !this.options.canClick()) return stopped;
+        if (result.blocked)
+          return blocked("Windows refused the control operation before dispatch.");
+        if (!result.ok)
+          return {
+            ok: false,
+            outcome: "failed",
+            detail: "Control outcome unknown. Do not repeat automatically.",
+          };
+        this.mark("input_dispatched", taskId);
+        const deadline = this.now() + (this.options.verifyTimeoutMs ?? VERIFY_TIMEOUT_MS);
+        while (this.now() < deadline) {
+          if (signal.aborted || !this.options.enabled() || !this.options.canClick()) return stopped;
+          const readSignal = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(Math.max(1, Math.ceil(deadline - this.now()))),
+          ]);
+          const updated = await this.options.reader.locate(target, readSignal);
+          if (signal.aborted || !this.options.enabled() || !this.options.canClick()) return stopped;
+          if (updated?.element.state === op.state && this.now() <= deadline) {
+            this.mark("verified_action", taskId);
+            return {
+              ok: true,
+              outcome: "verified",
+              detail: `Control ${JSON.stringify(target.element.name)} is now ${op.state}.`,
+            };
+          }
+          if (!updated) break;
+          await this.sleep(this.options.verifyIntervalMs ?? VERIFY_INTERVAL_MS);
+        }
+        return {
+          ok: false,
+          outcome: "not_verified",
+          detail:
+            "Windows accepted the control operation; the state was not verified. Do not repeat automatically.",
+        };
+      }
       const target = await this.resolveInputTarget(snapshot.id, signal);
       if (signal.aborted) return stopped;
       if (!target || !this.options.enabled() || !this.options.canClick())
@@ -448,7 +543,7 @@ export class ScreenActions {
       if (remaining <= 0) return blocked("That screen read expired. Read the screen again first.");
       dispatchStarted = true;
       const dispatchSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.ceil(remaining))]);
-      const result = await this.options.driver.input(target, proposal.input, dispatchSignal);
+      const result = await this.options.driver.input!(target, op, dispatchSignal);
       if (signal.aborted) return stopped;
       if (result.blocked) return blocked("Windows refused input before dispatch.");
       if (result.ok) this.mark("input_dispatched", taskId);

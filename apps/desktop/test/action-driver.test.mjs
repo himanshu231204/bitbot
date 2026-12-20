@@ -176,3 +176,53 @@ test("bounded native input travels over stdin and rejects unknown host responses
     { ok: false },
   );
 });
+
+test("semantic state request uses resolved identity and a fixed host result", async () => {
+  const { host, calls } = hostReturning('{"ok":true,"method":"semantic"}');
+  const driver = new PowerShellActionDriver(host);
+  const checkbox = {
+    ...target,
+    element: { ...target.element, type: "CheckBox", state: "unchecked" },
+  };
+  assert.deepEqual(await driver.control(checkbox, "checked", live()), { ok: true });
+  assert.deepEqual(JSON.parse(calls[0].input).semantic, {
+    before: "unchecked",
+    desired: "checked",
+  });
+  assert.deepEqual(await driver.control(checkbox, "expanded", live()), {
+    ok: false,
+    blocked: true,
+  });
+  assert.equal(calls.length, 1);
+});
+
+test("semantic host has fixed pattern dispatch before pointer movement", () => {
+  const policy = readFileSync(
+    new URL("../main/actions/uia-control-state.ps1", import.meta.url),
+    "utf8",
+  );
+  assert.match(policy, /TogglePattern\]::Pattern/);
+  assert.match(policy, /SelectionItemPattern\]::Pattern/);
+  assert.match(policy, /ExpandCollapsePattern\]::Pattern/);
+  assert.ok(hostSource.indexOf("$state.pattern.Toggle()") < hostSource.indexOf("A gentle curve"));
+  assert.ok(existsSync(new URL("../dist/main/actions/uia-control-state.ps1", import.meta.url)));
+  assert.match(hostSource, /semantic/);
+});
+
+test("selection never replaces unrelated items in a multi-select container", () => {
+  const policy = readFileSync(
+    new URL("../main/actions/uia-control-state.ps1", import.meta.url),
+    "utf8",
+  );
+  assert.match(policy, /SelectionPattern\]::Pattern/);
+  assert.match(policy, /CanSelectMultiple/);
+  assert.match(hostSource, /AddToSelection\(\)/);
+});
+
+test("click host handles closed stdin during cancellation", () => {
+  const driver = readFileSync(new URL("../main/actions/action-driver.ts", import.meta.url), "utf8");
+  assert.match(
+    driver.slice(driver.indexOf("export const windowsClickHost"), driver.indexOf("function parse")),
+    /stdin\?\.on\("error"/,
+  );
+});

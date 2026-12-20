@@ -40,5 +40,6 @@
   { "protocol_version": 0, "type": "edit_file", "task_id": "t-1", "payload": { "call_id": "call-edit", "path": "sub/notes..txt", "content": "hi\n" } },
   {"protocol_version": 0, "type": "desktop_input", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "input": {"kind": "type_text", "text": "Namaste \u0928\u092e\u0938\u094d\u0924\u0947"}}},
   {"protocol_version": 0, "type": "desktop_input", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "input": {"kind": "press_key", "key": "Shift+Tab"}}},
-  {"protocol_version": 0, "type": "desktop_input", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "input": {"kind": "scroll", "direction": "down", "pages": 2}}}
+  {"protocol_version": 0, "type": "desktop_input", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "input": {"kind": "scroll", "direction": "down", "pages": 2}}},
+  {"protocol_version": 0, "type": "desktop_input", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "input": {"kind": "control", "ref": "e2", "state": "selected"}}}
 ]

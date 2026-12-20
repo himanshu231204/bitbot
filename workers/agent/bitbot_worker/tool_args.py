@@ -208,6 +208,14 @@ def _desktop_input(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]
             and type(pages) is int
             and 1 <= pages <= 3
         )
+    elif kind == "control":
+        ref = value.get("ref")
+        valid = (
+            set(value) == {"kind", "ref", "state"}
+            and isinstance(ref, str)
+            and re.fullmatch(r"e[1-9][0-9]?", ref) is not None
+            and value.get("state") in ("checked", "unchecked", "selected", "expanded", "collapsed")
+        )
     if not valid:
         raise _BadArguments("invalid_arguments", "Invalid or unsupported desktop input.")
     return {"based_on_frame_id": frame_id, "snapshot_id": snapshot_id, "input": value}

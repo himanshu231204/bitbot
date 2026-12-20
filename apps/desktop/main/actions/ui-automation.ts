@@ -30,10 +30,43 @@ export interface UiaBounds {
   width: number;
   height: number;
 }
+export type ControlState =
+  "checked" | "unchecked" | "selected" | "unselected" | "expanded" | "collapsed";
+export type DesiredControlState = Exclude<ControlState, "unselected">;
+
+export function controlState(type: string, value: unknown): ControlState | undefined {
+  if (["CheckBox"].includes(type) && (value === "checked" || value === "unchecked")) return value;
+  if (
+    ["ListItem", "RadioButton", "TabItem", "TreeItem"].includes(type) &&
+    (value === "selected" || value === "unselected")
+  )
+    return value;
+  if (
+    ["ComboBox", "TreeItem", "MenuItem"].includes(type) &&
+    (value === "expanded" || value === "collapsed")
+  )
+    return value;
+  return undefined;
+}
+
+export function canSetControlState(
+  before: ControlState | undefined,
+  desired: DesiredControlState,
+): boolean {
+  return (
+    (before === "checked" && desired === "unchecked") ||
+    (before === "unchecked" && desired === "checked") ||
+    (before === "unselected" && desired === "selected") ||
+    (before === "expanded" && desired === "collapsed") ||
+    (before === "collapsed" && desired === "expanded")
+  );
+}
+
 export interface UiaElement {
   ref: string;
   name: string;
   type: string;
+  state?: ControlState;
   bounds: UiaBounds;
 }
 /** A resolved element with the identity a native driver needs. Main only. */
@@ -63,6 +96,7 @@ interface Control {
   capped: boolean;
   name: string;
   type: string;
+  state?: ControlState;
   bounds: UiaBounds;
 }
 interface Observation {
@@ -150,6 +184,7 @@ function parse(input: unknown): Observation | null {
       capped: name.length >= MAX_LABEL,
       name: label.slice(0, MAX_LABEL),
       type,
+      state: controlState(type, c.state),
       bounds: rectangle,
     });
   }
@@ -229,7 +264,13 @@ export async function readWindowsUia(signal?: AbortSignal): Promise<unknown> {
 }
 
 function publicElement(c: Control, ref: string): UiaElement {
-  return { ref, name: c.name, type: c.type, bounds: { ...c.bounds } };
+  return {
+    ref,
+    name: c.name,
+    type: c.type,
+    ...(c.state ? { state: c.state } : {}),
+    bounds: { ...c.bounds },
+  };
 }
 
 /** A control of a fresh read with the native identity a driver or the pointer needs. */
@@ -329,6 +370,7 @@ export class UiaReader {
     snapshotId: string,
     ref: string,
     signal?: AbortSignal,
+    requireState = false,
   ): Promise<NativeTarget | null> {
     const snapshot = this.latest;
     const wanted = snapshot?.refs.get(ref);
@@ -352,7 +394,8 @@ export class UiaReader {
         !c.capped &&
         c.runtimeId === wanted.runtimeId &&
         c.type === wanted.type &&
-        c.name === wanted.name,
+        c.name === wanted.name &&
+        (!requireState || c.state === wanted.state),
     );
     if (!target) {
       this.invalidate();

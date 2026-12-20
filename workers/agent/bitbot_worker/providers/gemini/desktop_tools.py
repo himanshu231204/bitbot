@@ -90,9 +90,8 @@ class _DesktopToolsMixin:
     async def read_screen(self, tool_context) -> dict:
         """List the controls in the window in front of the user.
 
-        Returns ok, detail as JSON: {"elements": [{"ref", "name", "type",
-        "bounds"}...], "truncated": bool}, and the snapshot_id those refs
-        belong to.
+        Returns ok, a detail listing element refs, types, names and supported
+        semantic states (when available), and the snapshot_id those refs belong to.
         """
         return await self._ask_desktop("read_screen", {}, tool_context, READ_SCREEN_TIMEOUT_S)
 
@@ -135,13 +134,14 @@ class _DesktopToolsMixin:
         return await self._ask_desktop("click_element", args, tool_context)
 
     async def desktop_input(self, snapshot_id: str, input: DesktopInput, tool_context) -> dict:
-        """Request one input in the supported focused local editor from read_screen.
+        """Request one input or a semantic control state from read_screen.
 
         Args:
-          snapshot_id: The latest snapshot with an eligible focused editor.
+          snapshot_id: The latest snapshot containing the target or eligible focused editor.
           input: type_text (1–256 printable characters, no newline), press_key
-            (navigation only), or scroll (up/down, one to three pages).
-        A dispatched result is not verified; do not repeat it automatically.
+            (navigation only), scroll (up/down, one to three pages), or control
+            (ref and desired state: checked, unchecked, selected, expanded, collapsed).
+        Checkboxes toggle once and may reach an intermediate state. Control states are checked with a fresh read. Other input is not verified; never repeat an unverified operation automatically.
         """
         value = input.model_dump(exclude_none=True) if isinstance(input, DesktopInput) else input
         return await self._ask_desktop(
