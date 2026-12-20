@@ -132,7 +132,7 @@ stateDiagram-v2
 
 Summarize a timing log with `node scripts/timing-summary.mjs <path-to-timing.jsonl>`, which reports per-stage `n`, `p50`, and `p95` strictly within each monotonic clock domain (desktop vs worker), omits incomplete spans rather than treating them as `0 ms`, and compares local capture FPS vs provider send FPS alongside max queue depth and drop counts. No real Gemini Live latency figures have been measured yet; automated tests use synthetic inputs and offline fake/stub sessions only.
 
-The packaged app does not bundle the worker yet, so `npm run make` builds an app that can't start a session on another machine.
+Windows packages start `resources/bitbot-worker/bitbot-worker.exe` with that directory as the working directory. The bundled fake session reads `diagram-flow.json` beside the executable. The installed app ignores the development overrides `BITBOT_PYTHON`, `BITBOT_WORKER_DIR` and `BITBOT_FAKE_SCRIPT`. Both launch paths use the same bridge, media channel and shutdown protocol.
 
 - Main validates every line with `validateMessage`, drops lines that are not JSON or fail the schema, and drops message types only the desktop may send. It also checks every message it writes.
 - Main starts the worker with `python -m bitbot_worker --session gemini_live`. In tests and in development without a key, use the fake session, which needs a script: `python -m bitbot_worker --session fake --script ../../tests/fixtures/live/diagram-flow.json`, run from `workers/agent` like every worker command. Stdout is protocol only; stderr goes to the log.

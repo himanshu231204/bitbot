@@ -893,7 +893,12 @@ function createBridge(
       void bridge.shutdown();
     },
   });
-  const { command, args, cwd } = workerCommand(REPO_ROOT);
+  const { command, args, cwd } = workerCommand(
+    REPO_ROOT,
+    process.env,
+    process.platform,
+    app.isPackaged ? process.resourcesPath : undefined,
+  );
   // Main owns the gate: a proposal is checked against the active task, a fresh
   // read and consent before the real pointer moves.
   const screenActions: ScreenActions | null = DESKTOP_ACTIONS

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Build an unsigned Windows x64 installer with the Python worker, Gemini Live dependencies and offline demo bundled (#53).
+
 - Add an opt-in Windows visual desktop controller using RobotJS pointer positioning and guarded native Windows input/window/range APIs, with frame-bound targets and per-action approval.
 - Prevent delayed voice interruptions from cancelling a newer request or restarting work after Stop (#148).
 
