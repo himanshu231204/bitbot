@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
-const { CostMeter, parseSpendLimit, formatUsd } = require(join(app, "dist/main/session/cost-meter.js"));
+const { CostMeter, parseSpendLimit, formatUsd } = require(
+  join(app, "dist/main/session/cost-meter.js"),
+);
 const { PRICING } = require(join(app, "dist/shared/pricing.js"));
 
 // $3 per million input tokens and $12 per million output tokens: easy to check by hand.

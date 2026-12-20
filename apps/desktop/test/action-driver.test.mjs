@@ -129,10 +129,7 @@ test("both PowerShell hosts are unpacked from the app archive and copied to dist
 });
 
 // The host itself runs only on Windows; these pin the safety checks it must keep.
-const hostSource = readFileSync(
-  new URL("../main/actions/uia-click.ps1", import.meta.url),
-  "utf8",
-);
+const hostSource = readFileSync(new URL("../main/actions/uia-click.ps1", import.meta.url), "utf8");
 
 test("the host reads its request as UTF-8, not the console code page", () => {
   assert.match(hostSource, /OpenStandardInput\(\)/);

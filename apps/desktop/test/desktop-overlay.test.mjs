@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
-const { DesktopOverlay, DEFAULT_TTL_MS } = require(join(app, "dist/main/overlay/desktop-overlay.js"));
+const { DesktopOverlay, DEFAULT_TTL_MS } = require(
+  join(app, "dist/main/overlay/desktop-overlay.js"),
+);
 const { DesktopDrawing } = require(join(app, "dist/main/overlay/desktop-drawing.js"));
 const { MAX_PAINT_SHAPES } = require(join(app, "dist/main/overlay/drawing.js"));
 
