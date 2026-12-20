@@ -4,12 +4,14 @@
  * driver and checks the result on a fresh read before reporting success.
  */
 import { setTimeout as delay } from "node:timers/promises";
-import type { NativeTarget, UiaReader } from "./ui-automation";
+import type { NativeTarget, UiaBounds, UiaReader } from "./ui-automation";
 import type { TimingRecordInput } from "./timing-log";
 
 export const MAX_SNAPSHOT_AGE_MS = 10_000;
 export const VERIFY_TIMEOUT_MS = 2_000;
 export const VERIFY_INTERVAL_MS = 150;
+/** Moves smaller than this, in physical pixels, leave the pointer where it is. */
+export const POINTER_MOVE_TOLERANCE_PX = 4;
 
 export type ClickOutcome = "verified" | "not_verified" | "blocked" | "cancelled" | "failed";
 export type DriverResult = { ok: true; method: "invoke" | "mouse" } | { ok: false };
@@ -58,10 +60,7 @@ export interface ClickResult {
 }
 
 export interface ScreenActionsOptions {
-  reader: Pick<
-    UiaReader,
-    "capture" | "resolveTarget" | "targetUnchanged" | "namesIn" | "invalidate"
-  >;
+  reader: Pick<UiaReader, "capture" | "resolveTarget" | "locate" | "namesIn" | "invalidate">;
   driver: ActionDriver;
   /** Optional click-through pointer overlay for show_annotation. */
   pointer?: PointerTarget;
@@ -83,6 +82,16 @@ interface Snapshot {
   taskId: string;
   atMs: number;
   names: Set<string>;
+}
+
+function moved(a: UiaBounds, b: UiaBounds): boolean {
+  const t = POINTER_MOVE_TOLERANCE_PX;
+  return (
+    Math.abs(a.x - b.x) > t ||
+    Math.abs(a.y - b.y) > t ||
+    Math.abs(a.width - b.width) > t ||
+    Math.abs(a.height - b.height) > t
+  );
 }
 
 const blocked = (detail: string): ClickResult => ({ ok: false, outcome: "blocked", detail });
@@ -191,28 +200,44 @@ export class ScreenActions {
       paint.signal,
       AbortSignal.timeout(this.options.pointerTtlMs ?? 10_000),
     ]);
-    void this.watchPointer(target, paint, signal);
     let shown = false;
     try {
       const result = await pointer.show(target, proposal.label, signal);
-      shown = result.ok;
+      shown = result.ok && !signal.aborted;
+      // Watch only a painted pointer, so a repaint never races the first paint.
+      if (shown) void this.watchPointer(pointer, target, proposal.label, paint, signal);
       return result;
     } finally {
       if (!shown) paint.abort();
     }
   }
 
-  private async watchPointer(target: NativeTarget, paint: AbortController, signal: AbortSignal) {
+  /**
+   * Re-reads the window in front while the pointer shows. The pointer moves
+   * with its control when the window moves or resizes, and hides when the
+   * window or control is gone, another window comes to the front, sharing
+   * pauses, or a repaint fails.
+   */
+  private async watchPointer(
+    pointer: PointerTarget,
+    target: NativeTarget,
+    label: string,
+    paint: AbortController,
+    signal: AbortSignal,
+  ) {
+    let current = target;
     try {
       while (!signal.aborted) {
         await delay(this.options.pointerCheckIntervalMs ?? 750, undefined, { signal, ref: false });
-        if (
-          !this.options.enabled() ||
-          !(await this.options.reader.targetUnchanged(target, signal))
-        ) {
-          paint.abort();
-          return;
-        }
+        if (!this.options.enabled()) return paint.abort();
+        const found = await this.options.reader.locate(current, signal);
+        if (signal.aborted) return;
+        if (!found) return paint.abort();
+        if (!moved(current.element.bounds, found.element.bounds)) continue;
+        const result = await pointer.show(found, label, signal);
+        if (signal.aborted) return;
+        if (!result.ok) return paint.abort();
+        current = found;
       }
     } catch {
       paint.abort();
