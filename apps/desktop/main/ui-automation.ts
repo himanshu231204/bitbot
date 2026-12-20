@@ -308,6 +308,30 @@ export class UiaReader {
     };
   }
 
+  /** Recheck a painted target without replacing or consuming the model's snapshot. */
+  async targetUnchanged(target: NativeTarget, signal: AbortSignal): Promise<boolean> {
+    const observation = await this.read(signal);
+    if (
+      !observation ||
+      observation.windowId !== target.windowId ||
+      observation.processId !== target.processId
+    ) {
+      return false;
+    }
+    const { name, type, bounds } = target.element;
+    return observation.controls.some(
+      (control) =>
+        !control.capped &&
+        control.runtimeId === target.runtimeId &&
+        control.name === name &&
+        control.type === type &&
+        control.bounds.x === bounds.x &&
+        control.bounds.y === bounds.y &&
+        control.bounds.width === bounds.width &&
+        control.bounds.height === bounds.height,
+    );
+  }
+
   /**
    * Control names in the window in front, or null if it is not the given
    * window. Leaves the latest snapshot as it is; used to check a click's effect.

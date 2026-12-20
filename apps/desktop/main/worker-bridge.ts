@@ -97,7 +97,7 @@ export interface ScreenHooks {
     signal: AbortSignal,
   ): Promise<{ ok: boolean; detail: string }>;
   /** Forget every screen read, so no earlier proposal can run. */
-  cancel(options?: { keepPointer?: boolean }): void;
+  cancel(): void;
 }
 
 export interface MemoryContext {
@@ -675,7 +675,7 @@ export class WorkerBridge {
     }
     this.screenAbort?.controller.abort();
     this.screenAbort = null;
-    this.options.screen?.cancel(options.keepWrites ? { keepPointer: true } : undefined);
+    this.options.screen?.cancel();
   }
 
   private answerScreen(taskId: string, payload: Record<string, unknown>): void {
@@ -735,10 +735,10 @@ export class WorkerBridge {
   }
 
   private onPoint(taskId: string, p: Record<string, unknown>): void {
-    const point = this.options.screen?.point;
-    if (!point) return this.onScreenRequest(taskId, "show_annotation", p);
+    const screen = this.options.screen;
+    if (!screen?.point) return this.onScreenRequest(taskId, "show_annotation", p);
     const callId = p.call_id as string;
-    void point(taskId, p as unknown as PointProposal, this.screenSignal(taskId)).then(
+    void screen.point(taskId, p as unknown as PointProposal, this.screenSignal(taskId)).then(
       (r) => this.answerScreen(taskId, { call_id: callId, ok: r.ok, detail: r.detail }),
       () =>
         this.answerScreen(taskId, {

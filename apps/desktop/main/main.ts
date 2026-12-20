@@ -60,6 +60,7 @@ import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
 import {
   actionsPrompt,
   consentPrompt,
+  desktopClickPrompt,
   memoryEnablePrompt,
   memoryForgetPrompt,
   type Consent,
@@ -668,6 +669,7 @@ function createBridge(
   setScreenPausedFlag: (paused: boolean) => void,
   mic: MicSession,
   consent: () => Consent,
+  canClick: () => boolean,
   timingLog: TimingLog,
   memory: MemoryService,
   limitUsd: number | null,
@@ -860,9 +862,21 @@ function createBridge(
         driver: new PowerShellActionDriver(),
         pointer: desktopPointer(),
         enabled: () => consent().screen && shareTarget !== null && !isScreenPaused(),
+        canClick,
         timing: timingLog,
       })
     : null;
+  if (screenActions) {
+    const clearPointer = () => screenActions.clearPointer();
+    screen.on("display-added", clearPointer);
+    screen.on("display-removed", clearPointer);
+    screen.on("display-metrics-changed", clearPointer);
+    bar.once("closed", () => {
+      screen.removeListener("display-added", clearPointer);
+      screen.removeListener("display-removed", clearPointer);
+      screen.removeListener("display-metrics-changed", clearPointer);
+    });
+  }
   const bridge: WorkerBridge = new WorkerBridge({
     command,
     args,
@@ -952,6 +966,7 @@ function registerIpc(
   let consent: Consent = { screen: false, mic: false };
   // The actions grant (#31) lasts for one session and is never saved.
   let actionsConsent = false;
+  let clickConsent = false;
   let workspaceRoot: string | null = null;
   let screenPaused = false;
   const shareTarget = screenShareTarget();
@@ -1001,6 +1016,18 @@ function registerIpc(
   // Only the bar's own page may call these.
   const fromBar = (event: IpcMainInvokeEvent) =>
     !bar.isDestroyed() && event.sender === bar.webContents;
+
+  const confirm = async (prompt: { message: string; detail: string; buttons: string[] }) => {
+    const { response } = await dialog.showMessageBox(bar, {
+      type: "question",
+      message: prompt.message,
+      detail: prompt.detail,
+      buttons: prompt.buttons,
+      defaultId: 0,
+      cancelId: 0,
+    });
+    return response === 1 && !bar.isDestroyed();
+  };
 
   ipcMain.handle(CHANNELS.setBarView, (event, view: unknown) => {
     if (!fromBar(event) || !isBarView(view) || bar.isMaximized() || bar.isFullScreen()) return;
@@ -1075,6 +1102,7 @@ function registerIpc(
         },
         mic,
         () => consent,
+        () => clickConsent,
         timingLog,
         memory,
         limitUsd,
@@ -1101,6 +1129,9 @@ function registerIpc(
       if (!asked || bar.isDestroyed()) return;
       grant = asked;
     }
+    clickConsent =
+      DESKTOP_ACTIONS && answer.screen && grant.actionsConsent && (await confirm(desktopClickPrompt()));
+    if (bar.isDestroyed()) return;
     actionsConsent = grant.actionsConsent;
     workspaceRoot = grant.workspaceRoot;
     screenTools.resetLaunchCount();
@@ -1151,6 +1182,7 @@ function registerIpc(
   ipcMain.handle(CHANNELS.endSession, async (event) => {
     if (!fromBar(event)) return;
     actionsConsent = false;
+    clickConsent = false;
     workspaceRoot = null;
     await handle?.bridge.shutdown();
   });
@@ -1175,19 +1207,6 @@ function registerIpc(
   ipcMain.handle(CHANNELS.memoryStatus, (event): MemoryStatus =>
     fromBar(event) ? memory.status() : { enabled: false, count: 0 },
   );
-  // Main asks the user itself, so a compromised page cannot turn memory on or
-  // wipe it without a click in a native dialog.
-  const confirm = async (prompt: { message: string; detail: string; buttons: string[] }) => {
-    const { response } = await dialog.showMessageBox(bar, {
-      type: "question",
-      message: prompt.message,
-      detail: prompt.detail,
-      buttons: prompt.buttons,
-      defaultId: 0,
-      cancelId: 0,
-    });
-    return response === 1 && !bar.isDestroyed();
-  };
   ipcMain.handle(
     CHANNELS.setMemoryEnabled,
     async (event, enabled: unknown): Promise<MemoryStatus> => {

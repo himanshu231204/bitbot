@@ -1316,7 +1316,8 @@ function screenHooks({ hold = false, outcome = "verified" } = {}) {
           ? { ok: false, outcome: "cancelled", detail: "Stopped." }
           : { ok: outcome === "verified", outcome, detail: "Clicked." };
       },
-      point: async (taskId, payload, signal) => {
+      async point(taskId, payload, signal) {
+        assert.equal(typeof this.read, "function");
         calls.point.push({ taskId, payload });
         calls.signals.push(signal);
         return { ok: true, detail: 'Pointing at "File menu".' };
@@ -1406,7 +1407,7 @@ test("a task that completes stops its click in flight", async () => {
   await bridge.shutdown();
 });
 
-test("show_annotation forwards to screen.point and complete keeps the pointer", async () => {
+test("show_annotation calls the screen hook with its receiver and clears on completion", async () => {
   const { hooks, calls } = screenHooks();
   const { bridge, seen, until } = await started("point", { screen: hooks });
   const taskId = bridge.sendText("where is the file menu");
@@ -1422,7 +1423,7 @@ test("show_annotation forwards to screen.point and complete keeps the pointer", 
     ok: true,
     detail: 'Pointing at "File menu".',
   });
-  assert.deepEqual(calls.cancelArgs.at(-1), { keepPointer: true });
+  assert.equal(calls.cancelArgs.at(-1), undefined);
   await bridge.shutdown();
 });
 
