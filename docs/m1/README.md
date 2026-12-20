@@ -14,9 +14,11 @@ Read these before you pick an M1 issue:
 
 What exists today:
 
-- `workers/agent`: the Python worker with a fake session and the Gemini Live adapter.
-- `packages/contracts`: the v0 message and diagram schemas, with Ajv and Python validation.
-- `apps/desktop`: an Electron + TypeScript scaffold (#8). It opens the bar window with the security settings below and shows the app version. The buttons are disabled until the worker bridge (#9) lands.
+- `workers/agent`: the Python worker with `FakeLiveSession`, `GeminiLiveSession` (`providers/gemini/`), and `OllamaLiveSession` (CLI only).
+- `packages/contracts`: the v0 message (34 control message types), diagram and connector manifest schemas, with Ajv and Python validation.
+- `apps/desktop`: the Electron + TypeScript app with worker bridge, media client, desktop/mic capture, speech playback, compact/expanded bar (`renderer/src/bar/`), editable React Flow canvas, Windows desktop drawing, opt-in SQLite memory, DPAPI key storage, cost estimate, global Stop keys, and opt-in Windows/browser action previews.
+- `apps/desktop/overlay`: click-through desktop drawing overlays and the tag-free dark classic agent cursor for `show_annotation`.
+- `packages/integrations`: MCP plugin host with manifest checks, per-tool permissions and retries (not yet wired into the desktop app).
 - `assets/icons`: the BitBot icon set (#28).
 
 The rule that every M1 change keeps: **the worker proposes, Electron main decides.** Nothing a model says is applied without a check against the current task in Electron main.
