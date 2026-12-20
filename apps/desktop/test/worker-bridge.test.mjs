@@ -662,6 +662,30 @@ test("sendText refuses empty, too long and non-string input", async () => {
   await bridge.shutdown();
 });
 
+test("installed Windows sessions use only the bundled worker and fake script", () => {
+  const resources = join("Program Files", "BitBot", "resources");
+  const cwd = join(resources, "bitbot-worker");
+  const command = join(cwd, "bitbot-worker.exe");
+  const env = {
+    BITBOT_PYTHON: "missing",
+    BITBOT_WORKER_DIR: "missing",
+    BITBOT_FAKE_SCRIPT: "missing",
+  };
+  assert.deepEqual(workerCommand("/repo", env, "win32", resources), {
+    command,
+    cwd,
+    args: ["--session", "fake", "--script", join(cwd, "diagram-flow.json")],
+  });
+  assert.deepEqual(
+    workerCommand("/repo", { ...env, BITBOT_SESSION: "gemini_live" }, "win32", resources),
+    {
+      command,
+      cwd,
+      args: ["--session", "gemini_live"],
+    },
+  );
+});
+
 test("worker command: fake by default with the M1 script, gemini_live on request", () => {
   const fake = workerCommand("/repo", {}, "linux");
   assert.equal(fake.command, "python3");

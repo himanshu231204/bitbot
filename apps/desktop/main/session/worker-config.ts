@@ -6,8 +6,8 @@
  * BITBOT_PYTHON        Python executable (default: python on Windows, python3 elsewhere)
  * BITBOT_WORKER_DIR    folder that holds bitbot_worker (default: workers/agent in this checkout)
  *
- * The packaged app does not bundle the worker yet, so these defaults point
- * into the repository; packaging the worker is separate work.
+ * Installed Windows builds take the executable and demo from app resources.
+ * Only development builds use the Python and path overrides above.
  */
 
 import path from "node:path";
@@ -22,8 +22,15 @@ export function workerCommand(
   repoRoot: string,
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
+  resourcesPath?: string,
 ): WorkerCommand {
   const session = env.BITBOT_SESSION === "gemini_live" ? "gemini_live" : "fake";
+  if (platform === "win32" && resourcesPath) {
+    const cwd = path.join(resourcesPath, "bitbot-worker");
+    const args = ["--session", session];
+    if (session === "fake") args.push("--script", path.join(cwd, "diagram-flow.json"));
+    return { command: path.join(cwd, "bitbot-worker.exe"), cwd, args };
+  }
   const cwd = env.BITBOT_WORKER_DIR || path.join(repoRoot, "workers", "agent");
   const command = env.BITBOT_PYTHON || (platform === "win32" ? "python" : "python3");
   const args = ["-m", "bitbot_worker", "--session", session];

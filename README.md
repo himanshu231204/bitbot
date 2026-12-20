@@ -16,7 +16,7 @@
 
 BitBot is an open-source, voice-first assistant for Windows. You talk while you work, it sees your screen through Gemini Live, answers out loud, and points, draws or clicks for you. Electron main stays in charge: the model only proposes, and the desktop checks every proposal before anything happens.
 
-> **v0.4.0 developer preview.** It runs from source with Node.js and Python; there is no installer or signed build yet. The default fake session needs no API key and receives neither Gemini API-key environment variable. Gemini Live is opt-in (`BITBOT_SESSION=gemini_live`; the bar asks for your own Gemini API key and keeps it in Windows secure storage) and has not yet been checked end to end on Windows hardware. See the [changelog](CHANGELOG.md) for known limits.
+> **v0.4.0 developer preview.** The [Windows x64 installer build](apps/desktop/README.md#windows-x64-installer) bundles Electron and the Python worker. It is unsigned. Running from source requires Node.js and Python. The default fake session needs no API key and receives neither Gemini API-key environment variable. Gemini Live is opt-in (`BITBOT_SESSION=gemini_live`; the bar asks for your own Gemini API key and keeps it in Windows secure storage) and has not yet been checked end to end on Windows hardware. See the [changelog](CHANGELOG.md) for known limits.
 >
 > **Early development.** BitBot talks, draws diagrams and draws on the desktop today. Pointing, verified clicking, semantic UI controls, Notepad input, general visual desktop control, Playwright browser control, opening apps and editing files are opt-in previews with live Windows hardware checks still pending. [What BitBot can do today](#what-bitbot-can-do-today) has the details.
 
@@ -132,7 +132,7 @@ This is the state of `main` on 21 December 2026. "Tested in CI" means automated 
 | Open an allowlisted app (`open_app`) and edit a file in a folder you choose (`edit_file`) | Built; not run on Windows hardware | Actions consent at the start of a Gemini session, or `BITBOT_DESKTOP_ACTIONS=1` |
 | Connectors through MCP | Plugin host built in `packages/integrations`; not connected to the app, no Gmail or Buffer yet | Not available yet |
 | Offline session with Gemma through Ollama | Worker only; the desktop cannot pick it yet | `python -m bitbot_worker --session ollama` |
-| Windows installer | Not started | Run from source |
+| Windows installer | Unsigned x64 preview | [Build and verify](apps/desktop/README.md#windows-x64-installer) |
 
 The model only proposes. Electron main checks every action against the active task and a fresh read of the screen, and Stop cancels anything still waiting or running. A voice interruption identifies the reply it interrupted, so a delayed interruption cannot cancel a newer request.
 
@@ -169,7 +169,7 @@ You don't need Windows, an API key or a microphone to help. The contracts and th
 | M4: Live mode hardening | Consent, privacy pauses, cost limits and long sessions | Cost estimate and limit, memory and key storage built; privacy pauses and long sessions left |
 | M5: Connectors | Gmail and Buffer through a plugin host for MCP servers | Plugin host built; Gmail and Buffer left |
 | M6: Offline mode | A local fallback through Ollama, and benchmarks | Ollama session in the worker; desktop setting and benchmarks left |
-| M7: Windows installer | A signed installer with the worker bundled | Not started |
+| M7: Windows installer | A signed installer with the worker bundled | Bundling implemented, signing and clean-machine checks pending |
 
 Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 

@@ -34,11 +34,13 @@ function toneWav() {
 }
 
 const require = createRequire(import.meta.url);
-const electron = require("electron");
+const packaged = process.argv[2];
+const electron = packaged || require("electron");
 const app = fileURLToPath(new URL("../", import.meta.url));
-const args = [app];
+const args = packaged ? [] : [app];
 if (process.platform === "linux") args.push("--no-sandbox"); // CI containers lack the setuid sandbox helper
 const tmp = mkdtempSync(join(tmpdir(), "bitbot-smoke-"));
+if (packaged) args.push(`--user-data-dir=${tmp}`);
 const wav = join(tmp, "tone.wav");
 writeFileSync(wav, toneWav());
 args.push(
@@ -46,11 +48,24 @@ args.push(
   `--use-file-for-fake-audio-capture=${wav}`,
   "--disable-features=AudioServiceSandbox", // so the fake device can read the file
 );
+// Keep developer runtimes and module search paths out of the installed app.
+const env = { ...process.env };
+if (packaged) {
+  for (const key of Object.keys(env)) {
+    if (/^(path|pythonpath|pythonhome|node_path|virtual_env)$/i.test(key)) delete env[key];
+  }
+  env.Path = join(process.env.SystemRoot, "System32");
+  env.BITBOT_PYTHON = "missing-python.exe";
+  env.BITBOT_WORKER_DIR = join(tmp, "missing-worker");
+  env.BITBOT_FAKE_SCRIPT = join(tmp, "missing-script");
+}
 const run = spawnSync(electron, args, {
+  cwd: packaged ? tmp : app,
   env: {
-    ...process.env,
+    ...env,
+    ELECTRON_RUN_AS_NODE: undefined,
     BITBOT_SMOKE_TEST: "1",
-    BITBOT_SMOKE_WORKER: process.env.BITBOT_SMOKE_WORKER ?? "1",
+    BITBOT_SMOKE_WORKER: packaged ? "1" : (process.env.BITBOT_SMOKE_WORKER ?? "1"),
     BITBOT_SESSION: "fake",
     BITBOT_CAPTURE_FAKE_SCREEN: "0",
     BITBOT_SMOKE_MIC: "1",
@@ -59,7 +74,7 @@ const run = spawnSync(electron, args, {
   encoding: "utf8",
   timeout: 60_000,
 });
-rmSync(tmp, { recursive: true, force: true });
+rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
 const line = (run.stdout ?? "").split("\n").find((l) => l.startsWith("BITBOT_SMOKE "));
 if (run.status !== 0 || !line) {
   console.error(run.stdout, run.stderr, run.error ?? "");
@@ -75,6 +90,7 @@ if (shown.background !== "rgb(0, 0, 0)")
   problems.push(`stylesheet not applied (body background ${shown.background})`);
 for (const v of shown.cspViolations ?? []) problems.push(`CSP violation: ${v}`);
 const worker = shown.worker;
+if (packaged && !worker) problems.push("packaged worker did not run");
 if (worker) {
   if (worker.errors.length) problems.push(`worker errors: ${worker.errors.join(", ")}`);
   if (!worker.sent) problems.push("the request was not accepted");
@@ -126,7 +142,7 @@ console.log(`smoke ok: ${shown.about} / ${shown.status}${round}`);
 
 // Slice A: run the isolated synthetic paint harness on Windows only. The
 // normal app is intentionally not wired to pointer rendering yet.
-if (process.platform === "win32") {
+if (!packaged && process.platform === "win32") {
   const pointerFixture = fileURLToPath(new URL("./fixtures/pointer-smoke/", import.meta.url));
   const probe = spawnSync(electron, [pointerFixture], {
     env: { ...process.env, ELECTRON_ENABLE_LOGGING: "0" },

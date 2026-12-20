@@ -12,6 +12,24 @@ From the repository root, with Node 22.16 or newer (Electron Forge needs it):
 npm ci
 ```
 
+## Windows x64 installer
+
+Use Windows x64 with Node.js and x64 Python 3.11 or 3.12 on the build machine. From the repository root in PowerShell, after `npm ci`:
+
+```powershell
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r workers/agent/requirements-build.txt
+$env:BITBOT_PYTHON = (Resolve-Path .venv/Scripts/python.exe).Path
+npm run make -w @bitbot/desktop -- --arch=x64 --targets=@electron-forge/maker-squirrel
+node apps/desktop/test/smoke.mjs (Resolve-Path 'apps/desktop/out/BitBot-win32-x64/bitbot.exe').Path
+```
+
+Run `apps/desktop/out/make/squirrel.windows/x64/BitBot Setup.exe` to install the unsigned preview. Electron Forge packages a PyInstaller directory under `resources/bitbot-worker`. The installed app starts in fake mode with a bundled script. For Gemini Live, set `BITBOT_SESSION=gemini_live` before launching and enter your key in the app. Node.js and Python are build dependencies only.
+
+The packaged smoke test uses a temporary profile, synthetic audio and a system-only executable search path to exercise the bundled worker through startup, two tasks and shutdown. For a clean-machine check, copy only the installer to a Windows 11 x64 machine without Python or Node.js, install, start a session, request a diagram, end the session and verify the worker exits.
+
+Run **Release** manually in GitHub Actions for a build and smoke test. Publishing a versioned GitHub release also uploads the installer after version validation and tests. Signing and the full install/update/uninstall matrix are tracked in #54 and #55.
+
 ## Scripts
 
 Run from the repository root with `-w @bitbot/desktop`, or from this folder without it.
@@ -29,7 +47,7 @@ Run from the repository root with `-w @bitbot/desktop`, or from this folder with
 
 Set `BITBOT_SMOKE_SCREENSHOT=<path.png>` with `npm run smoke` to save a picture of the bar.
 
-The app starts the worker from `workers/agent` in this checkout, so install its test requirements first (`python -m pip install -r workers/agent/requirements-dev.txt`). **Start session** uses the fake session and the M1 script by default; [docs/m1/architecture.md](../../docs/m1/architecture.md#worker-lifecycle) lists the settings.
+In development the app starts the worker from `workers/agent` in this checkout, so install its test requirements first (`python -m pip install -r workers/agent/requirements-dev.txt`). **Start session** uses the fake session and the M1 script by default; [docs/m1/architecture.md](../../docs/m1/architecture.md#worker-lifecycle) lists the settings.
 
 ## Layout
 
