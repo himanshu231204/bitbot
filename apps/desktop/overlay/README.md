@@ -4,7 +4,7 @@ Transparent, click-through Windows overlay for pointers, arrows, boxes, labels a
 
 ## Implementation status
 
-The overlay foundation is implemented; live integration and acceptance remain planned in [#30](https://github.com/himanshu231204/bitbot/issues/30). The first end-to-end guidance check uses the VS Code Terminal menu in [#34](https://github.com/himanshu231204/bitbot/issues/34), with stale-frame rejection tracked in [#33](https://github.com/himanshu231204/bitbot/issues/33). [#78](https://github.com/himanshu231204/bitbot/issues/78) tracks the separate native click acceptance test, including post-click verification and Stop.
+Desktop drawing (`draw_diagram`, `draw_on_screen`) is enabled by default on Windows. The pointer overlay and tag-free dark classic agent cursor are wired to `show_annotation` behind `BITBOT_DESKTOP_ACTIONS=1`. Physical Windows acceptance checks remain tracked in [#30](https://github.com/himanshu231204/bitbot/issues/30), [#34](https://github.com/himanshu231204/bitbot/issues/34) and [#70](https://github.com/himanshu231204/bitbot/issues/70). [#78](https://github.com/himanshu231204/bitbot/issues/78) tracks the separate native click acceptance test, including post-click verification and Stop.
 
 ## Pointer engine foundation (PR #104, Slice A)
 
@@ -35,4 +35,4 @@ BitBot draws on the real desktop with this folder's render-only page. It is a sm
 - **Clearing.** Stop, session end or failure, a monitor change, the `clear_annotations` tool, a new `replace` drawing, a 90-second time limit and the `Ctrl+Alt+Shift+C` hotkey, which is registered only while something is drawn.
 - **Turn it off.** Set `BITBOT_DESKTOP_DRAW=0`; diagrams then stay in the bar's canvas. It is on by default on Windows, and `BITBOT_DESKTOP_DRAW=1` enables it on other systems for development.
 - **Diagrams are not editable by default on Windows.** A diagram drawn on the desktop is a picture: the bar's canvas, where boxes can be dragged and relabelled, opens only when desktop drawing is off or fails. The desktop end-to-end tests run with `BITBOT_DESKTOP_DRAW=0` so they keep covering the canvas.
-- **Not done.** Anchoring a drawing to a UI Automation element (that is `show_annotation`, planned in #30/#31); dragging or editing nodes on the overlay (click-through means editing stays in the bar canvas); a settings toggle in the bar. Windows hardware checks for 150% scale, a second monitor, hot unplug and capture exclusion are still to be run.
+- **Not done.** Dragging or editing nodes on the overlay (click-through means editing stays in the bar canvas); a settings toggle in the bar. Windows hardware checks for 150% scale, a second monitor, hot unplug and capture exclusion are still to be run. Anchoring a pointer marker to a UI Automation element (`show_annotation`) runs through the separate pointer overlay behind `BITBOT_DESKTOP_ACTIONS=1`.

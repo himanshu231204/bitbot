@@ -6,47 +6,107 @@ This guide explains how BitBot's code fits together and how to work on it day to
 
 | Part | Status |
 | --- | --- |
-| Shared contracts (`packages/contracts`) | v0 message, diagram and connector manifest schemas, plus a JavaScript validator |
-| Python worker (`workers/agent`) | Working: task bookkeeping, fake Live session, Gemini Live adapter through ADK, loopback media channel |
-| Electron desktop app (`apps/desktop`) | Bar, transcript, Stop, typed requests, screen and mic capture, speech playback, the editable diagram canvas, desktop drawing on Windows, memory, the cost estimate and API key setup. Opt-in desktop actions (`read_screen`, `click_element`, `open_app`, `edit_file`) are dispatched only by main. See [docs/m1](docs/m1/README.md) and [apps/desktop/main](apps/desktop/main/README.md) |
-| Overlay (`apps/desktop/overlay`) | Desktop drawing is live. The pointer overlay and agent cursor point at controls from `show_annotation`, behind `BITBOT_DESKTOP_ACTIONS=1` |
+| Shared contracts (`packages/contracts`) | v0 schemas for 34 control message types, diagrams and connector manifests, plus a JavaScript validator |
+| Python worker (`workers/agent`) | Working: task bookkeeping, `FakeLiveSession`, `GeminiLiveSession` (`providers/gemini/` via ADK), `OllamaLiveSession` (CLI only), loopback media channel |
+| Electron desktop app (`apps/desktop`) | Compact/expanded bar (`renderer/src/bar/`), transcript, Stop (`Ctrl+Alt+Shift+X` and Windows double-Escape), typed requests, screen and mic capture, speech playback, editable diagram canvas, desktop drawing on Windows, opt-in SQLite memory, cost estimate and DPAPI API key storage. Opt-in actions (`read_screen`, `show_annotation`, `click_element`, `desktop_input`, `desktop_action`, `browser_*`, `open_app`, `edit_file`) are gated and dispatched only by main. See [docs/m1](docs/m1/README.md) and [apps/desktop/main](apps/desktop/main/README.md) |
+| Overlay (`apps/desktop/overlay`) | Desktop drawing (`draw_diagram`, `draw_on_screen`) is on by default on Windows. Pointer overlay with a tag-free dark classic arrow cursor handles `show_annotation` behind `BITBOT_DESKTOP_ACTIONS=1` |
 | Integrations (`packages/integrations`) | MCP plugin host with manifest checks, per-tool permissions and retries. Not yet connected to the app; no Gmail or Buffer connector |
 | Local Gemma via Ollama | Worker session (`--session ollama`); the desktop cannot select it yet |
 
 ## How the pieces fit
 
 ```mermaid
-flowchart LR
-    subgraph Desktop["Electron app"]
-        Main["main: authorization, Stop, dispatch"]
-        Renderer["renderer: voice bar, canvas"]
-        Main <--> Renderer
+flowchart TB
+    User(["User<br/>voice · typing · screen · Stop keys"])
+
+    subgraph Desktop["Electron Desktop App (apps/desktop)"]
+        direction TB
+        subgraph Renderer["Sandboxed Renderer (renderer/src)"]
+            Bar["bar/ — compact/expanded bar,<br/>transcript, key & memory controls"]
+            Canvas["canvas/ — React Flow<br/>diagram editor"]
+            MicPlay["mic/ (16 kHz) &<br/>speech/ (24 kHz)"]
+        end
+
+        subgraph Main["Electron Main — trusted controller (main/)"]
+            Bridge["session/worker-bridge.ts<br/>task IDs, Stop, proposal checks"]
+            Media["session/media-client.ts<br/>token-protected loopback TCP"]
+            Capture["capture/<br/>desktop (≤1 fps) & mic"]
+            KeyCost["session/<br/>key-store.ts · cost-meter.ts"]
+            Mem["memory/<br/>SQLite FTS5 + sqlite-vec"]
+            Act["actions/<br/>consent, UIA, clicks, apps, files,<br/>desktop-control, browser-tools, stop-keys"]
+            Ovl["overlay/<br/>desktop-drawing · pointer-overlay"]
+        end
+
+        OvlWin["Click-through overlay windows<br/>overlay/ (drawing & dark arrow cursor)"]
+        Playwright["Isolated Chromium<br/>Playwright Core"]
+        WinNative["Windows UIA, RobotJS &<br/>PowerShell hosts (*.ps1)"]
     end
-    Main -- "NDJSON control messages on stdin/stdout" --> Worker["Python worker"]
-    Main -- "frames and audio on a 127.0.0.1 socket" --> Worker
-    Worker --> Session{"LiveSession"}
-    Session --> Fake["FakeLiveSession (tests, offline)"]
-    Session --> Gemini["GeminiLiveSession (ADK run_live)"]
-    Contracts["packages/contracts schemas"] -. "validate both sides" .- Main
-    Contracts -. .- Worker
+
+    subgraph Worker["Python Worker (workers/agent/bitbot_worker)"]
+        direction TB
+        Core["worker.py · tool_args.py · task_notes.py<br/>protocol.py · media.py"]
+        LiveIF{"LiveSession (live.py)"}
+        Gemini["providers/gemini/<br/>ADK run_live"]
+        Fake["fake_live.py<br/>scripted offline"]
+        Ollama["ollama_live.py<br/>CLI fallback"]
+    end
+
+    Contracts["packages/contracts<br/>v0 JSON Schemas"]
+    MCP["packages/integrations<br/>MCP ConnectorHost (not wired)"]
+    Google[("Google Gemini Live<br/>& embeddings")]
+    LocalOllama[("Local Ollama<br/>127.0.0.1")]
+
+    User <--> Bar
+    User <--> MicPlay
+    User -- "global Stop / Esc×2" --> Act
+    Bar <-->|"preload IPC"| Bridge
+    MicPlay <-->|"preload IPC"| Bridge
+    Bridge --> Canvas
+
+    Bridge <-->|"NDJSON stdin/stdout"| Core
+    Capture --> Media
+    Media <-->|"127.0.0.1 TCP socket"| Core
+
+    Core --> LiveIF
+    LiveIF --> Gemini
+    LiveIF --> Fake
+    LiveIF --> Ollama
+    Gemini <--> Google
+    Ollama <--> LocalOllama
+
+    Bridge --> Act
+    Bridge --> Ovl
+    Bridge --> Mem
+    Bridge --> KeyCost
+    Ovl --> OvlWin
+    Act --> WinNative
+    Act --> Playwright
+    Mem -. "opt-in embeddings" .-> Google
+
+    Contracts -. "validate both sides" .- Bridge
+    Contracts -. "validate both sides" .- Core
+    MCP -. "planned" .- Act
 ```
 
-- **Control channel.** Electron main starts the worker as a child process and exchanges one JSON message per line on stdin and stdout. Every message follows [`message.v0.schema.json`](packages/contracts/schema/message.v0.schema.json). Stdout is reserved for protocol messages; the worker writes diagnostics to stderr.
-- **Media channel.** Screen frames and audio are too big for JSON, so the worker listens on a random port on `127.0.0.1` and announces the port and a one-time token in its `ready` message. See [`media.py`](workers/agent/bitbot_worker/media.py) for the record format. Media stays in memory.
-- **Sessions.** The worker drives a `LiveSession` ([`live.py`](workers/agent/bitbot_worker/live.py)). `FakeLiveSession` plays a scripted JSON file, and `GeminiLiveSession` talks to Gemini Live through ADK.
-- **Who decides.** The model only proposes. A `draw_diagram` tool call becomes a `diagram_proposal`; Electron main checks it and answers with `tool_result`. Stop, a newer request or completion makes the worker drop late events from the old task.
+- **Control channel.** Electron main starts the worker as a child process and exchanges one JSON message per line on stdin and stdout. Every message follows [`message.v0.schema.json`](packages/contracts/schema/message.v0.schema.json) (34 message types). Stdout is reserved for protocol messages; the worker writes diagnostics to stderr.
+- **Media channel.** Screen frames and audio are too big for JSON, so the worker listens on a random port on `127.0.0.1` and announces the port and a one-time token in its `ready` message. See [`media.py`](workers/agent/bitbot_worker/media.py) and [docs/m1/media-channel.md](docs/m1/media-channel.md) for the record format. Media stays in memory.
+- **Sessions.** The worker drives a `LiveSession` ([`live.py`](workers/agent/bitbot_worker/live.py)): `FakeLiveSession` plays a scripted JSON file, `GeminiLiveSession` (`providers/gemini/`) talks to Gemini Live through ADK, and `OllamaLiveSession` talks to a loopback Ollama server when invoked from the CLI.
+- **Who decides.** The model only proposes. Every tool call (`draw_diagram`, `draw_on_screen`, `read_screen`, `show_annotation`, `clear_annotations`, `click_element`, `desktop_input`, `desktop_action`, `browser_*`, `open_app`, `edit_file`, `recall_memory`) becomes a message that Electron main checks against the active task, consent and target before replying with `tool_result`. Stop, a newer request or completion drops late events from the old task on both sides. A delayed voice `barge_in` names `interrupted_task_id` so it cannot cancel a newer request.
 
 ## Repository layout
 
+See [docs/repository-layout.md](docs/repository-layout.md) for the full tree and where new code goes.
+
 | Path | Contents |
 | --- | --- |
-| `apps/desktop/{main,preload,renderer,overlay}` | Electron app. Each folder's README says what belongs there |
+| `apps/desktop/main/{actions,capture,memory,overlay,session}` | Electron main process grouped by responsibility. See [apps/desktop/main/README.md](apps/desktop/main/README.md) |
+| `apps/desktop/{preload,renderer,overlay,shared}` | Preload bridge, React bar (`bar/`) and canvas (`canvas/`), click-through overlays and shared IPC/constants |
 | `packages/contracts/schema` | JSON Schemas (draft 2020-12) |
-| `packages/contracts/src/index.mjs` | `validateMessage` and `diagramProblems` for Node |
-| `workers/agent/bitbot_worker` | Worker source. See [workers/agent/README.md](workers/agent/README.md) for each module |
+| `packages/contracts/src/index.mjs` | `validateMessage`, `validateManifest` and `diagramProblems` for Node |
+| `packages/integrations/src` | MCP connector host and stdio/HTTP transports (not yet wired into the desktop app) |
+| `workers/agent/bitbot_worker` | Worker source, including `providers/gemini/`. See [workers/agent/README.md](workers/agent/README.md) for each module |
 | `workers/agent/tests` | Worker unit and process tests |
-| `tests/contracts` | Node and Python checks of the same schemas and fixtures |
-| `tests/repo` | Repo checks: versions in step, changelog entry, quickstart input valid |
+| `tests/contracts`, `tests/integrations`, `tests/repo` | Root checks run by `npm test`, plus Python contract tests |
 | `tests/fixtures` | Synthetic fixtures shared by both languages |
 | `docs/skydive-parity.md` | Architecture and build plan |
 
@@ -64,9 +124,21 @@ Windows 11 is the target platform. For a step-by-step walkthrough from a clean m
 
 | Variable | Used by | Needed for |
 | --- | --- | --- |
-| `GOOGLE_API_KEY` or `GEMINI_API_KEY` | `GeminiLiveSession` | `--session gemini_live` only |
+| `GOOGLE_API_KEY` or `GEMINI_API_KEY` | `GeminiLiveSession` (fallback if no key is saved in OS storage) | `--session gemini_live` only |
+| `BITBOT_SESSION` | `apps/desktop/main/session/worker-config.ts` | `fake` (default) or `gemini_live` |
+| `BITBOT_LIVE_MODEL` | `apps/desktop/main` / worker | Optional Gemini Live model override |
+| `BITBOT_FAKE_SCRIPT` | `worker-config.ts` | Script path for `--session fake` (default: `tests/fixtures/live/diagram-flow.json`) |
+| `BITBOT_PYTHON` | `worker-config.ts` | Python executable override (`python` on Windows, `python3` elsewhere) |
+| `BITBOT_WORKER_DIR` | `worker-config.ts` | Folder containing `bitbot_worker` (default: `workers/agent`) |
+| `BITBOT_DESKTOP_DRAW` | `apps/desktop/main/overlay` | Desktop drawing overlay (`1` by default on Windows; set `0` to use the canvas instead) |
+| `BITBOT_DESKTOP_ACTIONS` | `apps/desktop/main/actions` | `1` enables Windows UIA `read_screen`, `show_annotation`, `click_element`, `desktop_input`, `open_app` and `edit_file` |
+| `BITBOT_GENERAL_DESKTOP` | `apps/desktop/main/actions/desktop-control.ts` | `1` (with `BITBOT_DESKTOP_ACTIONS=1`) enables visual `desktop_action` preview via RobotJS + native Windows host |
+| `BITBOT_BROWSER_TOOLS` | `apps/desktop/main/actions/browser-tools.ts` | `1` enables direct Playwright Core browser tools in an isolated Chromium context |
+| `BITBOT_SESSION_LIMIT_USD` | `apps/desktop/main/session/cost-meter.ts` | Optional estimate-based spend limit for Gemini Live (not a provider billing cap) |
+| `BITBOT_TIMING_LOG` | `apps/desktop/main/timing-log.ts` | Optional path to write opt-in monotonic NDJSON timing logs |
+| `BITBOT_TIMING_NETWORK` | `apps/desktop/main/timing-log.ts` | Optional network label (e.g. `wifi`, `ethernet`) for timing logs |
 
-Nothing else reads environment variables today. Tests and the fake session need no keys.
+Tests and the fake session need no API keys, and the fake worker never receives `GOOGLE_API_KEY` or `GEMINI_API_KEY`.
 
 [`.env.example`](.env.example) lists the variables. Copy it to `.env` (which git ignores) and fill in your key. The worker does **not** load `.env` by itself, so load it into your shell before running:
 

@@ -9,14 +9,14 @@ bitbot/
 ├── apps/
 │   └── desktop/                       # Electron app (npm workspace @bitbot/desktop)
 │       ├── main/                      # Electron main: main.ts wires the services together
-│       │   ├── actions/               # Windows UI Automation, clicks, app launch, Stop keys, PowerShell scripts
+│       │   ├── actions/               # UIA, clicks, input, desktop-control, browser-tools, apps, files, Stop keys, *.ps1
 │       │   ├── capture/               # Screen and microphone capture
 │       │   ├── memory/                # Local SQLite store and embeddings
 │       │   ├── overlay/               # Desktop drawing and pointer windows
 │       │   └── session/               # Worker bridge, media client, API key store, cost meter
 │       ├── preload/                   # contextBridge APIs for the bar and overlay windows
 │       ├── renderer/src/              # Bar UI (React, Vite, Tailwind)
-│       │   ├── bar/                   # The bar: state, controls, forms and keyboard shortcuts
+│       │   ├── bar/                   # Compact/expanded bar UI, transcript, key & memory controls, shortcuts
 │       │   ├── canvas/                # Editable diagrams
 │       │   ├── mic/                   # Mic capture worklet
 │       │   ├── speech/                # Speech playback worklet

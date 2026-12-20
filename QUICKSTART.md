@@ -1,6 +1,6 @@
 # Quickstart
 
-Get BitBot's code running and tested in about five minutes. This covers what exists today: the shared message contracts and the Python worker. The Electron desktop app is only a scaffold: `npm start -w @bitbot/desktop` opens the bar, but its buttons do nothing yet.
+Get BitBot's code running and tested in about five minutes. `npm start -w @bitbot/desktop` opens the compact floating BitBot bar connected to the default offline fake session (no API key needed), with typed requests, transcript, Stop, speech playback, diagram canvas and desktop drawing on Windows. Gemini Live and desktop/browser actions are opt-in previews.
 
 On Windows 11 and want it from a clean machine to a Gemini Live session? Follow the [Windows 11 setup guide](docs/windows-setup.md).
 
@@ -11,7 +11,7 @@ For the full picture (how the pieces fit, Windows notes, API keys, debugging), s
 | Tool | Version | Why |
 | --- | --- | --- |
 | Git | any recent | clone the repo |
-| Node.js | 22 or newer (CI uses 22) | contracts and their tests |
+| Node.js | 22.16 or newer (CI uses 22) | workspace, Electron Forge and tests |
 | npm | comes with Node (10.x with Node 22) | installs the workspace |
 | Python | 3.11 or newer (CI uses 3.12) | the worker |
 

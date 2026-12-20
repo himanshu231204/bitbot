@@ -122,6 +122,9 @@ A signed installer anyone can run without setting up Python or Node. Releases be
 - Drawing on the desktop: diagrams and the model's marks in click-through overlay windows on Windows
 - Guide pointer overlay and the BitBot agent cursor, connected to `show_annotation` behind `BITBOT_DESKTOP_ACTIONS=1` ([#30](https://github.com/himanshu231204/bitbot/issues/30))
 - First verified click through the real mouse, behind `BITBOT_DESKTOP_ACTIONS=1` ([#78](https://github.com/himanshu231204/bitbot/issues/78)), and the `open_app` and `edit_file` actions behind actions consent ([#31](https://github.com/himanshu231204/bitbot/issues/31))
+- Global Stop shortcut (`Ctrl+Alt+Shift+X`) and Windows double-Escape watch ([#98](https://github.com/himanshu231204/bitbot/issues/98)), plus compact floating bar ([#81](https://github.com/himanshu231204/bitbot/issues/81)) and tag-free dark classic agent cursor
+- Semantic Windows UIA controls and bounded Notepad input pilot (`desktop_input`), visual desktop control preview (`desktop_action` with RobotJS + native Windows host), and direct Playwright Core browser tools (`BITBOT_BROWSER_TOOLS=1`, [#40](https://github.com/himanshu231204/bitbot/issues/40) preview)
+- Task-bound voice interruptions so delayed `barge_in` events cannot cancel newer requests ([#148](https://github.com/himanshu231204/bitbot/issues/148))
 - Memory with an opt-in local store ([#92](https://github.com/himanshu231204/bitbot/issues/92)) and a running cost estimate with a session limit ([#45](https://github.com/himanshu231204/bitbot/issues/45))
 - MCP plugin host with retry rules and a mock server ([#47](https://github.com/himanshu231204/bitbot/issues/47), [#48](https://github.com/himanshu231204/bitbot/issues/48)), not yet connected to the app
 - Offline Gemma session through Ollama in the worker ([#51](https://github.com/himanshu231204/bitbot/issues/51))

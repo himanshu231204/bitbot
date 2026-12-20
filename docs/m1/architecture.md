@@ -5,14 +5,31 @@ This page describes how `apps/desktop` is put together and where new M1 code goe
 ## Processes
 
 ```mermaid
-flowchart LR
-    subgraph Electron
-        R[Renderer<br/>bar + canvas] -- "window.bitbot (preload)" --> M[Main process]
-        O[Overlay window<br/>M2] -.-> M
+flowchart TB
+    subgraph Electron["Electron Desktop App (apps/desktop)"]
+        R["Renderer (renderer/src)<br/>bar/ · canvas/ · mic/ · speech/"]
+        O["Click-through overlays (overlay/)<br/>desktop drawing · dark arrow cursor"]
+        subgraph M["Main Process (main/)"]
+            Core["main.ts · security.ts · bar-window.ts"]
+            Sess["session/: worker-bridge · media-client<br/>key-store · cost-meter"]
+            Cap["capture/: desktop-capture · mic"]
+            Mem["memory/: SQLite FTS5 + sqlite-vec"]
+            Act["actions/: UIA · click · input · desktop-control<br/>browser-tools · app-launcher · file-editor · stop-keys"]
+            Ovl["overlay/: desktop-drawing · pointer-overlay"]
+        end
+        R <-->|"window.bitbot (preload/preload.ts)"| Core
+        Ovl <-->|"paint/clear (preload/overlay*.ts)"| O
+        Core --> Sess & Cap & Mem & Act & Ovl
     end
-    M -- "NDJSON on stdin/stdout" --> W[Python worker]
-    M -- "loopback TCP media channel" --> W
-    W -- "Gemini Live (ADK)" --> G[(Google)]
+
+    Act --> Win["Windows UIA · RobotJS · PowerShell (*.ps1)"]
+    Act --> Br["Isolated Chromium (Playwright Core)"]
+    Sess <-->|"NDJSON stdin/stdout"| W["Python worker (workers/agent)<br/>worker.py · tool_args.py"]
+    Sess <-->|"loopback TCP media channel"| W
+    W --> G["providers/gemini/ (ADK run_live)"]
+    W --> F["fake_live.py / ollama_live.py"]
+    G <--> Google[(Google Gemini Live)]
+    Mem -. "opt-in embeddings" .-> Google
 ```
 
 | Process | Folder | Owns | Must not |
@@ -62,7 +79,9 @@ M1 surface:
 | `onMediaNotice(cb)`: fixed-enum drop, discontinuity, and reconnect notices (`audio_dropped`, `frame_dropped`, `discontinuity`, `reconnecting`, `reconnected`) | main → renderer | done (#80) |
 | `playbackFlushed()`: fire-and-forget ack after `playback.flush()` clears queued speech | renderer → main | done (#80) |
 | `onSpeechAudio(cb)`: a checked 24 kHz PCM chunk or a playback flush | main → renderer | done (#13) |
-| `diagramEdited(diagram)` | renderer → main | #15 |
+| `diagramEdited(diagram)` | renderer → main | planned (#15) |
+
+Additional post-M1 IPC methods live in `shared/ipc.ts`: `setBarView(view)`, `costStatus()` / `onCost(cb)`, `memoryStatus()` / `setMemoryEnabled(enabled)` / `forgetMemory()`, and `apiKeyStatus()` / `setApiKey(key)` / `removeApiKey()`.
 
 Main answers these only for the bar's own page. Errors reach the renderer as a fixed sentence per error code; the worker's own error text can quote model output, so main neither sends it to the renderer nor logs it.
 
@@ -99,9 +118,15 @@ stateDiagram-v2
 | Variable | Default |
 | --- | --- |
 | `BITBOT_SESSION` | `fake`; set `gemini_live` for a real session (needs the key, see the worker README) |
+| `BITBOT_LIVE_MODEL` | Unset (worker uses its default `gemini-3.8-live`) |
 | `BITBOT_FAKE_SCRIPT` | `tests/fixtures/live/diagram-flow.json` |
 | `BITBOT_PYTHON` | `python` on Windows, `python3` elsewhere |
 | `BITBOT_WORKER_DIR` | `workers/agent` in this checkout |
+| `BITBOT_DESKTOP_DRAW` | On by default on Windows (`0` falls back to the bar's canvas; `1` enables elsewhere for dev) |
+| `BITBOT_DESKTOP_ACTIONS` | Unset (off). `1` enables `read_screen`, `show_annotation`, `click_element` and `desktop_input` on Windows |
+| `BITBOT_GENERAL_DESKTOP` | Unset (off). `1` (with `BITBOT_DESKTOP_ACTIONS=1`) enables visual `desktop_action` preview |
+| `BITBOT_BROWSER_TOOLS` | Unset (off). `1` enables direct Playwright Core browser tools |
+| `BITBOT_SESSION_LIMIT_USD` | Unset (no limit). Positive number ends a Gemini Live session when estimated usage reaches it |
 | `BITBOT_TIMING_LOG` | Unset (off). Set to a file path to write an opt-in NDJSON monotonic timing log with strict field allowlisting (no audio, frames, transcripts, usernames or keys) |
 | `BITBOT_TIMING_NETWORK` | `unknown`. Optional network label written into timing log metadata (e.g. `wifi`, `ethernet`) |
 
@@ -120,11 +145,16 @@ The packaged app does not bundle the worker yet, so `npm run make` builds an app
 ```
 apps/desktop/
   main/        main process (TypeScript → dist/main, CommonJS)
-  preload/     preload script (→ dist/preload, CommonJS, only requires electron)
-  renderer/    bar and canvas UI: React + Vite + Tailwind + shadcn/ui (→ dist/renderer)
-  overlay/     M2 pointer and drawing overlay (empty in M1)
-  shared/      types and channel names shared by all three
+    actions/   UIA, clicks, input, desktop-control, browser-tools, open_app, edit_file, Stop keys, *.ps1
+    capture/   desktop frame capture and mic state
+    memory/    opt-in SQLite store (FTS5 + sqlite-vec) and embeddings
+    overlay/   desktop drawing and guide pointer window controllers
+    session/   worker bridge, media client, OS key store and cost meter
+  preload/     preload scripts (→ dist/preload, CommonJS, only require electron)
+  renderer/    bar (src/bar/) and canvas (src/canvas/) UI: React + Vite + Tailwind + shadcn/ui (→ dist/renderer)
+  overlay/     click-through drawing overlay and dark classic agent cursor assets
+  shared/      types, IPC channels, pricing and audio constants shared by all three
   scripts/     build helpers
-  test/        node:test unit tests and the Electron smoke test
+  test/        node:test unit tests, Vitest renderer tests, Playwright e2e and Electron smoke tests
   forge.config.js  packaging (Squirrel installer and zip)
 ```

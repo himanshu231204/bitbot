@@ -1,6 +1,6 @@
 # Windows 11 setup guide
 
-A step-by-step guide to running BitBot from source on Windows 11, from a clean machine to a first Gemini Live session. It is written for new contributors and for anyone trying the v0.3.0 developer preview.
+A step-by-step guide to running BitBot from source on Windows 11, from a clean machine to a first Gemini Live session. It is written for new contributors and for anyone trying the v0.4.0 developer preview.
 
 > **Needs a person to verify on Windows 11.** This guide was written from the repository's code and docs on Linux. The commands have not been run by hand on a Windows 11 machine yet (CI runs the tests on `windows-latest`). If a step differs on your machine, fix this page in the same PR. Tracked in [#27](https://github.com/himanshu231204/bitbot/issues/27); the Gemini Live path is still unverified on real hardware ([#18](https://github.com/himanshu231204/bitbot/issues/18)).
 
@@ -11,7 +11,7 @@ If you only want the tests, [QUICKSTART.md](../QUICKSTART.md) is shorter. For th
 | Tool    | Version                      | Install                                                                                                              |
 | ------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Git     | any recent                   | `winget install --id Git.Git -e`                                                                                     |
-| Node.js | 22.13 or newer (22 LTS)      | `winget install --id OpenJS.NodeJS.LTS -e`                                                                           |
+| Node.js | 22.16 or newer (22 LTS)      | `winget install --id OpenJS.NodeJS.LTS -e`                                                                           |
 | Python  | 3.11 or newer (CI uses 3.12) | `winget install --id Python.Python.3.12 -e`, or the installer from python.org with **Add python.exe to PATH** ticked |
 
 `winget` ships with Windows 11. If you prefer installers, download them from git-scm.com, nodejs.org and python.org instead.
@@ -20,7 +20,7 @@ Open a **new** PowerShell window after installing, so the updated `PATH` is pick
 
 ```powershell
 git --version
-node --version     # v22.13.0 or newer
+node --version     # v22.16.0 or newer
 npm --version
 python --version   # 3.11 or newer; "py -3.12 --version" also works
 ```
@@ -155,7 +155,7 @@ npm start -w @bitbot/desktop
 
 Without `BITBOT_SESSION=gemini_live`, the app uses the fake session even if a key is set. The app starts the Python worker itself, so activate the virtual environment in this window first. If the worker should use a different Python, set `BITBOT_PYTHON` to its full path, for example `$env:BITBOT_PYTHON = "$PWD\.venv\Scripts\python.exe"`.
 
-Other settings main reads: `BITBOT_WORKER_DIR` (folder that holds `bitbot_worker`, default `workers/agent`) and `BITBOT_FAKE_SCRIPT` (script for the fake session).
+Other settings main reads: `BITBOT_WORKER_DIR` (folder that holds `bitbot_worker`, default `workers/agent`), `BITBOT_FAKE_SCRIPT` (script for the fake session), `BITBOT_DESKTOP_DRAW` (`0` uses the bar canvas instead of desktop overlays), and opt-in preview flags `BITBOT_DESKTOP_ACTIONS=1`, `BITBOT_GENERAL_DESKTOP=1` and `BITBOT_BROWSER_TOOLS=1`. See [DEVELOPMENT.md](../DEVELOPMENT.md#api-keys-and-environment-variables).
 
 To try the worker alone, without Electron:
 
@@ -192,7 +192,7 @@ Reinstall Python with **Add python.exe to PATH** ticked, or use `py -3.12 -m ven
 ### `npm ci` fails
 
 - Run it from the repository root, where `package-lock.json` is.
-- Check `node --version`. Versions below 22.13 are unsupported and can produce an engine warning or an error.
+- Check `node --version`. Versions below 22.16 are unsupported and can produce an engine warning or an error.
 - On "EPERM" or "EBUSY" errors, close editors or antivirus scans that hold files in `node_modules`, delete the `node_modules` folder and run `npm ci` again.
 
 ### `No module named bitbot_worker`
