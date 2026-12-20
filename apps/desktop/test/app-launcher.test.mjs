@@ -1,0 +1,183 @@
+// AppLauncher allowlist parsing and launch verification (#31 Stage 3).
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { AppLauncher, parseAppShortcuts } from "../dist/main/app-launcher.js";
+
+const app = (name, target) => ({ name, targetPath: target });
+
+const existing = (p) => p === "C:\\Windows\\System32\\notepad.exe";
+
+function launcherWith(apps, spawnCalls, images, timeoutMs = 30) {
+  const spawn = (_cmd, args, options) => {
+    spawnCalls.push({ cmd: _cmd, args, options });
+    return { pid: 1 };
+  };
+  let nextImage = 0;
+  const foregroundImage = async () => images[Math.min(nextImage++, images.length - 1)] ?? null;
+  return new AppLauncher({ listApps: async () => apps, spawn, foregroundImage, timeoutMs });
+}
+
+afterEach(() => {
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GOOGLE_API_KEY;
+  delete process.env.BITBOT_TEST_KEY;
+});
+
+// ---- parseAppShortcuts ----
+
+test("parseAppShortcuts drops entries carrying arguments", () => {
+  const input = [{ name: "WithArgs", targetPath: "C:\\x\\a.exe", arguments: "/x" }];
+  assert.deepEqual(parseAppShortcuts(input, [], existing), []);
+});
+
+test("parseAppShortcuts drops non-.exe targets", () => {
+  const input = [{ name: "NotExe", targetPath: "C:\\x\\a.lnk", arguments: "" }];
+  assert.deepEqual(parseAppShortcuts(input, [], existing), []);
+});
+
+test("parseAppShortcuts drops targets that do not exist", () => {
+  const input = [{ name: "Missing", targetPath: "C:\\x\\missing.exe", arguments: "" }];
+  assert.deepEqual(parseAppShortcuts(input, [], existing), []);
+});
+
+test("parseAppShortcuts drops packaged entries with no plain target path", () => {
+  const input = [{ name: "AppX", targetPath: "", arguments: "" }];
+  assert.deepEqual(parseAppShortcuts(input, [], existing), []);
+});
+
+test("parseAppShortcuts keeps plain exe targets with empty arguments that exist", () => {
+  const input = [
+    { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe", arguments: "" },
+  ];
+  assert.deepEqual(parseAppShortcuts(input, [], existing), [
+    { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" },
+  ]);
+});
+
+test("parseAppShortcuts appends builtins and dedups by target path", () => {
+  const builtins = [app("Notepad", "C:\\Windows\\System32\\notepad.exe")];
+  const input = [
+    { name: "Notepad Copy", targetPath: "C:\\Windows\\System32\\notepad.exe", arguments: "" },
+  ];
+  assert.deepEqual(parseAppShortcuts(input, builtins, existing), [
+    { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" },
+  ]);
+});
+
+// ---- AppLauncher.resolve ----
+
+test("resolve returns none for an unknown name and never spawns", async () => {
+  const spawnCalls = [];
+  const launcher = launcherWith(
+    [app("Notepad", "C:\\Windows\\System32\\notepad.exe")],
+    spawnCalls,
+    ["notepad.exe"],
+  );
+  const resolution = await launcher.resolve("calc");
+  assert.equal(resolution.kind, "none");
+  assert.equal(spawnCalls.length, 0);
+});
+
+test("resolve returns ambiguous for multiple exact-name targets and never spawns", async () => {
+  const spawnCalls = [];
+  const apps = [app("Foo", "C:\\a\\foo.exe"), app("Foo", "C:\\b\\foo.exe")];
+  const launcher = launcherWith(apps, spawnCalls, []);
+  const resolution = await launcher.resolve("Foo");
+  assert.equal(resolution.kind, "ambiguous");
+  assert.equal(spawnCalls.length, 0);
+});
+
+test("resolve matches a unique prefix case-insensitively and never spawns", async () => {
+  const spawnCalls = [];
+  const launcher = launcherWith(
+    [app("Notepad", "C:\\Windows\\System32\\notepad.exe")],
+    spawnCalls,
+    [],
+  );
+  const resolution = await launcher.resolve("NOTE");
+  assert.equal(resolution.kind, "one");
+  assert.equal(resolution.app.name, "Notepad");
+  assert.equal(spawnCalls.length, 0);
+});
+
+// ---- AppLauncher.launch ----
+
+test("launch spawns the resolved path with empty argv, target dir cwd, detached and cleaned env", async () => {
+  process.env.GEMINI_API_KEY = "real-key";
+  process.env.GOOGLE_API_KEY = "real-key";
+  process.env.BITBOT_TEST_KEY = "secret";
+  process.env.SystemRoot = "C:\\Windows";
+
+  const spawnCalls = [];
+  const launcher = launcherWith(
+    [app("Notepad", "C:\\Windows\\System32\\notepad.exe")],
+    spawnCalls,
+    ["notepad.exe"],
+  );
+  const resolution = await launcher.resolve("Notepad");
+  assert.equal(resolution.kind, "one");
+  const result = await launcher.launch(resolution.app);
+  assert.equal(result.verified, true);
+
+  assert.equal(spawnCalls.length, 1);
+  assert.deepEqual(spawnCalls[0].args, []);
+  assert.equal(spawnCalls[0].options.detached, true);
+  assert.equal(spawnCalls[0].options.windowsHide, false);
+  assert.equal(spawnCalls[0].options.stdio, "ignore");
+  assert.equal(spawnCalls[0].options.cwd, "C:\\Windows\\System32");
+
+  const env = spawnCalls[0].options.env;
+  assert.equal(env.SystemRoot, "C:\\Windows");
+  assert.equal(env.GEMINI_API_KEY, undefined);
+  assert.equal(env.GOOGLE_API_KEY, undefined);
+  for (const key of Object.keys(env)) {
+    assert.equal(key.startsWith("BITBOT_"), false, `env key ${key} should have been stripped`);
+  }
+});
+
+test("already-running singleton verifies with exactly one spawn", async () => {
+  const spawnCalls = [];
+  const launcher = launcherWith(
+    [app("Notepad", "C:\\Windows\\System32\\notepad.exe")],
+    spawnCalls,
+    ["notepad.exe"],
+  );
+  const resolution = await launcher.resolve("Notepad");
+  assert.equal(resolution.kind, "one");
+  const result = await launcher.launch(resolution.app);
+  assert.equal(result.verified, true);
+  assert.equal(spawnCalls.length, 1);
+});
+
+test("foreground never matching returns verified false after one spawn", async () => {
+  const spawnCalls = [];
+  const launcher = launcherWith(
+    [app("Notepad", "C:\\Windows\\System32\\notepad.exe")],
+    spawnCalls,
+    ["other.exe"],
+  );
+  const resolution = await launcher.resolve("Notepad");
+  assert.equal(resolution.kind, "one");
+  const result = await launcher.launch(resolution.app);
+  assert.equal(result.verified, false);
+  assert.equal(spawnCalls.length, 1);
+});
+
+test("11th launch in a session is refused over the per-session cap", async () => {
+  const spawnCalls = [];
+  const launcher = launcherWith(
+    [app("Notepad", "C:\\Windows\\System32\\notepad.exe")],
+    spawnCalls,
+    ["notepad.exe"],
+  );
+  const { app: notepad } = await launcher.resolve("Notepad");
+  assert.equal(notepad.name, "Notepad");
+
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await launcher.launch(notepad)).verified, true);
+  }
+  assert.equal(spawnCalls.length, 10);
+
+  assert.equal((await launcher.launch(notepad)).verified, false);
+  assert.equal(spawnCalls.length, 10);
+});

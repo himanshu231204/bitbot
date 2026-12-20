@@ -72,7 +72,7 @@ export interface BridgeEvents {
 /** A screen-tool proposal from the worker, validated against the active task. */
 export interface ScreenToolRequest {
   taskId: string;
-  type: "read_screen" | "show_annotation" | "clear_annotations";
+  type: "read_screen" | "show_annotation" | "clear_annotations" | "open_app";
   payload: Record<string, unknown>;
   signal: AbortSignal;
 }
@@ -120,6 +120,7 @@ const FROM_WORKER = new Set([
   "read_screen",
   "show_annotation",
   "clear_annotations",
+  "open_app",
   "complete",
   "interrupted",
   "error",
@@ -463,6 +464,7 @@ export class WorkerBridge {
       case "read_screen":
       case "show_annotation":
       case "clear_annotations":
+      case "open_app":
         void this.onScreenRequest(taskId, msg.type, p);
         return;
       case "interrupted":

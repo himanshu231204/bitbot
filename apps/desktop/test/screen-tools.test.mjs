@@ -254,3 +254,122 @@ test("invalidate delegates to the reader", () => {
   tools.invalidate();
   assert.equal(reader.calls.invalidate, 2);
 });
+
+// ---- openApp (#31 Stage 3) ----
+
+function fakeLauncher(resolution, verified, calls = { resolve: 0, launch: 0 }) {
+  return {
+    calls,
+    resolve: async (name) => {
+      calls.resolve++;
+      return resolution;
+    },
+    launch: async (app) => {
+      calls.launch++;
+      return { verified };
+    },
+  };
+}
+
+test("openApp refuses when actions are not allowed", async () => {
+  const launcher = fakeLauncher(
+    { kind: "one", app: { name: "Notepad", targetPath: "C:\\x\\notepad.exe" } },
+    true,
+  );
+  const tools = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    canRead: () => true,
+    canActions: () => false,
+    launcher,
+  });
+  const result = await tools.openApp("Notepad");
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /not allowed|actions/);
+  assert.equal(launcher.calls.resolve, 0);
+  assert.equal(launcher.calls.launch, 0);
+});
+
+test("openApp refuses an unknown app name", async () => {
+  const launcher = fakeLauncher({ kind: "none" }, false);
+  const tools = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    canRead: () => true,
+    canActions: () => true,
+    launcher,
+  });
+  const result = await tools.openApp("NoSuchApp");
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /NoSuchApp|don't have|allowlist/);
+  assert.equal(launcher.calls.launch, 0);
+});
+
+test("openApp refuses an ambiguous app name", async () => {
+  const launcher = fakeLauncher({ kind: "ambiguous" }, false);
+  const tools = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    canRead: () => true,
+    canActions: () => true,
+    launcher,
+  });
+  const result = await tools.openApp("Foo");
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /Foo|more than one|either/);
+  assert.equal(launcher.calls.launch, 0);
+});
+
+test("openApp opens and verifies the app is in front", async () => {
+  const launcher = fakeLauncher(
+    { kind: "one", app: { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" } },
+    true,
+  );
+  const tools = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    canRead: () => true,
+    canActions: () => true,
+    launcher,
+  });
+  const result = await tools.openApp("Notepad");
+  assert.equal(result.ok, true);
+  assert.match(result.detail, /opened Notepad and verified it is in front/);
+  assert.equal(launcher.calls.launch, 1);
+});
+
+test("openApp opens but could not verify is still ok", async () => {
+  const launcher = fakeLauncher(
+    { kind: "one", app: { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" } },
+    false,
+  );
+  const tools = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    canRead: () => true,
+    canActions: () => true,
+    launcher,
+  });
+  const result = await tools.openApp("Notepad");
+  assert.equal(result.ok, true);
+  assert.match(result.detail, /could not verify/);
+  assert.equal(launcher.calls.launch, 1);
+});
+
+test("openApp refuses beyond the per-session launch cap", async () => {
+  const launcher = fakeLauncher(
+    { kind: "one", app: { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" } },
+    true,
+  );
+  const tools = new ScreenTools({
+    reader: fakeReader(snapshot()),
+    canRead: () => true,
+    canActions: () => true,
+    launcher,
+  });
+  for (let i = 0; i < 10; i++) {
+    const result = await tools.openApp("Notepad");
+    assert.equal(result.ok, true);
+  }
+  assert.equal(launcher.calls.launch, 10);
+
+  const refused = await tools.openApp("Notepad");
+  assert.equal(refused.ok, false);
+  assert.match(refused.detail, /cap|limit|session/);
+  assert.equal(launcher.calls.launch, 10);
+});

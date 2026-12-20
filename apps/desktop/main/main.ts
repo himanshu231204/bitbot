@@ -20,11 +20,11 @@ import {
   systemPreferences,
   type IpcMainInvokeEvent,
 } from "electron";
-import { writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-
 import {
   CHANNELS,
   EVENTS,
@@ -48,7 +48,8 @@ import { handleSquirrelEvent } from "./squirrel";
 import { TimingLog } from "./timing-log";
 import { Overlay } from "./overlay";
 import { ScreenTools } from "./screen-tools";
-import { UiaReader } from "./ui-automation";
+import { UiaReader, appShortcutsScriptPath, foregroundProcessScriptPath } from "./ui-automation";
+import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./app-launcher";
 import {
   MAX_TEXT_LENGTH,
   WorkerBridge,
@@ -376,6 +377,94 @@ function createTimingLog(): TimingLog {
       ...(model ? { model } : {}),
     },
   });
+}
+
+const POWERSHELL = path.join(
+  process.env.SystemRoot || "",
+  "System32",
+  "WindowsPowerShell",
+  "v1.0",
+  "powershell.exe",
+);
+
+function hostEnv(): NodeJS.ProcessEnv {
+  const systemRoot = process.env.SystemRoot;
+  const env: NodeJS.ProcessEnv = {};
+  if (systemRoot) {
+    env.SystemRoot = systemRoot;
+    env.WINDIR = systemRoot;
+  }
+  env.TEMP = process.env.TEMP;
+  env.TMP = process.env.TMP;
+  return env;
+}
+
+function runHost(script: string): Promise<unknown> {
+  return new Promise((resolve) => {
+    if (!POWERSHELL) return resolve(null);
+    execFile(
+      POWERSHELL,
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", script],
+      {
+        env: hostEnv(),
+        windowsHide: true,
+        timeout: 5000,
+        maxBuffer: 256 * 1024,
+        encoding: "utf8",
+      },
+      (error, stdout) => {
+        if (error) return resolve(null);
+        try {
+          resolve(JSON.parse(stdout));
+        } catch {
+          resolve(null);
+        }
+      },
+    );
+  });
+}
+
+function runHostText(script: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (!POWERSHELL) return resolve(null);
+    execFile(
+      POWERSHELL,
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File", script],
+      {
+        env: hostEnv(),
+        windowsHide: true,
+        timeout: 5000,
+        maxBuffer: 256 * 1024,
+        encoding: "utf8",
+      },
+      (error, stdout) => {
+        if (error) return resolve(null);
+        resolve(typeof stdout === "string" ? stdout : null);
+      },
+    );
+  });
+}
+
+const systemRoot = process.env.SystemRoot || "";
+const sys32 = path.join(systemRoot, "System32");
+const BUILTIN_APPS: InstalledApp[] = [
+  { name: "Notepad", targetPath: path.join(sys32, "notepad.exe") },
+  { name: "Calculator", targetPath: path.join(sys32, "calc.exe") },
+  { name: "Paint", targetPath: path.join(sys32, "mspaint.exe") },
+  { name: "Explorer", targetPath: path.join(sys32, "explorer.exe") },
+  { name: "VS Code", targetPath: path.join("C:\\Program Files\\Microsoft VS Code\\Code.exe") },
+  { name: "Brave", targetPath: path.join("C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe") },
+].filter((app) => existsSync(app.targetPath));
+
+async function listInstalledApps(): Promise<InstalledApp[]> {
+  const output = await runHost(appShortcutsScriptPath());
+  const entries = Array.isArray(output) ? output : [];
+  return parseAppShortcuts(entries, BUILTIN_APPS, existsSync);
+}
+
+async function foregroundImageName(): Promise<string | null> {
+  const output = await runHostText(foregroundProcessScriptPath());
+  return typeof output === "string" && output.trim() !== "" ? output : null;
 }
 
 interface BridgeHandle {
@@ -731,6 +820,12 @@ function registerIpc(
   // snapshot, on Stop, new task, pause, completion and session end.
   const overlay = new Overlay();
   bar.once("closed", () => overlay.destroy());
+  const launcher = new AppLauncher({
+    listApps: listInstalledApps,
+    spawn,
+    foregroundImage: foregroundImageName,
+    timeoutMs: 5000,
+  });
   const screenTools = new ScreenTools({
     reader: new UiaReader(),
     overlay,
@@ -740,10 +835,16 @@ function registerIpc(
       consent.screen &&
       !screenPaused &&
       (handle?.bridge.state === "listening" || handle?.bridge.state === "working"),
+    canActions: () => actionsConsent,
+    launcher,
   });
   const screenToolsHandler: ScreenToolsHandler = (req) => {
     if (req.type === "read_screen") return screenTools.readScreen(req.signal);
     if (req.type === "clear_annotations") return Promise.resolve(screenTools.clearAnnotations());
+    if (req.type === "open_app") {
+      const p = req.payload;
+      return screenTools.openApp(typeof p.app === "string" ? p.app : "");
+    }
     // Non-strings become "" here and are refused by showAnnotation's own checks.
     const p = req.payload;
     return screenTools.showAnnotation(
@@ -822,6 +923,7 @@ function registerIpc(
     if (result) {
       actionsConsent = result.actionsConsent;
       workspaceRoot = result.workspaceRoot;
+      screenTools.resetLaunchCount();
     }
   };
   ipcMain.handle(CHANNELS.startSession, async (event) => {
@@ -903,45 +1005,45 @@ if (process.versions.electron) {
   } else if (!app.requestSingleInstanceLock()) {
     app.quit();
   } else {
-  app.on("web-contents-created", (_event, contents) => {
-    contents.on("will-attach-webview", (event) => event.preventDefault());
-  });
-  app.whenReady().then(() => {
-    // Electron's default menu binds Ctrl+M to Window > Minimize on Windows and
-    // Linux, which would swallow the bar's Mute shortcut (ui-spec). The bar has
-    // no menu of its own, and text fields keep their edit shortcuts without one.
-    // macOS keeps its menu: there Minimize is Cmd+M, and Edit needs the menu.
-    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
-    let window: BrowserWindow | null = null;
-    const mic = new MicSession((state) => {
-      if (window && !window.isDestroyed()) {
-        window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
-      }
+    app.on("web-contents-created", (_event, contents) => {
+      contents.on("will-attach-webview", (event) => event.preventDefault());
     });
-    const timingLog = createTimingLog();
-    hardenSession(() => window, mic);
-    const bar = (window = createBar());
-    const ipc = registerIpc(bar, mic, timingLog);
-    // Send shutdown to the worker and wait for it before quitting.
-    let quitting = false;
-    app.on("before-quit", (event) => {
-      const bridge = ipc.bridge();
-      if (quitting || !bridge || bridge.state === "idle") {
-        timingLog.close();
-        return;
-      }
-      event.preventDefault();
-      quitting = true;
-      void bridge.shutdown().finally(() => {
-        timingLog.close();
-        app.quit();
+    app.whenReady().then(() => {
+      // Electron's default menu binds Ctrl+M to Window > Minimize on Windows and
+      // Linux, which would swallow the bar's Mute shortcut (ui-spec). The bar has
+      // no menu of its own, and text fields keep their edit shortcuts without one.
+      // macOS keeps its menu: there Minimize is Cmd+M, and Edit needs the menu.
+      if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+      let window: BrowserWindow | null = null;
+      const mic = new MicSession((state) => {
+        if (window && !window.isDestroyed()) {
+          window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
+        }
+      });
+      const timingLog = createTimingLog();
+      hardenSession(() => window, mic);
+      const bar = (window = createBar());
+      const ipc = registerIpc(bar, mic, timingLog);
+      // Send shutdown to the worker and wait for it before quitting.
+      let quitting = false;
+      app.on("before-quit", (event) => {
+        const bridge = ipc.bridge();
+        if (quitting || !bridge || bridge.state === "idle") {
+          timingLog.close();
+          return;
+        }
+        event.preventDefault();
+        quitting = true;
+        void bridge.shutdown().finally(() => {
+          timingLog.close();
+          app.quit();
+        });
+      });
+      app.on("second-instance", () => {
+        if (bar.isMinimized()) bar.restore();
+        bar.focus();
       });
     });
-    app.on("second-instance", () => {
-      if (bar.isMinimized()) bar.restore();
-      bar.focus();
-    });
-  });
   }
   app.on("window-all-closed", () => app.quit());
 }

@@ -1,0 +1,162 @@
+/**
+ * Allowlist launcher for `open_app` (#31 Stage 3).
+ *
+ * Main builds the allowlist itself from Start Menu shortcuts plus a small
+ * built-in table, resolves a model-supplied app name to a single target,
+ * launches it with a fixed detached spawn (no model-supplied args, paths or
+ * environment), and verifies a matching window reaches the foreground within
+ * a bounded timeout. A per-session cap bounds runaway loops.
+ */
+
+import { type ChildProcess, type SpawnOptions } from "node:child_process";
+import path from "node:path";
+
+/** An allowlisted app: a display name and a plain .exe target path. */
+export interface InstalledApp {
+  name: string;
+  targetPath: string;
+}
+
+/** Shape injected into ScreenTools for `open_app`. */
+export interface AppLauncherLike {
+  resolve(
+    name: string,
+  ): Promise<{ kind: "one"; app: InstalledApp } | { kind: "none" } | { kind: "ambiguous" }>;
+  launch(app: InstalledApp): Promise<{ verified: boolean }>;
+}
+
+const LAUNCH_CAP = 10;
+const DEFAULT_TIMEOUT_MS = 5000;
+const POLL_INTERVAL_MS = 250;
+
+/**
+ * Pure parser for host-enumerated shortcuts merged with the built-in table.
+ * Keeps only entries whose target ends in `.exe` (case-insensitive), whose
+ * arguments trim to empty, and whose target exists; packaged/activation
+ * entries with no plain target path are dropped. Built-ins are trusted and
+ * appended, deduped by target path against the scanned entries.
+ */
+export function parseAppShortcuts(
+  input: unknown,
+  builtins: InstalledApp[],
+  exists: (p: string) => boolean,
+): InstalledApp[] {
+  const apps: InstalledApp[] = [];
+  const seen = new Set<string>();
+  const add = (app: InstalledApp): void => {
+    const key = app.targetPath.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    apps.push(app);
+  };
+  for (const builtin of builtins) add(builtin);
+  if (Array.isArray(input)) {
+    for (const entry of input) {
+      const name = nameOf(entry);
+      const target = targetOf(entry);
+      const args = argumentsOf(entry);
+      if (!name || !target) continue;
+      if (!target.toLowerCase().endsWith(".exe")) continue;
+      if (typeof args !== "string" || args.trim() !== "") continue;
+      if (!exists(target)) continue;
+      add({ name, targetPath: target });
+    }
+  }
+  return apps;
+}
+
+function nameOf(entry: unknown): string {
+  if (entry === null || typeof entry !== "object") return "";
+  const record = entry as Record<string, unknown>;
+  return typeof record.name === "string" ? record.name : "";
+}
+function targetOf(entry: unknown): string {
+  if (entry === null || typeof entry !== "object") return "";
+  const record = entry as Record<string, unknown>;
+  return typeof record.targetPath === "string" ? record.targetPath : "";
+}
+function argumentsOf(entry: unknown): unknown {
+  if (entry === null || typeof entry !== "object") return undefined;
+  const record = entry as Record<string, unknown>;
+  return record.arguments;
+}
+
+/**
+ * Resolve a model-supplied app name against the allowlist, then launch the
+ * resolved target and poll the foreground window's process image until it
+ * matches or the timeout elapses.
+ */
+export class AppLauncher implements AppLauncherLike {
+  private launchCount = 0;
+
+  constructor(
+    private readonly deps: {
+      listApps(): Promise<InstalledApp[]>;
+      spawn(command: string, args: string[], options: SpawnOptions): ChildProcess;
+      foregroundImage(): Promise<string | null>;
+      timeoutMs?: number;
+    },
+  ) {}
+
+  async resolve(
+    name: string,
+  ): Promise<{ kind: "one"; app: InstalledApp } | { kind: "none" } | { kind: "ambiguous" }> {
+    const wanted = (typeof name === "string" ? name : "").trim().toLowerCase();
+    if (!wanted) return { kind: "none" };
+    const list = await this.deps.listApps();
+    const exact = list.filter((app) => app.name.toLowerCase() === wanted);
+    if (exact.length === 1) return { kind: "one", app: exact[0]! };
+    if (exact.length > 1) return { kind: "ambiguous" };
+    const prefix = list.filter((app) => app.name.toLowerCase().startsWith(wanted));
+    if (prefix.length === 1) return { kind: "one", app: prefix[0]! };
+    return prefix.length > 1 ? { kind: "ambiguous" } : { kind: "none" };
+  }
+
+  async launch(app: InstalledApp): Promise<{ verified: boolean }> {
+    if (this.launchCount >= LAUNCH_CAP) return { verified: false };
+    this.launchCount++;
+    try {
+      this.deps.spawn(app.targetPath, [], {
+        detached: true,
+        windowsHide: false,
+        stdio: "ignore",
+        cwd: path.dirname(app.targetPath),
+        env: cleanedEnv(),
+      });
+    } catch {
+      return { verified: false };
+    }
+    return this.poll(app);
+  }
+
+  private async poll(app: InstalledApp): Promise<{ verified: boolean }> {
+    const expected = path.basename(app.targetPath).toLowerCase();
+    const deadline = Date.now() + (this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    while (Date.now() < deadline) {
+      const image = await this.deps.foregroundImage();
+      if (image && imageBaseName(image).toLowerCase() === expected) return { verified: true };
+      await sleep(POLL_INTERVAL_MS);
+    }
+    return { verified: false };
+  }
+}
+
+function imageBaseName(image: string): string {
+  return path.basename(image);
+}
+
+/** Parent environment minus provider keys and BITBOT_* variables. */
+function cleanedEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (key === "GEMINI_API_KEY" || key === "GOOGLE_API_KEY") continue;
+    if (key.startsWith("BITBOT_")) continue;
+    env[key] = value;
+  }
+  return env;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

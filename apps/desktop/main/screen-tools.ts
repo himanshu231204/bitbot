@@ -11,6 +11,7 @@
 import type { OverlayLike } from "./overlay";
 import type { TimingLog } from "./timing-log";
 import { MAX_CONTROLS, type UiaReader } from "./ui-automation";
+import type { AppLauncherLike } from "./app-launcher";
 
 export interface ScreenToolResult {
   ok: boolean;
@@ -24,9 +25,19 @@ const COULD_NOT_READ = "BitBot could not read the controls on screen right now."
 const NOT_ALLOWED = "BitBot is not allowed to point at the screen right now.";
 const COULD_NOT_POINT = "BitBot could not point at that control.";
 const STALE = "That control is no longer there, so nothing is being pointed at.";
+const ACTIONS_NOT_ALLOWED = "BitBot is not allowed to open apps in this session.";
+const APP_NOT_FOUND = (name: string) => `I don't have an app called "${name}" in my allowlist.`;
+const APP_AMBIGUOUS = (name: string) =>
+  `More than one app matches "${name}", so I won't open either.`;
+const OPEN_CAP = "BitBot has reached its session limit for opening apps.";
+const OPEN_VERIFIED = (name: string) => `opened ${name} and verified it is in front`;
+const OPEN_UNVERIFIED = (name: string) => `opened ${name} but could not verify it is in front`;
 const MAX_LABEL = 80;
+const OPEN_APP_CAP = 10;
 
 export class ScreenTools {
+  private launchCount = 0;
+
   constructor(
     private readonly deps: {
       reader: UiaReader;
@@ -34,6 +45,8 @@ export class ScreenTools {
       overlay?: OverlayLike;
       timing?: Pick<TimingLog, "record">;
       now?: () => number;
+      canActions?: () => boolean;
+      launcher?: AppLauncherLike;
     },
   ) {}
 
@@ -131,6 +144,36 @@ export class ScreenTools {
   clearAnnotations(): ScreenToolResult {
     this.deps.overlay?.clear();
     return { ok: true, detail: "Annotations removed." };
+  }
+
+  /**
+   * Open an allowlisted app by name under the actions consent. The name is
+   * resolved against the allowlist main built itself; the model never
+   * supplies a path, arguments, or environment. Launch verification polls
+   * the foreground window's process image up to the launcher timeout, and
+   * both verified and unverified outcomes return ok:true so the model never
+   * retries into duplicate launches. Unknown, ambiguous and over-cap names
+   * are refused with a speakable detail.
+   */
+  async openApp(appName: string): Promise<ScreenToolResult> {
+    if (!this.deps.canActions?.()) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
+    const launcher = this.deps.launcher;
+    if (!launcher) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
+    const resolution = await launcher.resolve(appName);
+    if (resolution.kind !== "one") {
+      if (resolution.kind === "none") return { ok: false, detail: APP_NOT_FOUND(appName) };
+      return { ok: false, detail: APP_AMBIGUOUS(appName) };
+    }
+    if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
+    const { verified } = await launcher.launch(resolution.app);
+    this.launchCount++;
+    if (verified) return { ok: true, detail: OPEN_VERIFIED(resolution.app.name) };
+    return { ok: true, detail: OPEN_UNVERIFIED(resolution.app.name) };
+  }
+
+  /** Reset the per-session action launch budget; main calls this when a session begins. */
+  resetLaunchCount(): void {
+    this.launchCount = 0;
   }
 
   /**
