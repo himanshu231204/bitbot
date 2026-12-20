@@ -46,6 +46,7 @@ This is the state of `main` on 20 December 2026. "Tested in CI" means automated 
 | Capability | Status | How to turn it on |
 | --- | --- | --- |
 | Voice and text bar with transcript and Stop | Works with the fake session; tested in CI | `npm start -w @bitbot/desktop` |
+| Stop from any app while BitBot works: `Ctrl+Alt+Shift+X`, or Escape twice within a second | Built; the Escape watch is Windows only and not yet run on Windows hardware | On whenever a task runs |
 | Gemini Live: hears the mic, sees the screen, speaks back | Built; not yet run end to end on Windows hardware | `BITBOT_SESSION=gemini_live`, then your own Gemini API key, kept in Windows secure storage |
 | Editable diagram canvas | Works; tested in CI | On by default where desktop drawing is off or fails |
 | Diagrams and marks drawn on the desktop (`draw_diagram`, `draw_on_screen`) | Works on Windows; tested in CI | On by default on Windows; `BITBOT_DESKTOP_DRAW=0` uses the canvas instead |
