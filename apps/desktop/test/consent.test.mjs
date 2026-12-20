@@ -86,10 +86,13 @@ test("actionsPrompt: every button maps to a choice and the cancel-equivalent is 
 
 test("grant actions and choose a folder => actions on and workspace set", async () => {
   const d = deps({
-    dialog: dialogWith(2, { canceled: false, filePaths: ["/Users/himan/bitbot-workspace"] }),
+    dialog: dialogWith(2, { canceled: false, filePaths: ["/Users/example/bitbot-workspace"] }),
   });
   const result = await startSession(d);
-  assert.deepEqual(result, { actionsConsent: true, workspaceRoot: "/Users/himan/bitbot-workspace" });
+  assert.deepEqual(result, {
+    actionsConsent: true,
+    workspaceRoot: "/Users/example/bitbot-workspace",
+  });
   assert.equal(d.started.mic, 1);
   assert.equal(d.started.bridge, 1);
 });
@@ -143,10 +146,13 @@ test("the mic/screen consent dialog runs before the actions dialog", async () =>
       buttons: ["Cancel", "Share screen only", "Share screen and mic"],
       choices: [null, { screen: true, mic: false }, { screen: true, mic: true }],
     }),
-    dialog: dialogWith(2, { canceled: false, filePaths: ["/Users/himan/bitbot-workspace"] }),
+    dialog: dialogWith(2, { canceled: false, filePaths: ["/Users/example/bitbot-workspace"] }),
   });
   const result = await startSession(d);
-  assert.deepEqual(result, { actionsConsent: true, workspaceRoot: "/Users/himan/bitbot-workspace" });
+  assert.deepEqual(result, {
+    actionsConsent: true,
+    workspaceRoot: "/Users/example/bitbot-workspace",
+  });
   // One dialog for mic/screen consent, then one for actions consent.
   assert.equal(d.dialog.calls.showMessageBox, 2);
 });
