@@ -1130,7 +1130,10 @@ function registerIpc(
       grant = asked;
     }
     clickConsent =
-      DESKTOP_ACTIONS && answer.screen && grant.actionsConsent && (await confirm(desktopClickPrompt()));
+      DESKTOP_ACTIONS &&
+      answer.screen &&
+      grant.actionsConsent &&
+      (await confirm(desktopClickPrompt()));
     if (bar.isDestroyed()) return;
     actionsConsent = grant.actionsConsent;
     workspaceRoot = grant.workspaceRoot;

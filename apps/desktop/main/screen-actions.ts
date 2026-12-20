@@ -58,7 +58,10 @@ export interface ClickResult {
 }
 
 export interface ScreenActionsOptions {
-  reader: Pick<UiaReader, "capture" | "resolveTarget" | "targetUnchanged" | "namesIn" | "invalidate">;
+  reader: Pick<
+    UiaReader,
+    "capture" | "resolveTarget" | "targetUnchanged" | "namesIn" | "invalidate"
+  >;
   driver: ActionDriver;
   /** Optional click-through pointer overlay for show_annotation. */
   pointer?: PointerTarget;
@@ -183,7 +186,10 @@ export class ScreenActions {
     try {
       while (!signal.aborted) {
         await delay(this.options.pointerCheckIntervalMs ?? 750, undefined, { signal, ref: false });
-        if (!this.options.enabled() || !(await this.options.reader.targetUnchanged(target, signal))) {
+        if (
+          !this.options.enabled() ||
+          !(await this.options.reader.targetUnchanged(target, signal))
+        ) {
           paint.abort();
           return;
         }
