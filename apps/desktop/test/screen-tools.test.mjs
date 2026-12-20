@@ -335,9 +335,7 @@ test("openApp opens and verifies the app is in front, recording verified_action 
   assert.equal(result.ok, true);
   assert.match(result.detail, /opened Notepad and verified it is in front/);
   assert.equal(launcher.calls.launch, 1);
-  assert.deepEqual(timing.records, [
-    { domain: "desktop", tsMs: 4242, stage: "verified_action" },
-  ]);
+  assert.deepEqual(timing.records, [{ domain: "desktop", tsMs: 4242, stage: "verified_action" }]);
 });
 
 test("openApp opens but could not verify is still ok, recording verified_action timing", async () => {
@@ -358,9 +356,7 @@ test("openApp opens but could not verify is still ok, recording verified_action 
   assert.equal(result.ok, true);
   assert.match(result.detail, /could not verify/);
   assert.equal(launcher.calls.launch, 1);
-  assert.deepEqual(timing.records, [
-    { domain: "desktop", tsMs: 4242, stage: "verified_action" },
-  ]);
+  assert.deepEqual(timing.records, [{ domain: "desktop", tsMs: 4242, stage: "verified_action" }]);
 });
 
 test("openApp refuses beyond the per-session launch cap", async () => {

@@ -50,9 +50,9 @@ export function actionsPrompt(): ConsentPrompt {
   return {
     message: "Let BitBot open apps and edit files for this session?",
     detail:
-      "Allowing actions lets BitBot open apps from your Start menu and edit files in a "
-      + "workspace folder you pick. Edits need your confirmation first, and nothing is "
-      + "remembered after the session ends.",
+      "Allowing actions lets BitBot open apps from your Start menu and edit files in a " +
+      "workspace folder you pick. Edits need your confirmation first, and nothing is " +
+      "remembered after the session ends.",
     buttons: ["No actions", "Allow open apps only", "Allow actions and choose a folder"],
     choices: [
       { screen: false, mic: false, actions: false },

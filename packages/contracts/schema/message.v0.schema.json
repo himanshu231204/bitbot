@@ -461,7 +461,12 @@
             "additionalProperties": false,
             "properties": {
               "call_id": { "type": "string", "minLength": 1 },
-              "path": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^(?![A-Za-z]:)(?!.*\\.\\.)[^\\\\/].*$" },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 260,
+                "pattern": "^(?![A-Za-z]:)(?!.*\\.\\.)[^\\\\/].*$"
+              },
               "content": { "type": "string", "maxLength": 65536 }
             }
           }
