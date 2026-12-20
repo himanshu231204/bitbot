@@ -872,7 +872,6 @@ function registerIpc(
   const editor = new FileEditor({
     workspaceRoot: () => workspaceRoot,
     confirm: (summary, signal) => confirmEditFile(bar, summary, signal),
-    isCurrentTask: () => handle?.bridge.activeTask !== null,
     timing: timingLog,
     now: () => performance.now(),
   });

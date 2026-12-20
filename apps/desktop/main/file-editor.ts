@@ -35,8 +35,6 @@ export interface FileEditorDeps {
     summary: { basename: string; oldLines: number; newLines: number },
     signal: AbortSignal,
   ) => Promise<boolean>;
-  /** True while this request's task is still the bridge's active task. */
-  isCurrentTask: () => boolean;
   /** Opt-in timing logger; records `verified_action` on an applied edit. */
   timing?: Pick<TimingLog, "record">;
   /** Monotonic millisecond clock override for tests. */

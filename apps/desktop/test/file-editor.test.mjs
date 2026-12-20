@@ -70,7 +70,6 @@ describe("FileEditor.editFile", () => {
     const editor = new FileEditor({
       workspaceRoot: () => null,
       confirm: async () => true,
-      isCurrentTask: () => true,
     });
     const r = await editor.editFile("notes.txt", "hi", () => true);
     assert.equal(r.ok, false);
@@ -83,7 +82,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const abs = join(root, "escape.txt");
       writeFileSync(abs, "outside");
@@ -101,7 +99,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("../escape.txt", "hi", () => true);
       assert.equal(r.ok, false);
@@ -127,7 +124,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("link.txt", "nope", () => true);
       assert.equal(r.ok, false);
@@ -156,7 +152,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("linked/escape.txt", "nope", () => true);
       assert.equal(r.ok, false);
@@ -176,7 +171,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("real.txt", "nope", () => true);
       assert.equal(r.ok, false);
@@ -196,7 +190,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("bad.txt", "replacement", () => true);
       assert.equal(r.ok, false);
@@ -215,7 +208,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("bom.txt", "new\n", () => true);
       assert.equal(r.ok, true);
@@ -236,7 +228,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => false,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("notes.txt", "replacement\n", () => true);
       assert.equal(r.ok, false);
@@ -257,7 +248,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm,
-        isCurrentTask: () => current,
       });
       const p = editor.editFile("notes.txt", "replacement\n", () => current);
       await waitFor(() => calls.length === 1);
@@ -280,7 +270,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm,
-        isCurrentTask: () => true,
       });
       const p = editor.editFile("notes.txt", "replacement\n", () => true);
       await waitFor(() => calls.length === 1);
@@ -306,7 +295,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
         timing,
         now: () => 4242,
       });
@@ -335,7 +323,6 @@ describe("FileEditor.editFile", () => {
       const editor = new FileEditor({
         workspaceRoot: () => root,
         confirm: async () => true,
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("notes.txt", bigContent, () => true);
       assert.equal(r.ok, false);
@@ -358,7 +345,6 @@ describe("FileEditor.editFile", () => {
           summaries.push(summary);
           return true;
         },
-        isCurrentTask: () => true,
       });
       const r = await editor.editFile("notes.txt", "one\n", () => true);
       assert.equal(r.ok, true);
@@ -385,7 +371,6 @@ test("Stop while the confirmation is open closes it and writes nothing", async (
           confirmSignal = signal;
           signal.addEventListener("abort", () => resolve(false), { once: true });
         }),
-      isCurrentTask: () => true,
     });
     const stop = new AbortController();
     const pending = editor.editFile("notes.txt", "new\n", () => !stop.signal.aborted, stop.signal);
@@ -412,7 +397,6 @@ test("an already stopped edit asks nothing", async () => {
         asked++;
         return true;
       },
-      isCurrentTask: () => true,
     });
     const r = await editor.editFile("notes.txt", "new\n", () => true, AbortSignal.abort());
     assert.equal(r.ok, false);
