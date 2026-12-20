@@ -308,28 +308,37 @@ export class UiaReader {
     };
   }
 
-  /** Recheck a painted target without replacing or consuming the model's snapshot. */
-  async targetUnchanged(target: NativeTarget, signal: AbortSignal): Promise<boolean> {
+  /**
+   * Finds a painted target again on a fresh read, by its native identity, with
+   * its current bounds. Null if another window is in front or the control is
+   * gone or changed. Leaves the model's snapshot as it is.
+   */
+  async locate(target: NativeTarget, signal: AbortSignal): Promise<NativeTarget | null> {
     const observation = await this.read(signal);
     if (
       !observation ||
+      signal.aborted ||
       observation.windowId !== target.windowId ||
       observation.processId !== target.processId
     ) {
-      return false;
+      return null;
     }
-    const { name, type, bounds } = target.element;
-    return observation.controls.some(
+    const { name, type, ref } = target.element;
+    const found = observation.controls.find(
       (control) =>
         !control.capped &&
         control.runtimeId === target.runtimeId &&
         control.name === name &&
-        control.type === type &&
-        control.bounds.x === bounds.x &&
-        control.bounds.y === bounds.y &&
-        control.bounds.width === bounds.width &&
-        control.bounds.height === bounds.height,
+        control.type === type,
     );
+    if (!found) return null;
+    return {
+      element: publicElement(found, ref),
+      windowId: observation.windowId,
+      processId: observation.processId,
+      runtimeId: found.runtimeId,
+      visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
+    };
   }
 
   /**

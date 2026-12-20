@@ -466,38 +466,41 @@ test("point resolves on a fresh read, shows the pointer and keeps the snapshot f
   assert.equal(shown[0].signal.aborted, true);
 });
 
-test("the pointer hides when its foreground target moves or its lifetime expires", async () => {
-  for (const move of [true, false]) {
-    const control = button("Turn on");
-    const screen = { value: window([control]) };
-    const reader = new UiaReader(async () => screen.value);
-    let paintSignal;
-    const actions = new ScreenActions({
-      reader,
-      driver: { click: async () => ({ ok: true, method: "invoke" }) },
-      pointer: {
-        show: async (_target, _label, signal) => {
-          paintSignal = signal;
-          return { ok: true, detail: "Shown." };
-        },
-        clear() {},
+/** A pointing ScreenActions on a screen the test changes, with fast pointer checks. */
+async function pointing(options = {}) {
+  const control = button("Turn on");
+  const screen = { value: window([control]) };
+  const reader = new UiaReader(async () => screen.value);
+  const shows = [];
+  let sharing = true;
+  const actions = new ScreenActions({
+    reader,
+    driver: { click: async () => ({ ok: true, method: "invoke" }) },
+    pointer: {
+      show: async (target, label, sig) => {
+        shows.push({ bounds: { ...target.element.bounds }, label, signal: sig });
+        return options.show ? options.show(shows.length) : { ok: true, detail: "Shown." };
       },
-      enabled: () => true,
-      canClick: () => false,
-      pointerCheckIntervalMs: 5,
-      pointerTtlMs: move ? 1000 : 20,
-    });
-    const read = await actions.read("t-1", signal());
-    const result = await actions.point(
-      "t-1",
-      { ...proposal(read.snapshot_id), label: "Here" },
-      signal(),
-    );
-    assert.equal(result.ok, true);
-    if (move) screen.value = window([{ ...control, bounds: { ...control.bounds, x: 200 } }]);
-    const aborted = await new Promise((resolve) => {
-      const watchdog = setTimeout(resolve, 500, false);
-      paintSignal.addEventListener(
+      clear() {},
+    },
+    enabled: () => sharing,
+    canClick: () => false,
+    pointerCheckIntervalMs: 5,
+    pointerTtlMs: options.ttlMs ?? 1000,
+  });
+  const read = await actions.read("t-1", signal());
+  const result = await actions.point(
+    "t-1",
+    { ...proposal(read.snapshot_id), label: "Here" },
+    signal(),
+  );
+  assert.equal(result.ok, true);
+  const aborted = (ms = 300) =>
+    new Promise((resolve) => {
+      const sig = shows[0].signal;
+      if (sig.aborted) return resolve(true);
+      const watchdog = setTimeout(resolve, ms, false);
+      sig.addEventListener(
         "abort",
         () => {
           clearTimeout(watchdog);
@@ -506,8 +509,78 @@ test("the pointer hides when its foreground target moves or its lifetime expires
         { once: true },
       );
     });
-    assert.equal(aborted, true);
-  }
+  const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+  return {
+    actions,
+    screen,
+    shows,
+    control,
+    aborted,
+    settle,
+    pause: () => {
+      sharing = false;
+    },
+  };
+}
+
+test("the pointer follows its control when the window moves", async () => {
+  const p = await pointing();
+  p.screen.value = window([{ ...p.control, bounds: { ...p.control.bounds, x: 300, y: 200 } }]);
+  await p.settle();
+  assert.equal(p.shows.length, 2);
+  assert.deepEqual(p.shows[1].bounds, { x: 300, y: 200, width: 80, height: 30 });
+  assert.equal(p.shows[1].label, "Here");
+  assert.equal(p.shows[0].signal.aborted, false);
+  // Settled at the new place: no more repaints.
+  await p.settle();
+  assert.equal(p.shows.length, 2);
+  p.actions.cancel();
+  assert.equal(p.shows[0].signal.aborted, true);
+});
+
+test("a move within a few pixels does not repaint the pointer", async () => {
+  const p = await pointing();
+  p.screen.value = window([{ ...p.control, bounds: { ...p.control.bounds, x: 103 } }]);
+  await p.settle();
+  assert.equal(p.shows.length, 1);
+  p.actions.cancel();
+});
+
+test("the pointer hides when its control is gone or another window is in front", async () => {
+  const gone = await pointing();
+  gone.screen.value = window([button("Something else", "9.9")]);
+  assert.equal(await gone.aborted(), true);
+  assert.equal(gone.shows.length, 1);
+
+  const switched = await pointing();
+  switched.screen.value = window([switched.control], { windowId: "99" });
+  assert.equal(await switched.aborted(), true);
+});
+
+test("the pointer hides when sharing pauses, a repaint fails or its lifetime ends", async () => {
+  const paused = await pointing();
+  paused.pause();
+  assert.equal(await paused.aborted(), true);
+
+  const failing = await pointing({
+    show: (n) => (n === 1 ? { ok: true, detail: "Shown." } : { ok: false, detail: "No." }),
+  });
+  failing.screen.value = window([
+    { ...failing.control, bounds: { ...failing.control.bounds, x: 300 } },
+  ]);
+  assert.equal(await failing.aborted(), true);
+  assert.equal(failing.shows.length, 2);
+
+  const expiring = await pointing({ ttlMs: 20 });
+  assert.equal(await expiring.aborted(), true);
+});
+
+test("after Stop the pointer is not repainted when the window moves", async () => {
+  const p = await pointing();
+  p.actions.cancel();
+  p.screen.value = window([{ ...p.control, bounds: { ...p.control.bounds, x: 300 } }]);
+  await p.settle();
+  assert.equal(p.shows.length, 1);
 });
 
 test("point refuses stale, paused, missing-pointer or changed controls", async () => {
