@@ -29,6 +29,7 @@ BitBot is an open-source, voice-first assistant for Windows. You talk while you 
 - **Electron main** (`apps/desktop`) runs the bar, captures the desktop at up to 1 frame per second and the mic at 16 kHz, and checks every message from the worker against the active task.
 - **The Python worker** (`workers/agent`) runs Google ADK. It talks to Gemini Live, or to a scripted fake session so tests need no API key.
 - **Shared contracts** (`packages/contracts`) are versioned JSON Schemas that both sides validate, so a change to a message is a change to the schema first.
+- **Bounded write actions:** `open_app` opens an allowlisted app by name and `edit_file` edits one file in the user-chosen workspace folder; both run only in Electron main under a separate actions consent with a visible confirmation, and the model only proposes (allowlist, folder, confirmation).
 - **Planned:** a click-through overlay that points and draws on screen, actions in Windows apps and the browser, and connectors such as Gmail and Buffer through MCP.
 
 The design decisions behind this (the Skydive comparison, the live loop, framework choice, interruption and privacy rules) are in [docs/design.md](docs/design.md).

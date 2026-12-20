@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Screen reading in the desktop app (#31): the worker's `read_screen` request is now answered by Electron main from the read-only Windows UI Automation reader, gated on this session's screen consent, not paused, and a live session; consent or pause flipping mid-read discards the result. The bridge keeps its fail-closed refusal when no screen-tools handler is injected. The live Windows check (reading a real window's controls through a `gemini_live` session) is still pending.
+- On-screen pointing (#30): `show_annotation` re-resolves the named control against a fresh read before main shows a static ring and label in a transparent, click-through overlay window, and `clear_annotations` hides it. A stale or replaced control shows nothing. Main drops the snapshot and ring on Stop, a new typed task, pause, completion and session end. Ring placement across multiple monitors and non-100% DPI scaling has not been verified on hardware yet.
+- Bounded write actions (#31): `open_app` and `edit_file` are now proposals that only Electron main dispatches, under a separate default-off actions consent. `open_app` opens an allowlisted app by name (plain `.exe` Start Menu shortcut targets only, foreground verified, per-session cap) and reports opened-and-verified vs. opened-but-unverified without retrying duplicates. `edit_file` edits one relative file inside the user-chosen workspace folder after a native Apply/Discard confirmation, with realpath containment, symlink/hardlink refusal, strict UTF-8 with the file's BOM preserved, atomic write, and counts-only detail. The model only proposes; main owns authorization, cancellation and dispatch, and a confirmation answered after Stop writes nothing. A scripted `open_app` then `edit_file` flow is covered by `tests/fixtures/live/write-actions-flow.json`.
+
 ## [0.3.0] - 2026-12-20
 
 A developer preview. It runs from source (Node.js and Python); there is no installer, no signed build and no bundled worker yet (#53, #54, #55). The default fake session needs no API key. Gemini Live is opt-in with `BITBOT_SESSION=gemini_live` and your own `GEMINI_API_KEY`, and it has not yet been run against the real service on Windows hardware (#18), so treat it as experimental. Two-monitor capture is checked only with simulated displays (#70). The screen reading and pointing tools are in the worker, but the app refuses those requests until the Windows UI Automation reader (#31) and overlay (#30) land.
