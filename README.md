@@ -114,6 +114,8 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 
 ## Repository layout
 
+See the [proposed modular layout](docs/repository-layout.md) for the repository-wide folder structure under review.
+
 | Path | Start here for |
 | --- | --- |
 | [apps/desktop](./apps/desktop/README.md) | Electron UI, trusted controller and Windows packaging |
