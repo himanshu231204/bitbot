@@ -64,11 +64,38 @@ function diagnose() {
   ];
   for (const [label, args, env] of variants) {
     const started = Date.now();
-    const r = spawnSync(powershell(), args, { encoding: "utf8", timeout: 20_000, env, input: "" });
+    const r = spawnSync(powershell(), args, { encoding: "utf8", timeout: 6000, env, input: "" });
     log(
       `reader ${label}: ${Date.now() - started} ms status=${r.status} signal=${r.signal} error=${r.error?.code ?? ""} stdout=${(r.stdout ?? "").slice(0, 300)} stderr=${(r.stderr ?? "").slice(0, 600)}`,
     );
   }
+  // Which inherited variable does PowerShell need? Drop one at a time from
+  // the inherited environment and name each whose absence makes it slow.
+  const needed = [];
+  for (const name of Object.keys(process.env)) {
+    const env = { ...process.env };
+    delete env[name];
+    const started = Date.now();
+    const r = spawnSync(powershell(), powershellArgs(reader), {
+      encoding: "utf8",
+      timeout: 4000,
+      env,
+      input: "",
+    });
+    if (r.status !== 0 || Date.now() - started > 3000) needed.push(name);
+  }
+  log(`variables PowerShell needs: ${needed.join(", ") || "none on its own"}`);
+  const pinned = { ...process.env, PSModulePath: powershellEnv().PSModulePath };
+  const started = Date.now();
+  const p = spawnSync(powershell(), powershellArgs(reader), {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: pinned,
+    input: "",
+  });
+  log(
+    `reader with the inherited environment and BitBot's PSModulePath: ${Date.now() - started} ms status=${p.status}`,
+  );
   log(
     `policy: ${run(["-NoLogo", "-NoProfile", "-Command", "Get-ExecutionPolicy -List | Out-String"])}`,
   );
