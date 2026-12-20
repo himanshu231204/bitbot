@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
+A developer preview that runs from source (Node.js and Python); there is still no installer, no signed build and no bundled worker (#53, #54, #55). Desktop drawing is on by default on Windows. Gemini Live, memory, desktop actions (`read_screen`, `click_element`, `open_app`, `edit_file`) and the session spend limit are opt-in and have not yet been verified end to end on real Windows hardware. Pointing (`show_annotation`), MCP connectors (`packages/integrations`) and the Ollama/Gemma offline session are not yet wired into the desktop app.
+
 ### Security
 
 - Build tooling: `node-gyp` is overridden to 13.2.0, which moves `tar` to 8.1.10 and clears the Dependabot alerts for `tar`. Its releases ask for Node 22.22.2+, 24.15+ or 26+, so older versions print an engine warning on install (#125).
@@ -107,6 +111,8 @@ First foundation release. BitBot does not run as an assistant yet: the Electron 
 - `QUICKSTART.md` and `DEVELOPMENT.md` for contributors, a `.env.example` for the Gemini API key, a quickstart demo input for the fake worker session, and a test that keeps that input valid (#23).
 - Release workflow: publishing a GitHub release attaches the worker wheel and source archive and the contracts package to the release, and publishes `@himanshu231204/bitbot-contracts` to GitHub Packages.
 
-[Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/himanshu231204/bitbot/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/himanshu231204/bitbot/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/himanshu231204/bitbot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/himanshu231204/bitbot/releases/tag/v0.1.0
