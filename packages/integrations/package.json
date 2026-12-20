@@ -1,6 +1,6 @@
 {
   "name": "@bitbot/integrations",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Connector plugin host: MCP over stdio and Streamable HTTP, driven by Electron main",
   "license": "MIT",
@@ -11,7 +11,7 @@
     "src"
   ],
   "dependencies": {
-    "@bitbot/contracts": "0.3.0"
+    "@bitbot/contracts": "0.4.0"
   },
   "type": "module"
 }

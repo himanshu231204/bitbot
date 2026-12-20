@@ -16,7 +16,7 @@
 
 BitBot is an open-source, voice-first assistant for Windows. You talk while you work, it sees your screen through Gemini Live, answers out loud, and points, draws or clicks for you. Electron main stays in charge: the model only proposes, and the desktop checks every proposal before anything happens.
 
-> **v0.3.0 developer preview.** It runs from source with Node.js and Python; there is no installer or signed build yet. The default fake session needs no API key and receives neither Gemini API-key environment variable. Gemini Live is opt-in (`BITBOT_SESSION=gemini_live`; the bar asks for your own Gemini API key and keeps it in Windows secure storage) and has not yet been checked end to end on Windows hardware. See the [changelog](CHANGELOG.md) for known limits.
+> **v0.4.0 developer preview.** It runs from source with Node.js and Python; there is no installer or signed build yet. The default fake session needs no API key and receives neither Gemini API-key environment variable. Gemini Live is opt-in (`BITBOT_SESSION=gemini_live`; the bar asks for your own Gemini API key and keeps it in Windows secure storage) and has not yet been checked end to end on Windows hardware. See the [changelog](CHANGELOG.md) for known limits.
 >
 > **Early development.** BitBot talks, draws diagrams and draws on the desktop today. Clicking, opening apps and editing files work behind opt-in settings and have not been checked on a real Windows PC. Pointing at a control and connectors are built in parts but not yet connected to the app. [What BitBot can do today](#what-bitbot-can-do-today) has the details.
 
