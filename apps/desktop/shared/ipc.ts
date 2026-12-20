@@ -9,6 +9,7 @@
 
 export const CHANNELS = {
   appInfo: "bitbot:app-info",
+  setBarView: "bitbot:set-bar-view",
   startSession: "bitbot:start-session",
   endSession: "bitbot:end-session",
   stopTask: "bitbot:stop-task",
@@ -133,6 +134,8 @@ export interface DiagramEvent {
     nodes: { id: string; label: string }[];
     edges: { from: string; to: string; label?: string }[];
   };
+  /** Set by main: true when the diagram was also drawn on the desktop overlay. */
+  onDesktop?: boolean;
 }
 
 /** Model speech for playback: one PCM chunk, or a request to drop queued audio. */
@@ -168,7 +171,10 @@ export interface MemoryStatus {
 export type Unsubscribe = () => void;
 
 /** What the preload exposes on `window.bitbot`. */
+export type BarView = "compact" | "expanded";
+
 export interface BitBotApi {
+  setBarView(view: BarView): Promise<void>;
   appInfo(): Promise<AppInfo>;
   /** The session state now, for a page that (re)loads while a session runs. */
   sessionState(): Promise<BridgeState>;

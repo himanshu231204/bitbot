@@ -20,6 +20,8 @@ BitBot is an open-source, voice-first assistant for Windows. You talk while you 
 >
 > **Early development.** BitBot talks, draws diagrams and draws on the desktop today. Clicking, opening apps and editing files work behind opt-in settings and have not been checked on a real Windows PC. Pointing at a control and connectors are built in parts but not yet connected to the app. [What BitBot can do today](#what-bitbot-can-do-today) has the details.
 
+The floating BitBot bar uses the original mascot and starts compact; expand for typed requests, settings and canvas. Press Ctrl+Shift+Space to reveal/focus BitBot (hide only when idle).
+
 ## How it works
 
 <p align="center">

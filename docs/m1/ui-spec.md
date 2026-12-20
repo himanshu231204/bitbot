@@ -4,7 +4,7 @@ This is the behaviour contributors build against for the bar (#14) and the canva
 
 ## The bar
 
-A small, always-available window (560 × 220 by default). Left to right:
+A floating, always-on-top BitBot window starts compact (520 × 180 DIP), with the original local mascot. Expand reveals typed requests, memory, key settings, transcript and canvas (720 × 640 DIP); both modes are bounded by the display work area. The core controls and privacy indicators remain at the top. Required key setup and a new diagram automatically expand the view, unless the diagram is already drawn on the desktop overlay. Collapse keeps drafts and canvas edits.
 
 | Element | ID | Behaviour |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ A small, always-available window (560 × 220 by default). Left to right:
 | Pause / Resume sharing | `#share` | Toggles screen capture without muting the mic or blocking typed input. Reads `"Pause sharing"` when active, `"Resume sharing"` when paused (`aria-pressed="true"`), or `"Screen off"` (disabled) when off |
 | Mute | `#mute` | Stops sending mic audio and drains queued audio. Screen sharing keeps running. `aria-pressed` reflects the state. In a session without the mic it reads `"Mic off"` and is disabled |
 | Stop | `#stop` | Cancels the current task, keeps the session open. Enabled while a task is running or speech is playing |
+| Expand / Collapse | `#bar-expand` | Switch presentation; required key setup remains expanded |
 | Text box | `#ask-text` | Type a request instead of speaking. Enter sends. Works while BitBot is speaking or screen sharing is paused |
 | Notice line | `#notice` | `role="alert"` for errors and safe fixed-string media notices (reconnect state, dropped chunk/frame counts, discontinuity resets). Never renders raw model or payload text |
 | Footer | `#about` | Version, Electron version, platform |
@@ -40,7 +41,7 @@ Rules:
 
 ## The canvas
 
-Opens as a panel under the bar's controls when a `diagram` arrives; main grows the bar window to 720 × 640 the first time (never smaller than the user made it). Built with React Flow (`@xyflow/react`), which handles dragging and keeps edges attached. Code: `apps/desktop/renderer/src/canvas/`.
+Opens as a panel under the bar's controls when a `diagram` arrives; the expanded presentation is bounded by the display work area. Built with React Flow (`@xyflow/react`), which handles dragging and keeps edges attached. Code: `apps/desktop/renderer/src/canvas/`.
 
 - Nodes are rounded boxes with a label; edges are arrows. The v0 diagram schema has no node positions (only `id` and `label`), so the canvas lays nodes out itself, left to right in input order, and keeps the user's moves locally. Sending positions to the model and back needs a schema change in `diagram.v0.schema.json` and both validators (Node and Python), with fixtures; do that in its own PR.
 - The user can drag nodes. Edges stay attached to their nodes while dragging and after drop.
@@ -55,7 +56,7 @@ Opens as a panel under the bar's controls when a `diagram` arrives; main grows t
 | Key | Action |
 | --- | --- |
 | Esc, Esc within 1 second | Stop the current task (same as the Stop button) |
-| Ctrl+Shift+Space | Start or end session (global shortcut, configurable later) |
+| Ctrl+Shift+Space | Reveal/focus BitBot; hide only when focused and idle (global shortcut; macOS Control+Space) |
 | Ctrl+M | Mute / unmute |
 | Tab / Shift+Tab | Move between controls in a visible order |
 | Enter | Send the text box |

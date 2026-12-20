@@ -63,9 +63,26 @@ const near = (a, b, px = 8) => Math.hypot(a.x - b.x, a.y - b.y) <= px;
 test("a fixed transcript draws the diagram, and an edge follows its node when it moves", async () => {
   session = await launch();
   const { page } = session;
+  assert.equal(await page.locator("#bar-expand").getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator("#ask-text").isVisible(), false);
+  assert.equal(await page.locator("#screen-status").isVisible(), true);
+  assert.equal(await page.locator("#mic-status").isVisible(), true);
+  if (process.env.BITBOT_E2E_COMPACT_SCREENSHOT) {
+    await page.screenshot({ path: process.env.BITBOT_E2E_COMPACT_SCREENSHOT });
+  }
   await startSession(page);
-  await ask(page, "Mic se model tak ka flow draw karo");
+  await page.locator("#bar-expand").click();
+  await page.evaluate(() => window.bitbot.sendText("Mic se model tak ka flow draw karo"));
   await waitForNodes(page, ["mic", "live", "model"]);
+  assert.equal(await page.locator("#bar-expand").getAttribute("aria-expanded"), "true");
+  await page.locator("#canvas").scrollIntoViewIfNeeded();
+  await expectEventually(page, "expanded window bounds", async () => {
+    const height = await page.evaluate(() => window.outerHeight);
+    return { ok: height > 180, seen: height };
+  });
+  if (process.env.BITBOT_E2E_EXPANDED_SCREENSHOT) {
+    await page.screenshot({ path: process.env.BITBOT_E2E_EXPANDED_SCREENSHOT });
+  }
 
   const before = await expectEventually(page, "both edges to be drawn", async () => {
     const edges = await readEdges(page);
@@ -110,6 +127,16 @@ test("a fixed transcript draws the diagram, and an edge follows its node when it
     assert.ok(near(e.end, e.targetHandle), `edge ${e.from}->${e.to} still ends at its target`);
   }
   assert.notDeepEqual(after[0].end, before[0].end, "the edge into the moved node moved with it");
+  const node = page.locator('#canvas .react-flow__node[data-id="live"]');
+  const transform = await node.evaluate((el) => el.style.transform);
+  await page.locator("#bar-expand").click();
+  assert.equal(await node.isVisible(), false);
+  await page.locator("#bar-expand").click();
+  assert.equal(
+    await node.evaluate((el) => el.style.transform),
+    transform,
+    "local node position is retained",
+  );
 });
 
 test("an invalid edge shows a recoverable error and the session keeps working", async () => {

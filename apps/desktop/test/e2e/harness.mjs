@@ -44,7 +44,7 @@ export async function launch(env = {}) {
     page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
     const proc = app.process();
     proc.stderr?.on("data", (d) => logs.push(`stderr: ${d}`.trimEnd()));
-    await page.locator("#about").waitFor();
+    await page.locator("#about").waitFor({ state: "attached" });
     return { app, page, logs };
   } catch (error) {
     await app.close().catch(() => {});
@@ -98,6 +98,8 @@ export async function waitForNodes(page, ids, timeout) {
 
 export async function startSession(page) {
   await page.locator("#session").click();
+  if ((await page.locator("#bar-expand").getAttribute("aria-expanded")) === "false")
+    await page.locator("#bar-expand").click();
   await page.locator("#ask-text").waitFor({ state: "visible" });
   await expectEventually(page, "the session to be listening", async () => {
     const enabled = await page.locator("#ask-text").isEnabled();
@@ -106,6 +108,8 @@ export async function startSession(page) {
 }
 
 export async function ask(page, text) {
+  if ((await page.locator("#bar-expand").getAttribute("aria-expanded")) === "false")
+    await page.locator("#bar-expand").click();
   await page.locator("#ask-text").fill(text);
   await page.locator("button[aria-label=Send]").click();
 }
