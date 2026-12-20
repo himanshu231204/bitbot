@@ -47,6 +47,13 @@ import {
   type SetApiKeyResult,
   type SpeechAudioEvent,
 } from "../shared/ipc";
+import {
+  barBounds,
+  isBarView,
+  mayHideBar,
+  registerBarShortcut,
+  toggleBarShortcut,
+} from "./bar-window";
 import { CostMeter, parseSpendLimit } from "./cost-meter";
 import { KeyStore, redactSecrets, safeStorageCipher } from "./key-store";
 import {
@@ -101,11 +108,15 @@ const ICON = path.join(
 );
 
 function createBar(): BrowserWindow {
+  const initial = barBounds(
+    screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+    "compact",
+  );
   const win = new BrowserWindow({
-    width: 560,
-    height: 280,
-    minWidth: 420,
-    minHeight: 160,
+    ...initial,
+    minWidth: initial.width,
+    minHeight: initial.height,
+    alwaysOnTop: true,
     title: "BitBot",
     icon: ICON,
     backgroundColor: "#000000",
@@ -530,20 +541,6 @@ function getDesktopDrawing(): DesktopDrawing {
   return desktopDrawing;
 }
 
-/** The bar's size once it shows a diagram: room for the canvas under the controls. */
-const CANVAS_WINDOW = { width: 720, height: 640 } as const;
-
-/**
- * The canvas is a panel in the bar (docs/m1/ui-spec.md), so grow the bar when
- * the first diagram arrives. Never shrink it: the user may have made it bigger.
- */
-function showCanvas(bar: BrowserWindow): void {
-  if (bar.isDestroyed() || bar.isMaximized() || bar.isFullScreen()) return;
-  const [width = 0, height = 0] = bar.getSize();
-  if (width >= CANVAS_WINDOW.width && height >= CANVAS_WINDOW.height) return;
-  bar.setSize(Math.max(width, CANVAS_WINDOW.width), Math.max(height, CANVAS_WINDOW.height));
-}
-
 function createTimingLog(): TimingLog {
   const model = process.env.BITBOT_LIVE_MODEL;
   return new TimingLog(process.env.BITBOT_TIMING_LOG, {
@@ -569,6 +566,8 @@ interface BridgeHandle {
   clearAudioQueue(): void;
   sendMediaState(): void;
   cost: CostMeter;
+  playbackPending(): boolean;
+  acknowledgePlaybackFlush(): void;
 }
 
 function createBridge(
@@ -592,7 +591,11 @@ function createBridge(
   const log = (line: string) =>
     console.error(`[bitbot] ${redactSecrets(line, [keyStore?.get(), shellKey()])}`);
 
-  const sendSpeechAudio = (event: SpeechAudioEvent) => send(EVENTS.speechAudio, event);
+  let playbackPending = false;
+  const sendSpeechAudio = (event: SpeechAudioEvent) => {
+    if (event.kind === "chunk") playbackPending = true;
+    send(EVENTS.speechAudio, event);
+  };
   const flushSpeech = () => sendSpeechAudio({ kind: "flush" });
 
   // The media channel for the current session. Its port and token stay in main.
@@ -805,8 +808,7 @@ function createBridge(
         const barDisplay = bar.isDestroyed()
           ? undefined
           : String(screen.getDisplayMatching(bar.getBounds()).id);
-        const onDesktop = getDesktopDrawing().showDiagram(event.diagram, barDisplay);
-        if (!onDesktop) showCanvas(bar);
+        getDesktopDrawing().showDiagram(event.diagram, barDisplay);
         send(EVENTS.diagram, event);
       },
       draw: (request) => getDesktopDrawing().draw(request),
@@ -838,6 +840,11 @@ function createBridge(
     },
     sendMediaState,
     cost,
+    playbackPending: () => playbackPending,
+    acknowledgePlaybackFlush: () => {
+      // Only a shutdown flush can make this session eligible for idle hiding.
+      if (bridge.state === "idle") playbackPending = false;
+    },
   };
 }
 
@@ -846,7 +853,7 @@ function registerIpc(
   mic: MicSession,
   timingLog: TimingLog,
   memory: MemoryService,
-): { bridge: () => WorkerBridge | null } {
+): { bridge: () => WorkerBridge | null; canHide: () => boolean } {
   let handle: BridgeHandle | null = null;
   let starting: Promise<void> | null = null;
   let consent: Consent = { screen: false, mic: false };
@@ -902,6 +909,14 @@ function registerIpc(
   const fromBar = (event: IpcMainInvokeEvent) =>
     !bar.isDestroyed() && event.sender === bar.webContents;
 
+  ipcMain.handle(CHANNELS.setBarView, (event, view: unknown) => {
+    if (!fromBar(event) || !isBarView(view) || bar.isMaximized() || bar.isFullScreen()) return;
+    const current = bar.getBounds();
+    const area = screen.getDisplayMatching(current).workArea;
+    const minimum = barBounds(area, "compact");
+    bar.setMinimumSize(minimum.width, minimum.height);
+    bar.setBounds(barBounds(area, view, current));
+  });
   ipcMain.handle(CHANNELS.appInfo, (): AppInfo => ({
     name: app.getName(),
     version: app.getVersion(),
@@ -1037,6 +1052,7 @@ function registerIpc(
   ipcMain.on(CHANNELS.playbackFlushed, (event) => {
     if (!bar.isDestroyed() && event.sender === bar.webContents) {
       handle?.bridge.recordPlaybackFlushed();
+      handle?.acknowledgePlaybackFlush();
     }
   });
   ipcMain.handle(CHANNELS.endSession, async (event) => {
@@ -1117,7 +1133,17 @@ function registerIpc(
       recoverable: true,
     });
   });
-  return { bridge: () => handle?.bridge ?? null };
+  return {
+    bridge: () => handle?.bridge ?? null,
+    canHide: () =>
+      mayHideBar({
+        starting: starting !== null,
+        playbackPending: handle?.playbackPending() ?? false,
+        bridgeState: handle?.bridge.state ?? "idle",
+        mic: mic.state,
+        screen: screenStatus.state,
+      }),
+  };
 }
 
 if (handleSquirrelEvent(() => app.quit())) {
@@ -1158,6 +1184,19 @@ if (handleSquirrelEvent(() => app.quit())) {
     hardenSession(() => window, mic);
     const bar = (window = createBar());
     const ipc = registerIpc(bar, mic, timingLog, memory);
+    bar.on("minimize", () => {
+      if (!ipc.canHide()) toggleBarShortcut(bar, false);
+    });
+    const accelerator = process.platform === "darwin" ? "Control+Space" : "Control+Shift+Space";
+    const releaseShortcut = registerBarShortcut(
+      accelerator,
+      (key, callback) => globalShortcut.register(key, callback),
+      (key) => globalShortcut.unregister(key),
+      () => toggleBarShortcut(bar, ipc.canHide()),
+    );
+    if (releaseShortcut) app.once("will-quit", releaseShortcut);
+    else console.warn("[bitbot] Show/focus shortcut is unavailable; use the app window.");
+
     // Send shutdown to the worker and wait for it before quitting.
     let quitting = false;
     app.on("before-quit", (event) => {
@@ -1176,8 +1215,7 @@ if (handleSquirrelEvent(() => app.quit())) {
       });
     });
     app.on("second-instance", () => {
-      if (bar.isMinimized()) bar.restore();
-      bar.focus();
+      toggleBarShortcut(bar, false);
     });
   });
   app.on("window-all-closed", () => app.quit());

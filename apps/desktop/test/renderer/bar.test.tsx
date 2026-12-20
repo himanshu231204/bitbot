@@ -22,6 +22,7 @@ vi.mock("@/speech/playback", () => ({
 
 type BitBot = {
   appInfo: ReturnType<typeof vi.fn>;
+  setBarView: ReturnType<typeof vi.fn>;
   sessionState: ReturnType<typeof vi.fn>;
   screenStatus: ReturnType<typeof vi.fn>;
   setScreenPaused: ReturnType<typeof vi.fn>;
@@ -66,6 +67,7 @@ let onErrorCb: ((e: any) => void) | null;
 
 function makeBitbot(): BitBot {
   return {
+    setBarView: vi.fn().mockResolvedValue(undefined),
     appInfo: vi.fn().mockResolvedValue({ version: "0.2.0", electron: "30", platform: "win32" }),
     sessionState: vi.fn().mockResolvedValue("idle"),
     screenStatus: vi.fn().mockResolvedValue({ state: "off", to: "local" }),
@@ -166,8 +168,42 @@ function setNow(n: number) {
   (performance.now as any).mockImplementation(() => n);
 }
 
+test("compact bar keeps privacy controls and Stop visible without showing the composer", () => {
+  render(<Bar />);
+  expect(screen.getByRole("button", { name: "Expand BitBot" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(screen.getByRole("button", { name: /Stop/ })).toBeVisible();
+  expect(document.getElementById("screen-status")).toBeVisible();
+  expect(document.getElementById("mic-status")).toBeVisible();
+  expect(screen.getByLabelText(/Type a request/)).not.toBeVisible();
+  expect(document.querySelector("header img")?.getAttribute("src")).toContain("bitbot-64.png");
+});
+
+test("expanding and collapsing preserves the draft and gives focus back to the toggle", () => {
+  render(<Bar />);
+  actState("listening");
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
+  const input = screen.getByLabelText(/Type a request/);
+  expect(input).toBeVisible();
+  fireEvent.change(input, { target: { value: "A draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Collapse BitBot" }));
+  expect(input).not.toBeVisible();
+  expect(screen.getByRole("button", { name: "Expand BitBot" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
+  expect(input).toHaveValue("A draft");
+  expect(bitbot.setBarView.mock.calls.map(([view]) => view)).toEqual([
+    "compact",
+    "expanded",
+    "compact",
+    "expanded",
+  ]);
+});
+
 test("starts idle: Start button, Stop disabled, input disabled", () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   expect(screen.getByRole("button", { name: /Start session/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
   expect(screen.getByLabelText(/Type a request/)).toBeDisabled();
@@ -176,6 +212,7 @@ test("starts idle: Start button, Stop disabled, input disabled", () => {
 
 test("Start then End toggles session and input state", () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   fireEvent.click(screen.getByRole("button", { name: /Start session/ }));
   expect(bitbot.startSession).toHaveBeenCalledTimes(1);
   actState("listening");
@@ -221,6 +258,7 @@ test("Mute toggles when the mic is on", () => {
 
 test("Send a typed request", async () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   actState("listening");
   const input = screen.getByLabelText(/Type a request/);
   act(() => {
@@ -285,6 +323,7 @@ test("Separate screen and mic indicators update independently", () => {
 
 test("Pause sharing toggles screen capture without muting mic or blocking text input", () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   const share = document.getElementById("share") as HTMLButtonElement;
   expect(share).toBeDisabled();
   expect(share).toHaveTextContent("Screen off");
@@ -356,6 +395,7 @@ test("Playback flush notifies main through playbackFlushed", () => {
 
 test("Transcript: user and model lines, partials dimmed and hidden", () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   actTranscript({ taskId: "t-1", role: "user", text: "Draw the flow", final: false });
   actTranscript({ taskId: "t-1", role: "model", text: "Drawing it.", final: true });
   expect(screen.getByText(/You: Draw the flow/)).toBeInTheDocument();
@@ -368,6 +408,7 @@ test("Transcript: user and model lines, partials dimmed and hidden", () => {
 
 test("Ctrl+M mutes, but not while focused in the request box", () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   actState("listening");
   actMic({ state: "live", to: "local" });
   fireEvent.keyDown(window, { key: "m", ctrlKey: true });
@@ -405,6 +446,7 @@ test("Stop is disabled once speech is flushed", () => {
 
 test("Transcript: partials are replaced in place by later partials and the final", () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   actTranscript({ taskId: "t-1", role: "user", text: "Draw", final: false });
   actTranscript({ taskId: "t-1", role: "user", text: "Draw the", final: false });
   actTranscript({ taskId: "t-1", role: "user", text: "Draw the flow", final: true });
@@ -416,6 +458,7 @@ test("Transcript: partials are replaced in place by later partials and the final
 
 test("Transcript: cleared when a new session starts", () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   actTranscript({ taskId: "t-1", role: "user", text: "Draw the flow", final: true });
   expect(screen.getByText(/You: Draw the flow/)).toBeInTheDocument();
   actState("starting");
@@ -467,6 +510,7 @@ test("Canvas: a diagram opens the canvas", () => {
   actState("working");
   actDiagram(twoBoxes("t-1", "Mic", "Model"));
   const canvas = screen.getByRole("region", { name: "Diagram" });
+  expect(screen.getByRole("button", { name: "Collapse BitBot" })).toBeEnabled();
   expect(canvas).toHaveTextContent("Mic");
   expect(canvas).toHaveTextContent("Model");
 });
@@ -507,6 +551,7 @@ test("Canvas: cleared when a new session starts", () => {
 
 test("Remember conversations starts off, and says nothing is saved", async () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   const toggle = await screen.findByRole("button", { name: /Remember conversations/ });
   expect(toggle).toHaveAttribute("aria-pressed", "false");
   expect(screen.getByRole("button", { name: /Forget everything/ })).toBeDisabled();
@@ -515,6 +560,7 @@ test("Remember conversations starts off, and says nothing is saved", async () =>
 
 test("turning Remember conversations on asks main and shows the result", async () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   const toggle = await screen.findByRole("button", { name: /Remember conversations/ });
   fireEvent.click(toggle);
   await act(async () => {});
@@ -528,6 +574,7 @@ test("turning Remember conversations on asks main and shows the result", async (
 test("if the user says no in main's dialog the toggle stays off", async () => {
   bitbot.setMemoryEnabled.mockResolvedValue({ enabled: false, count: 0 });
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   fireEvent.click(await screen.findByRole("button", { name: /Remember conversations/ }));
   await act(async () => {});
   expect(screen.getByRole("button", { name: /Remember conversations/ })).toHaveAttribute(
@@ -539,6 +586,7 @@ test("if the user says no in main's dialog the toggle stays off", async () => {
 test("shows how many memories are saved and lets the user forget them", async () => {
   bitbot.memoryStatus.mockResolvedValue({ enabled: true, count: 3 });
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   expect(await screen.findByText(/3 memories saved/)).toBeInTheDocument();
   const forget = screen.getByRole("button", { name: /Forget everything/ });
   expect(forget).toBeEnabled();
@@ -553,6 +601,7 @@ test("Forget everything leaves the count alone when the user cancels", async () 
   bitbot.memoryStatus.mockResolvedValue({ enabled: true, count: 3 });
   bitbot.forgetMemory.mockResolvedValue({ enabled: true, count: 3 });
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   fireEvent.click(await screen.findByRole("button", { name: /Forget everything/ }));
   await act(async () => {});
   expect(screen.getByText(/3 memories saved/)).toBeInTheDocument();
@@ -562,6 +611,7 @@ test("Forget everything leaves the count alone when the user cancels", async () 
 test("a failing memory call is reported, not thrown", async () => {
   bitbot.setMemoryEnabled.mockRejectedValue(new Error("nope"));
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   fireEvent.click(await screen.findByRole("button", { name: /Remember conversations/ }));
   await act(async () => {});
   expect(screen.getByRole("alert")).toHaveTextContent(/memory setting/i);
@@ -569,6 +619,7 @@ test("a failing memory call is reported, not thrown", async () => {
 
 test("the memory row never sends text anywhere itself", async () => {
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   await screen.findByRole("button", { name: /Remember conversations/ });
   expect(bitbot.sendText).not.toHaveBeenCalled();
 });
@@ -644,6 +695,8 @@ test("a Gemini session without a key asks for it and saves it without echoing it
   bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });
   render(<Bar />);
   const field = (await screen.findByLabelText(/gemini api key/i)) as HTMLInputElement;
+  expect(field).toBeVisible();
+  expect(screen.getByRole("button", { name: "Collapse BitBot" })).toBeDisabled();
   expect(field.type).toBe("password");
   expect(field.autocomplete).toBe("off");
   fireEvent.change(field, { target: { value: "  fake-test-key  " } });
@@ -679,6 +732,7 @@ test("the fake session needs no key and shows no key form", async () => {
 test("a saved key can be replaced or removed from the bar", async () => {
   bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: true });
   render(<Bar />);
+  fireEvent.click(screen.getByRole("button", { name: "Expand BitBot" }));
   fireEvent.click(await screen.findByRole("button", { name: /replace api key/i }));
   expect(await screen.findByLabelText(/gemini api key/i)).toBeTruthy();
   bitbot.apiKeyStatus.mockResolvedValue({ required: true, configured: false });

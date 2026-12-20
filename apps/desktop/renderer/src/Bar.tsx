@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Brain,
+  ChevronDown,
+  ChevronUp,
   KeyRound,
   Mic,
   MicOff,
@@ -95,6 +97,8 @@ function formatCost(cost: CostStatus): string {
 }
 
 export function Bar() {
+  const [expanded, setExpanded] = useState(false);
+  const expandButton = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<BridgeState>("idle");
   const [screenStatus, setScreenStatus] = useState<ScreenStatus>({ state: "off", to: "local" });
   const [notice, setNotice] = useState("");
@@ -118,6 +122,12 @@ export function Bar() {
   const [keyText, setKeyText] = useState("");
   const [keyProblem, setKeyProblem] = useState("");
   const showKeyForm = keyStatus.required && (!keyStatus.configured || editingKey);
+  const isExpanded = expanded || showKeyForm;
+  useEffect(() => {
+    void window.bitbot
+      .setBarView(isExpanded ? "expanded" : "compact")
+      .catch(() => setNotice("BitBot could not resize its window."));
+  }, [isExpanded]);
   const refreshKeyStatus = () =>
     window.bitbot
       .apiKeyStatus()
@@ -164,6 +174,7 @@ export function Bar() {
       // one replaces the canvas. An invalid one never arrives: main reports it
       // as an error instead, and the previous diagram stays.
       window.bitbot.onDiagram((e) => {
+        setExpanded(true);
         setDiagram((current) => ({ event: e, version: (current?.version ?? 0) + 1 }));
         setNotice(
           `Diagram ready: ${e.diagram.nodes.length} boxes, ${e.diagram.edges.length} arrows`,
@@ -334,7 +345,8 @@ export function Bar() {
       .catch(() => setNotice("The saved memories could not be forgotten."));
   };
 
-  const status = bridgeOk ? STATUS[state] : "Bridge unavailable";
+  const sessionStatus = speaking && state === "listening" ? "Speaking" : STATUS[state];
+  const status = bridgeOk ? sessionStatus : "Bridge unavailable";
 
   const toggleSession = () => {
     const ending = inSession;
@@ -391,184 +403,107 @@ export function Bar() {
   };
 
   return (
-    <main aria-label="BitBot" className="flex h-full flex-col gap-3 bg-card p-4">
-      <header className="flex items-center gap-3">
-        <img src={logo} alt="" width={32} height={32} className="size-8" />
-        <h1 className="text-base font-semibold">BitBot</h1>
-        <p
-          id="status"
-          role="status"
-          aria-live="polite"
-          className="ml-auto truncate text-sm text-muted-foreground"
-        >
-          {status}
-        </p>
-      </header>
-
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-        <p
-          id="screen-status"
-          role="status"
-          className={screenStatus.state === "active" ? "text-primary" : "text-muted-foreground"}
-        >
-          {screenSharingLine(screenStatus)}
-        </p>
-        <p
-          id="mic-status"
-          role="status"
-          className={mic.state === "live" ? "text-primary" : "text-muted-foreground"}
-        >
-          {micSharingLine(mic)}
-        </p>
-      </div>
-
-      <div role="toolbar" aria-label="Session controls" className="flex flex-wrap gap-2">
-        <Button id="session" size="sm" onClick={toggleSession}>
-          {inSession ? <Power /> : <Play />}
-          {inSession ? "End session" : "Start session"}
-        </Button>
-        <Button
-          id="share"
-          size="sm"
-          variant="outline"
-          aria-pressed={screenPaused}
-          disabled={screenOff}
-          title={
-            screenOff
-              ? "Screen sharing is off"
-              : screenPaused
-                ? "Resume screen sharing"
-                : "Pause screen sharing"
-          }
-          onClick={toggleScreenPause}
-        >
-          {screenOff ? <MonitorOff /> : screenPaused ? <Play /> : <Pause />}
-          {screenOff ? "Screen off" : screenPaused ? "Resume sharing" : "Pause sharing"}
-        </Button>
-        <Button
-          id="mute"
-          size="sm"
-          variant="outline"
-          aria-pressed={mic.state === "muted"}
-          disabled={mic.state === "off"}
-          title={mic.state === "muted" ? "Unmute the microphone" : "Mute the microphone"}
-          onClick={toggleMute}
-        >
-          {mic.state === "muted" ? <MicOff /> : <Mic />}
-          {inSession && mic.state === "off" ? "Mic off" : "Mute"}
-        </Button>
-        <Button
-          id="stop"
-          size="sm"
-          variant="destructive"
-          disabled={state !== "working" && !speaking}
-          title="Stop the current task and silence BitBot"
-          onClick={() => void window.bitbot.stopTask()}
-        >
-          <Square /> Stop
-        </Button>
-      </div>
-
-      <div id="memory" className="flex flex-wrap items-center gap-2 text-sm">
-        <Button
-          id="memory-toggle"
-          size="sm"
-          variant="outline"
-          aria-pressed={memory.enabled}
-          title={
-            memory.enabled
-              ? "Stop saving new memories. Saved ones stay until you forget them."
-              : "Save short text notes about your tasks on this computer"
-          }
-          onClick={toggleMemory}
-        >
-          <Brain /> Remember conversations
-        </Button>
-        <Button
-          id="memory-forget"
-          size="sm"
-          variant="outline"
-          disabled={memory.count === 0}
-          title="Delete every saved memory"
-          onClick={forgetMemory}
-        >
-          <Trash2 /> Forget everything
-        </Button>
-        <p id="memory-status" role="status" className="text-muted-foreground">
-          {memoryLine(memory)}
-        </p>
-      </div>
-      {showKeyForm && (
-        <form id="api-key" autoComplete="off" className="flex flex-col gap-2" onSubmit={saveKey}>
-          <p className="text-sm">
-            BitBot needs a Gemini API key. Your spoken and typed requests and the screen you share
-            are sent to Google. On the free tier, Google may use that content to improve its
-            products. The key is kept in Windows secure storage and is never shown again.
+    <main aria-label="BitBot" className="flex h-full flex-col gap-2 overflow-y-auto bg-card p-2">
+      <div className="sticky top-0 z-10 flex shrink-0 flex-col gap-1 bg-card">
+        <header className="flex shrink-0 items-center gap-3">
+          <img
+            src={logo}
+            alt=""
+            width={isExpanded ? 32 : 24}
+            height={isExpanded ? 32 : 24}
+            className={isExpanded ? "size-8 shrink-0" : "size-6 shrink-0"}
+          />
+          <h1 className="text-base font-semibold">BitBot</h1>
+          <p
+            id="status"
+            role="status"
+            aria-live="polite"
+            className="ml-auto truncate text-sm text-muted-foreground"
+          >
+            {status}
           </p>
-          <label className="sr-only" htmlFor="api-key-text">
-            Gemini API key
-          </label>
-          <div className="flex gap-2">
-            <Input
-              id="api-key-text"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="Paste your Gemini API key"
-              value={keyText}
-              onChange={(e) => setKeyText(e.target.value)}
-            />
-            <Button type="submit" size="sm" disabled={!keyText.trim()}>
-              Save key
-            </Button>
-          </div>
-          {keyStatus.configured && (
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setEditingKey(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={removeKey}>
-                Remove saved key
-              </Button>
-            </div>
-          )}
-          <p role="alert" className="min-h-4 text-xs text-destructive">
-            {keyProblem}
+          <Button
+            ref={expandButton}
+            id="bar-expand"
+            size="sm"
+            variant="ghost"
+            aria-label={isExpanded ? "Collapse BitBot" : "Expand BitBot"}
+            aria-expanded={isExpanded}
+            aria-controls="bar-details"
+            disabled={showKeyForm}
+            onClick={() => {
+              setExpanded(!isExpanded);
+              expandButton.current?.focus();
+            }}
+          >
+            {isExpanded ? <ChevronUp /> : <ChevronDown />}
+          </Button>
+        </header>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          <p
+            id="screen-status"
+            role="status"
+            className={screenStatus.state === "active" ? "text-primary" : "text-muted-foreground"}
+          >
+            {screenSharingLine(screenStatus)}
           </p>
-        </form>
-      )}
+          <p
+            id="mic-status"
+            role="status"
+            className={mic.state === "live" ? "text-primary" : "text-muted-foreground"}
+          >
+            {micSharingLine(mic)}
+          </p>
+        </div>
 
-      <form id="ask" autoComplete="off" className="flex gap-2" onSubmit={submit}>
-        <label className="sr-only" htmlFor="ask-text">
-          Type a request
-        </label>
-        <Input
-          id="ask-text"
-          placeholder={running ? "Type a request" : "Start a session to type a request"}
-          maxLength={MAX_TEXT_LENGTH}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          disabled={!running}
-        />
-        <Button
-          type="submit"
-          size="icon"
-          variant="secondary"
-          aria-label="Send"
-          disabled={!running || !text.trim()}
-        >
-          <Send />
-        </Button>
-      </form>
-
-      <Transcript events={transcriptEvents} />
-
-      {diagram && <DiagramCanvas key={diagram.version} diagram={diagram.event.diagram} />}
+        <div role="toolbar" aria-label="Session controls" className="flex shrink-0 flex-wrap gap-2">
+          <Button id="session" size="sm" onClick={toggleSession}>
+            {inSession ? <Power /> : <Play />}
+            {inSession ? "End session" : "Start session"}
+          </Button>
+          <Button
+            id="share"
+            size="sm"
+            variant="outline"
+            aria-pressed={screenPaused}
+            disabled={screenOff}
+            title={
+              screenOff
+                ? "Screen sharing is off"
+                : screenPaused
+                  ? "Resume screen sharing"
+                  : "Pause screen sharing"
+            }
+            onClick={toggleScreenPause}
+          >
+            {screenOff ? <MonitorOff /> : screenPaused ? <Play /> : <Pause />}
+            {screenOff ? "Screen off" : screenPaused ? "Resume sharing" : "Pause sharing"}
+          </Button>
+          <Button
+            id="mute"
+            size="sm"
+            variant="outline"
+            aria-pressed={mic.state === "muted"}
+            disabled={mic.state === "off"}
+            title={mic.state === "muted" ? "Unmute the microphone" : "Mute the microphone"}
+            onClick={toggleMute}
+          >
+            {mic.state === "muted" ? <MicOff /> : <Mic />}
+            {inSession && mic.state === "off" ? "Mic off" : "Mute"}
+          </Button>
+          <Button
+            id="stop"
+            size="sm"
+            variant="destructive"
+            disabled={state !== "working" && !speaking}
+            title="Stop the current task and silence BitBot"
+            onClick={() => void window.bitbot.stopTask()}
+          >
+            <Square /> Stop
+          </Button>
+        </div>
+      </div>
 
       <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
         {lastLine}
@@ -582,20 +517,127 @@ export function Bar() {
         {notice}
       </p>
 
-      <footer id="about" className="mt-auto flex items-center gap-2 text-xs text-muted-foreground">
-        <span>{about}</span>
-        {keyStatus.required && keyStatus.configured && !editingKey && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="ml-auto"
-            onClick={() => setEditingKey(true)}
-          >
-            <KeyRound /> Replace API key
-          </Button>
+      <section id="bar-details" hidden={!isExpanded} className="space-y-3">
+        {showKeyForm && (
+          <form id="api-key" autoComplete="off" className="flex flex-col gap-2" onSubmit={saveKey}>
+            <p className="text-sm">
+              BitBot needs a Gemini API key. Your spoken and typed requests and the screen you share
+              are sent to Google. On the free tier, Google may use that content to improve its
+              products. The key is kept in Windows secure storage and is never shown again.
+            </p>
+            <label className="sr-only" htmlFor="api-key-text">
+              Gemini API key
+            </label>
+            <div className="flex gap-2">
+              <Input
+                id="api-key-text"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Paste your Gemini API key"
+                value={keyText}
+                onChange={(e) => setKeyText(e.target.value)}
+              />
+              <Button type="submit" size="sm" disabled={!keyText.trim()}>
+                Save key
+              </Button>
+            </div>
+            {keyStatus.configured && (
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setEditingKey(false)}
+                >
+                  Cancel
+                </Button>
+                <Button type="button" size="sm" variant="outline" onClick={removeKey}>
+                  Remove saved key
+                </Button>
+              </div>
+            )}
+            <p role="alert" className="min-h-4 text-xs text-destructive">
+              {keyProblem}
+            </p>
+          </form>
         )}
-      </footer>
+
+        <form id="ask" autoComplete="off" className="flex gap-2" onSubmit={submit}>
+          <label className="sr-only" htmlFor="ask-text">
+            Type a request
+          </label>
+          <Input
+            id="ask-text"
+            placeholder={running ? "Type a request" : "Start a session to type a request"}
+            maxLength={MAX_TEXT_LENGTH}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={!running}
+          />
+          <Button
+            type="submit"
+            size="icon"
+            variant="secondary"
+            aria-label="Send"
+            disabled={!running || !text.trim()}
+          >
+            <Send />
+          </Button>
+        </form>
+
+        <Transcript events={transcriptEvents} />
+
+        {diagram && <DiagramCanvas key={diagram.version} diagram={diagram.event.diagram} />}
+
+        <div id="memory" className="flex flex-wrap items-center gap-2 text-sm">
+          <Button
+            id="memory-toggle"
+            size="sm"
+            variant="outline"
+            aria-pressed={memory.enabled}
+            title={
+              memory.enabled
+                ? "Stop saving new memories. Saved ones stay until you forget them."
+                : "Save short text notes about your tasks on this computer"
+            }
+            onClick={toggleMemory}
+          >
+            <Brain /> Remember conversations
+          </Button>
+          <Button
+            id="memory-forget"
+            size="sm"
+            variant="outline"
+            disabled={memory.count === 0}
+            title="Delete every saved memory"
+            onClick={forgetMemory}
+          >
+            <Trash2 /> Forget everything
+          </Button>
+          <p id="memory-status" role="status" className="text-muted-foreground">
+            {memoryLine(memory)}
+          </p>
+        </div>
+
+        <footer
+          id="about"
+          className="mt-auto flex items-center gap-2 text-xs text-muted-foreground"
+        >
+          <span>{about}</span>
+          {keyStatus.required && keyStatus.configured && !editingKey && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="ml-auto"
+              onClick={() => setEditingKey(true)}
+            >
+              <KeyRound /> Replace API key
+            </Button>
+          )}
+        </footer>
+      </section>
     </main>
   );
 }

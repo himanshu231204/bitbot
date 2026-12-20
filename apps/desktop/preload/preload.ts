@@ -23,6 +23,7 @@ import type {
   Unsubscribe,
 } from "../shared/ipc";
 
+const SET_BAR_VIEW = "bitbot:set-bar-view";
 const APP_INFO = "bitbot:app-info";
 const START_SESSION = "bitbot:start-session";
 const END_SESSION = "bitbot:end-session";
@@ -65,6 +66,7 @@ function on<T>(channel: string, cb: (value: T) => void): Unsubscribe {
 }
 
 const api: BitBotApi = {
+  setBarView: (view) => ipcRenderer.invoke(SET_BAR_VIEW, view) as Promise<void>,
   appInfo: () => ipcRenderer.invoke(APP_INFO) as Promise<AppInfo>,
   sessionState: () => ipcRenderer.invoke(SESSION_STATE) as Promise<BridgeState>,
   screenStatus: () => ipcRenderer.invoke(SCREEN_STATUS) as Promise<ScreenStatus>,

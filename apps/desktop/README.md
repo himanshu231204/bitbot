@@ -2,6 +2,8 @@
 
 The BitBot Electron app, in TypeScript. Today the bar runs the worker, takes typed requests, shares the screen, captures the microphone and plays streamed speech, silencing it on Stop, double Escape, a worker interruption or a new request. A diagram from the model opens an editable canvas under the bar (#15). Read [docs/m1](../../docs/m1/README.md) first.
 
+The floating bar starts compact using the bundled BitBot logo; expand to type, review the transcript, open settings or edit a diagram. Ctrl+Shift+Space (macOS Control+Space) reveals/focuses BitBot and hides it only when focused and idle. A shortcut conflict leaves normal window controls available. Physical Windows/DPI and live-provider checks are still pending.
+
 ## Setup
 
 From the repository root, with Node 22.16 or newer (Electron Forge needs it):
