@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mapTarget } from "../dist/main/pointer-geometry.js";
+import { mapTarget } from "../dist/main/overlay/pointer-geometry.js";
 
 const rect = (x, y, width, height) => ({ x, y, width, height });
 const left = {

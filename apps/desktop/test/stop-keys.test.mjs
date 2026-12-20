@@ -7,7 +7,7 @@ import {
   STOP_ACCELERATOR,
   StopKeys,
   windowsEscapeWatch,
-} from "../dist/main/stop-keys.js";
+} from "../dist/main/actions/stop-keys.js";
 
 function setup(options = {}) {
   const clock = { now: 0 };

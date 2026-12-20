@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ScreenTools } from "../dist/main/screen-tools.js";
+import { ScreenTools } from "../dist/main/actions/screen-tools.js";
 
 function fakeTiming() {
   const records = [];

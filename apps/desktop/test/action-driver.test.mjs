@@ -3,14 +3,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import {
   PowerShellActionDriver,
   CLICK_MOVE,
   clickHostArgs,
   clickScriptPath,
-} from "../dist/main/action-driver.js";
+} from "../dist/main/actions/action-driver.js";
 
 const target = {
   element: {
@@ -119,21 +118,18 @@ test("the default host refuses to run off Windows", async () => {
 });
 
 test("both PowerShell hosts are unpacked from the app archive and copied to dist", () => {
-  const packaged = path.join("resources", "app.asar", "dist", "main");
+  const packaged = path.join("resources", "app.asar", "dist", "main", "actions");
   assert.equal(
     clickScriptPath(packaged),
-    path.join("resources", "app.asar.unpacked", "dist", "main", "uia-click.ps1"),
+    path.join("resources", "app.asar.unpacked", "dist", "main", "actions", "uia-click.ps1"),
   );
   const forge = createRequire(import.meta.url)("../forge.config.js");
-  assert.equal(forge.packagerConfig.asar.unpack, "**/dist/main/*.ps1");
-  assert.ok(existsSync(new URL("../dist/main/uia-click.ps1", import.meta.url)));
+  assert.equal(forge.packagerConfig.asar.unpack, "**/dist/main/actions/*.ps1");
+  assert.ok(existsSync(new URL("../dist/main/actions/uia-click.ps1", import.meta.url)));
 });
 
 // The host itself runs only on Windows; these pin the safety checks it must keep.
-const hostSource = readFileSync(
-  path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "main", "uia-click.ps1"),
-  "utf8",
-);
+const hostSource = readFileSync(new URL("../main/actions/uia-click.ps1", import.meta.url), "utf8");
 
 test("the host reads its request as UTF-8, not the console code page", () => {
   assert.match(hostSource, /OpenStandardInput\(\)/);

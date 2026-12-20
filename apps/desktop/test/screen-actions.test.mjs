@@ -1,8 +1,8 @@
 // ScreenActions: the gate between a worker's click proposal and the native driver.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { UiaReader } from "../dist/main/ui-automation.js";
-import { ScreenActions } from "../dist/main/screen-actions.js";
+import { UiaReader } from "../dist/main/actions/ui-automation.js";
+import { ScreenActions } from "../dist/main/actions/screen-actions.js";
 
 const button = (name, runtimeId = "7.1") => ({
   runtimeId,

@@ -8,7 +8,7 @@
  * speakable refusal.
  */
 
-import type { TimingLog } from "./timing-log";
+import type { TimingLog } from "../timing-log";
 import type { AppLauncherLike } from "./app-launcher";
 import type { FileEditor } from "./file-editor";
 

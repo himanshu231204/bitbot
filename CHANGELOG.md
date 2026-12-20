@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Grouped Electron main modules by responsibility so contributors can find actions, capture, memory, overlay and worker-session code in dedicated folders.
+
 ### Added
 
 - Stop BitBot from any app while a task runs (#98). `Ctrl+Alt+Shift+X` is a global shortcut, and on Windows two Escape presses within a second, in any app, also stop. Both use the bar's Stop path, so speech, drawings and pending screen actions stop the same way. The shortcut and the Escape watch exist only while a task runs. The Escape watch (`escape-watch.ps1`) is a low-level keyboard hook that reports only physical Escape presses, ignores injected input and passes every key on unchanged. Windows hardware verification is pending.

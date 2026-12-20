@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, sep } from "node:path";
-import { FileEditor } from "../dist/main/file-editor.js";
+import { FileEditor } from "../dist/main/actions/file-editor.js";
 
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 

@@ -117,6 +117,7 @@ Each milestone is a set of GitHub issues; [ROADMAP.md](ROADMAP.md) lists them.
 | Path | Start here for |
 | --- | --- |
 | [apps/desktop](./apps/desktop/README.md) | Electron UI, trusted controller and Windows packaging |
+| [apps/desktop/main](./apps/desktop/main/README.md) | Electron entry point and modules for actions, capture, memory, overlays and worker sessions |
 | [apps/desktop/overlay](./apps/desktop/overlay/README.md) | Click-through pointer, annotation and action-ring overlay |
 | [workers/agent](./workers/agent/README.md) | ADK and the Gemini Live session |
 | [packages/contracts](./packages/contracts/README.md) | Shared message, diagram and connector manifest schemas ([draft v0](./packages/contracts/schema/README.md)) |

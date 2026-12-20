@@ -6,7 +6,7 @@ import {
   powershellArgs,
   powershellEnv,
   powershellExecutable,
-} from "../dist/main/powershell-host.js";
+} from "../dist/main/actions/powershell-host.js";
 
 const machine = {
   SystemRoot: "C:\\Windows",
@@ -105,14 +105,14 @@ test("the command line is fixed and bypasses script policy for this process only
 
 test("both helpers load the providers that describe Win32 and Windows Forms controls", () => {
   for (const name of ["uia-snapshot.ps1", "uia-click.ps1"]) {
-    const source = readFileSync(new URL(`../main/${name}`, import.meta.url), "utf8");
+    const source = readFileSync(new URL(`../main/actions/${name}`, import.meta.url), "utf8");
     assert.match(source, /RegisterClientSideProviderAssembly/, name);
     assert.match(source, /UIAutomationClientsideProviders/, name);
   }
 });
 
 test("runPowerShellScript starts the inbox PowerShell with the fixed args and env and closes stdin", async () => {
-  const { runPowerShellScript } = await import("../dist/main/powershell-host.js");
+  const { runPowerShellScript } = await import("../dist/main/actions/powershell-host.js");
   const calls = [];
   let stdinEnded = false;
   const exec = (file, args, options, callback) => {
@@ -132,7 +132,7 @@ test("runPowerShellScript starts the inbox PowerShell with the fixed args and en
 });
 
 test("runPowerShellScript returns null without SystemRoot, on an error, or when aborted", async () => {
-  const { runPowerShellScript } = await import("../dist/main/powershell-host.js");
+  const { runPowerShellScript } = await import("../dist/main/actions/powershell-host.js");
   let started = 0;
   const exec = (file, args, options, callback) => {
     started++;
@@ -152,15 +152,14 @@ test("every PowerShell host script is copied into the build and writes UTF-8", a
   const { fileURLToPath } = await import("node:url");
   const { join: joinPath } = await import("node:path");
   const app = fileURLToPath(new URL("..", import.meta.url));
-  const scripts = readdirSync(joinPath(app, "main")).filter((f) => f.endsWith(".ps1"));
-  assert.ok(scripts.length >= 4, "expected the host scripts in main/");
+  const source = joinPath(app, "main", "actions");
+  const built = joinPath(app, "dist", "main", "actions");
+  const scripts = readdirSync(source).filter((f) => f.endsWith(".ps1"));
+  assert.ok(scripts.length >= 4, "expected the host scripts in main/actions");
   for (const script of scripts) {
-    assert.ok(
-      existsSync(joinPath(app, "dist", "main", script)),
-      `${script} is missing from dist/main`,
-    );
+    assert.ok(existsSync(joinPath(built, script)), `${script} is missing from dist/main/actions`);
     assert.match(
-      readFileSync(joinPath(app, "main", script), "utf8"),
+      readFileSync(joinPath(source, script), "utf8"),
       /\[Console\]::OutputEncoding\s*=\s*\[System\.Text\.UTF8Encoding\]::new\(\$false\)/,
       `${script} must set UTF-8 console output`,
     );

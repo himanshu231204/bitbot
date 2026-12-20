@@ -3,7 +3,8 @@ import { test } from "node:test";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
-import { UiaReader, readWindowsUia, uiaScriptPath } from "../dist/main/ui-automation.js";
+import { fileURLToPath } from "node:url";
+import { UiaReader, readWindowsUia, uiaScriptPath } from "../dist/main/actions/ui-automation.js";
 
 const bounds = { x: -20, y: 10, width: 50, height: 20 };
 const control = (id, name = "Save", overrides = {}) => ({
@@ -181,14 +182,16 @@ test("a capped label never resolves as a trusted identity", async () => {
 });
 
 test("packaged PowerShell host uses a real unpacked path; development uses dist", () => {
-  const dev = path.join("project", "dist", "main");
-  const packaged = path.join("resources", "app.asar", "dist", "main");
+  const dev = path.join("project", "dist", "main", "actions");
+  const packaged = path.join("resources", "app.asar", "dist", "main", "actions");
   assert.equal(uiaScriptPath(dev), path.join(dev, "uia-snapshot.ps1"));
   assert.equal(
     uiaScriptPath(packaged),
-    path.join("resources", "app.asar.unpacked", "dist", "main", "uia-snapshot.ps1"),
+    path.join("resources", "app.asar.unpacked", "dist", "main", "actions", "uia-snapshot.ps1"),
   );
   const forge = createRequire(import.meta.url)("../forge.config.js");
-  assert.equal(forge.packagerConfig.asar.unpack, "**/dist/main/*.ps1");
-  assert.ok(existsSync(new URL("../dist/main/uia-snapshot.ps1", import.meta.url)));
+  assert.equal(forge.packagerConfig.asar.unpack, "**/dist/main/actions/*.ps1");
+  const script = fileURLToPath(new URL("../dist/main/actions/uia-snapshot.ps1", import.meta.url));
+  assert.equal(uiaScriptPath(), script);
+  assert.ok(existsSync(script));
 });

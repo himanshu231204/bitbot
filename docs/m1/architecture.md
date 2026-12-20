@@ -94,7 +94,7 @@ stateDiagram-v2
 
 ## Worker lifecycle
 
-`main/worker-bridge.ts` does all of this and has no Electron import, so `test/worker-bridge.test.mjs` drives it with a scripted fake worker (`test/fixtures/fake-worker.mjs`) and once with the Python worker's fake session. `main/worker-config.ts` builds the command from these settings:
+`main/session/worker-bridge.ts` does all of this and has no Electron import, so `test/worker-bridge.test.mjs` drives it with a scripted fake worker (`test/fixtures/fake-worker.mjs`) and once with the Python worker's fake session. `main/session/worker-config.ts` builds the command from these settings:
 
 | Variable | Default |
 | --- | --- |
@@ -111,7 +111,7 @@ The packaged app does not bundle the worker yet, so `npm run make` builds an app
 
 - Main validates every line with `validateMessage`, drops lines that are not JSON or fail the schema, and drops message types only the desktop may send. It also checks every message it writes.
 - Main starts the worker with `python -m bitbot_worker --session gemini_live`. In tests and in development without a key, use the fake session, which needs a script: `python -m bitbot_worker --session fake --script ../../tests/fixtures/live/diagram-flow.json`, run from `workers/agent` like every worker command. Stdout is protocol only; stderr goes to the log.
-- Main waits for `ready`. If `ready.media` is present it connects to the media channel with `main/media-client.ts` (see [media-channel.md](media-channel.md)). If that channel closes while the session runs, main ends the session with a recoverable error.
+- Main waits for `ready`. If `ready.media` is present it connects to the media channel with `main/session/media-client.ts` (see [media-channel.md](media-channel.md)). If that channel closes while the session runs, main ends the session with a recoverable error.
 - A worker crash ends the session and shows a recoverable error in the bar. Main does not restart it in a loop; the user starts a new session.
 - On quit, main sends `shutdown`, waits up to 2 seconds, then kills the process. If the process is still running 2 seconds after the kill, main sends SIGKILL and stops waiting for it, so a stuck worker never blocks quitting or a new session, and nothing it sends later reaches that session.
 

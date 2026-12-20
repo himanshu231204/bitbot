@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
-const drawing = require(join(app, "dist/main/drawing.js"));
+const drawing = require(join(app, "dist/main/overlay/drawing.js"));
 const geometry = require(join(app, "overlay/geometry.js"));
 
 const rect = (x, y, width, height) => ({ x, y, width, height });

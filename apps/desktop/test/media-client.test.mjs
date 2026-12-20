@@ -21,9 +21,9 @@ const {
   decodeTagged,
   MAX_BODY,
   MAX_QUEUED_AUDIO_BYTES,
-} = require(join(app, "dist/main/media-client.js"));
-const { WorkerBridge } = require(join(app, "dist/main/worker-bridge.js"));
-const { workerCommand, workerEnv } = require(join(app, "dist/main/worker-config.js"));
+} = require(join(app, "dist/main/session/media-client.js"));
+const { WorkerBridge } = require(join(app, "dist/main/session/worker-bridge.js"));
+const { workerCommand, workerEnv } = require(join(app, "dist/main/session/worker-config.js"));
 
 // The fake token gitleaks allows (.gitleaks.toml); never a real one.
 const TOKEN = "0123456789abcdef0123456789abcdef";

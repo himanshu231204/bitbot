@@ -6,7 +6,7 @@
  * Kept apart from main.ts so the flow can be driven with faked dialogs.
  */
 
-import type { ConsentPrompt } from "./consent";
+import type { ConsentPrompt } from "../consent";
 
 export interface ActionsGrant {
   actionsConsent: boolean;

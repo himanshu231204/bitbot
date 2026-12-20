@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
-import { PointerOverlay } from "../dist/main/pointer-overlay.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { PointerOverlay } from "../dist/main/overlay/pointer-overlay.js";
 
 const left = {
   id: "left",
@@ -185,6 +185,14 @@ test("protected_before_show and click_through_non_focusable", async () => {
   assert.equal(w.options.webPreferences.nodeIntegration, false);
   assert.equal(w.options.webPreferences.contextIsolation, true);
   assert.equal(w.options.webPreferences.sandbox, true);
+  assert.equal(
+    w.options.webPreferences.preload,
+    fileURLToPath(new URL("../dist/preload/pointer-overlay.js", import.meta.url)),
+  );
+  assert.equal(
+    w.webContents.mainFrame.url,
+    new URL("../dist/overlay/index.html", import.meta.url).href,
+  );
   assert.deepEqual(w.calls.slice(0, 2), [
     ["protect", true],
     ["ignore", true],

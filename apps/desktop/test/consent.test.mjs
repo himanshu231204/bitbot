@@ -2,7 +2,7 @@
 // with faked dialogs. Nothing is persisted beyond the session.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askActions } from "../dist/main/actions-consent.js";
+import { askActions } from "../dist/main/actions/actions-consent.js";
 import { actionsPrompt } from "../dist/main/consent.js";
 
 function dialogWith(messageBoxResponse, openDialogResult) {

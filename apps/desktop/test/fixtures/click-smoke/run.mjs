@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const dist = fileURLToPath(new URL("../../../dist/main/", import.meta.url));
+const dist = fileURLToPath(new URL("../../../dist/main/actions/", import.meta.url));
 const { UiaReader } = require(path.join(dist, "ui-automation.js"));
 const { ScreenActions } = require(path.join(dist, "screen-actions.js"));
 const { PowerShellActionDriver } = require(path.join(dist, "action-driver.js"));
