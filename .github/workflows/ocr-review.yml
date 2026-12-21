@@ -151,7 +151,7 @@ jobs:
         if: env.HAS_KEY == 'true'
         # The steps below decide whether this failure should fail the job.
         continue-on-error: true
-        uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
+        uses: alibaba/open-code-review@814bc27283301154d6cc056709fe1df8de157870 # v1.14.15
         with:
           ocr_version: '1.14.14'
           # Empty on pull_request events, where the action reads the refs itself.
@@ -195,7 +195,7 @@ jobs:
         id: review2
         if: env.HAS_KEY == 'true' && steps.review1.outcome == 'failure' && steps.kind1.outputs.kind == 'provider'
         continue-on-error: true
-        uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
+        uses: alibaba/open-code-review@814bc27283301154d6cc056709fe1df8de157870 # v1.14.15
         with:
           ocr_version: '1.14.14'
           # Empty on pull_request events, where the action reads the refs itself.
