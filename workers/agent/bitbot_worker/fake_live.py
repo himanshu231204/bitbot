@@ -44,7 +44,9 @@ class FakeLiveSession:
         self.merged_frames: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.latest_frame: dict[str, Any] | None = None
         self.memory_contexts: list[tuple[bool, list[dict[str, str]]]] = []
+        self.connector_tools: list[list[dict[str, Any]]] = []
         self.forgets = 0
+        self.notices: list[tuple[str, dict[str, Any]]] = []
 
     @classmethod
     def from_file(cls, path: str | Path) -> FakeLiveSession:
@@ -81,8 +83,14 @@ class FakeLiveSession:
     async def set_memory_context(self, enabled: bool, items: list[dict[str, str]]) -> None:
         self.memory_contexts.append((enabled, items))
 
+    async def set_connector_tools(self, tools: list[dict[str, Any]]) -> None:
+        self.connector_tools.append(tools)
+
     async def forget_memory(self) -> None:
         self.forgets += 1
+
+    async def desktop_notice(self, kind: str, payload: dict[str, Any]) -> None:
+        self.notices.append((kind, payload))
 
     def prepare_voice_turn(self, turn_seq: int) -> bool:
         self._adopted_voice_seq = turn_seq

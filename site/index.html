@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>BitBot: voice-first desktop assistant for Windows</title>
+    <meta
+      name="description"
+      content="Open-source assistant for Windows. Speak in English, Hindi or Hinglish. BitBot shows you, or does it, and asks before anything that matters."
+    />
+    <meta name="theme-color" content="#000000" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="BitBot: voice-first desktop assistant for Windows" />
+    <meta
+      property="og:description"
+      content="Speak a goal. BitBot answers out loud, then points, draws or clicks for you."
+    />
+    <link rel="icon" href="img/bitbot-64.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="script.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top wrap">
+      <a class="brand" href="#main"
+        ><img src="img/bitbot-64.png" alt="" width="32" height="32" />BitBot</a
+      >
+      <nav aria-label="Main">
+        <a href="#safety">Safety</a>
+        <a href="#status">Status</a>
+        <a href="#contribute">Contribute</a>
+        <a href="https://github.com/himanshu231204/bitbot">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero wrap">
+        <div>
+          <h1>Say it. BitBot shows you, or does it.</h1>
+          <p class="lead">
+            An open-source voice assistant for Windows. Speak in English, Hindi or Hinglish. It sees
+            the screen you share, answers out loud, and asks before anything that matters.
+          </p>
+          <p class="actions">
+            <a class="button" href="https://github.com/himanshu231204/bitbot#try-it-in-a-minute"
+              >Try the demo</a
+            >
+            <a class="quiet" href="#dry-run">See how dry run works</a>
+          </p>
+          <p class="note">
+            Developer preview. The demo needs no key and sends nothing. The Windows installer
+            arrives with version 0.5.0 and is not signed yet.
+          </p>
+        </div>
+        <figure>
+          <img
+            src="img/demo.png"
+            width="1410"
+            height="944"
+            alt="The BitBot bar. The request ‘Mic se model tak ka flow draw karo’ has produced a diagram with three boxes: Mic, Gemini Live and Model."
+          />
+          <figcaption>The built-in demo session, with scripted answers.</figcaption>
+        </figure>
+      </section>
+
+      <section id="dry-run" class="wrap split" aria-labelledby="dry-title">
+        <div>
+          <h2 id="dry-title">It starts by only pointing</h2>
+          <p>
+            Dry run is on when you first open BitBot. Ask it to send a mail and it shows you the
+            button it would press. Nothing is pressed.
+          </p>
+          <p>
+            Turn dry run off and risky steps still wait for you. You see exactly what would be sent,
+            with a countdown. No answer means no.
+          </p>
+          <label class="switch"
+            ><input id="dry" type="checkbox" checked /><span aria-hidden="true"></span>Dry
+            run</label
+          >
+        </div>
+        <figure>
+          <div class="stage" data-dry="true">
+            <div class="window">
+              <p><span>To</span> asha@example.com</p>
+              <p><span>Subject</span> Friday’s meeting</p>
+              <p class="body">Kal 4 baje milte hain. I’ll bring the notes.</p>
+              <span class="send">Send</span>
+              <svg class="cursor" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+                <path
+                  d="M4 2l15 11.5-7 .9L8.6 21z"
+                  fill="#0b0d12"
+                  stroke="#fff"
+                  stroke-width="1.6"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </div>
+            <p class="says" id="says" aria-live="polite">Dry run: BitBot would click here</p>
+            <div class="review" id="review" hidden>
+              <strong>Send this mail?</strong>
+              <p>To asha@example.com: “Kal 4 baje milte hain. I’ll bring the notes.”</p>
+              <div>
+                <button type="button" id="yes">Approve</button>
+                <button type="button" id="no" class="plain">Don’t send</button>
+                <span id="left"></span>
+              </div>
+            </div>
+          </div>
+          <figcaption>An illustration of the app. No mail is sent from this page.</figcaption>
+        </figure>
+      </section>
+
+      <section class="wrap" aria-labelledby="start-title">
+        <h2 id="start-title">Choose what answers, and what leaves your computer</h2>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Session</th>
+                <th scope="col">What answers</th>
+                <th scope="col">What is sent</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Demo</th>
+                <td>Scripted answers. No AI, no key.</td>
+                <td>Nothing</td>
+              </tr>
+              <tr>
+                <th scope="row">Gemini Live</th>
+                <td>Google’s live voice and vision model, with your own key.</td>
+                <td>Your voice, requests and shared screen go to Google</td>
+              </tr>
+              <tr>
+                <th scope="row">Offline</th>
+                <td>A model in Ollama on your computer. Typed requests only.</td>
+                <td>Nothing</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="safety" class="wrap" aria-labelledby="safe-title">
+        <h2 id="safe-title">The model proposes. The app decides.</h2>
+        <dl class="rules">
+          <div>
+            <dt>Take the mouse, and it pauses</dt>
+            <dd>BitBot continues only when you give control back.</dd>
+          </div>
+          <div>
+            <dt>Passwords and banking pause the screen</dt>
+            <dd>
+              Sharing stops while one of those windows is in front. You can add your own, or share
+              just one window.
+            </dd>
+          </div>
+          <div>
+            <dt>Stop works from any app</dt>
+            <dd>Press Escape twice. Waiting steps are cancelled and late answers dropped.</dd>
+          </div>
+          <div>
+            <dt>It keeps a list of what it did</dt>
+            <dd>On your computer, without what you typed and without screenshots.</dd>
+          </div>
+        </dl>
+        <p class="note">
+          These are safeguards, not guarantees.
+          <a href="https://github.com/himanshu231204/bitbot/blob/main/docs/privacy.md"
+            >Read the known gaps</a
+          >.
+        </p>
+      </section>
+
+      <section id="status" class="wrap" aria-labelledby="status-title">
+        <h2 id="status-title">What has been checked, and what hasn’t</h2>
+        <div class="split top-aligned">
+          <div>
+            <h3>Tested automatically</h3>
+            <ul>
+              <li>The demo, voice controls, diagrams and Stop</li>
+              <li>Dry run, reviews, takeover and privacy pauses</li>
+              <li>Gmail, Buffer, Gemini and Ollama against stand-in servers</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Still needs a real run</h3>
+            <ul>
+              <li>A full Gemini Live session on a Windows PC</li>
+              <li>Clicking and pointing across real monitors</li>
+              <li>A real Gmail and Buffer account</li>
+              <li>The installer on a clean Windows 11 PC</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="contribute" class="wrap" aria-labelledby="help-title">
+        <h2 id="help-title">Help finish it</h2>
+        <div class="split top-aligned">
+          <div>
+            <h3>With any computer</h3>
+            <p>
+              The demo and the tests run on Windows, macOS and Linux. You need no key and no
+              microphone.
+            </p>
+            <a href="https://github.com/himanshu231204/bitbot/labels/good%20first%20issue"
+              >Good first issues</a
+            >
+          </div>
+          <div>
+            <h3>With a Windows 11 PC</h3>
+            <p>Run one real check and write down what happened. Failures help as much as passes.</p>
+            <a href="https://github.com/himanshu231204/bitbot/labels/needs%3A%20windows"
+              >Checks that need Windows</a
+            >
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <span>BitBot is free under the MIT license.</span>
+      <span>This page sets no cookies and loads nothing from other sites.</span>
+    </footer>
+  </body>
+</html>

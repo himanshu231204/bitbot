@@ -48,13 +48,13 @@ Two processes. Electron main (`apps/desktop/main`) starts the Python worker (`wo
 **The model only proposes.** A tool call in the worker (draw a diagram, draw on screen, read the screen, annotate, recall memory) becomes a message that main validates against the active task and answers with `tool_result`. `remember_preference` is the exception: the worker replies itself and proposes the text as a `memory_recap`. Main drops anything from a stopped or superseded task before it reaches the renderer or the speaker. The worker separately retires that turn's Live stream, because ADK events carry no BitBot task ID. A change to Stop, task or playback handling has to hold on both sides ([architecture.md](docs/m1/architecture.md)).
 
 - `main/main.ts` wires the services together. `main/session/worker-bridge.ts` owns the worker lifecycle and active task and has no Electron import, so tests drive it with `test/fixtures/fake-worker.mjs`.
-- `worker.py` does task bookkeeping against the `LiveSession` interface (`live.py`), implemented by `fake_live.py`, `providers/gemini/live.py` and `ollama_live.py`. The desktop only selects `fake` (default) or `gemini_live` through `BITBOT_SESSION`; other `BITBOT_*` settings are listed in [architecture.md](docs/m1/architecture.md#worker-lifecycle) and `main/`.
+- `worker.py` does task bookkeeping against the `LiveSession` interface (`live.py`), implemented by `fake_live.py`, `providers/gemini/live.py` and `ollama_live.py`. The user picks the session in the bar; `BITBOT_SESSION` (`fake`, `gemini_live` or `ollama`) overrides it; other `BITBOT_*` settings are listed in [architecture.md](docs/m1/architecture.md#worker-lifecycle) and `main/`.
 - Renderer (React, Vite, Tailwind) is sandboxed with no network access. A new IPC call goes in `shared/ipc.ts`, `preload/preload.ts` (channel string repeated, checked by `test/bridge.test.mjs`) and an `ipcMain.handle` in main that validates every argument.
 - `packages/contracts` holds the message and diagram schemas both sides validate. Change the schema and `tests/fixtures/messages` in the same PR as the code that sends a new message.
 - `packages/integrations` is the MCP connector host.
 - Memory is off by default. Only main opens the SQLite store; the worker proposes recaps and stores nothing ([memory.md](docs/memory.md)).
 
-`DEVELOPMENT.md` and parts of the README describe an earlier state (for example, no speech playback, canvas, drawing or integrations). Check the source before relying on a "not implemented" statement.
+Every action passes `main/actions/dispatch-gate.ts`, and risky ones the review in the bar. Dry run is on by default. A new action kind needs a rule in the gate and a case in `test/dry-run.test.mjs`.
 
 ## Repository rules CI enforces
 

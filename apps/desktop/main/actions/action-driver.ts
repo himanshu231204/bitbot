@@ -18,10 +18,15 @@ import {
   type DriverResult,
   type NativeInput,
 } from "./screen-actions";
+import type { CursorSpeed } from "../overlay/pointer-types";
 import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host.js";
 
-/** The drawn cursor's balanced speed: 200 to 550 ms, 2 px per ms between. */
-export const CLICK_MOVE = { minMs: 200, maxMs: 550, pxPerMs: 2 } as const;
+/** The same pace as the drawn cursor (overlay/pointer.js): shortest, longest, and px per ms between. */
+export const CLICK_MOVES = {
+  deliberate: { minMs: 350, maxMs: 900, pxPerMs: 1 },
+  balanced: { minMs: 200, maxMs: 550, pxPerMs: 2 },
+  fast: { minMs: 120, maxMs: 300, pxPerMs: 4 },
+} as const satisfies Record<CursorSpeed, unknown>;
 
 export type ClickHost = (input: string, signal: AbortSignal) => Promise<string | null>;
 
@@ -91,10 +96,12 @@ export class PowerShellActionDriver implements ActionDriver {
   constructor(
     private readonly host: ClickHost = windowsClickHost,
     private readonly inputHost: ClickHost = windowsInputHost,
+    /** The user's pointer speed when the move starts. */
+    private readonly speed: () => CursorSpeed = () => "balanced",
   ) {}
 
   async input(
-    target: FocusedInputTarget,
+    target: Omit<FocusedInputTarget, "windowBounds">,
     value: NativeInput,
     signal: AbortSignal,
   ): Promise<{ ok: boolean; blocked?: boolean }> {
@@ -126,7 +133,7 @@ export class PowerShellActionDriver implements ActionDriver {
           runtimeId: target.runtimeId,
           name: target.element.name,
           type: target.element.type,
-          move: CLICK_MOVE,
+          move: CLICK_MOVES[this.speed()],
           semantic: { before: target.element.state, desired },
         }),
         signal,
@@ -148,7 +155,7 @@ export class PowerShellActionDriver implements ActionDriver {
       runtimeId: target.runtimeId,
       name: target.element.name,
       type: target.element.type,
-      move: CLICK_MOVE,
+      move: CLICK_MOVES[this.speed()],
     });
     try {
       return parse(await this.host(request, signal));

@@ -1264,5 +1264,105 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.code, "invalid_arguments")
 
 
+REVIEW = {
+    "call_id": "c-1",
+    "kind": "click_element",
+    "summary": 'Click "Send" in Mail',
+    "countdown_ms": 5000,
+}
+
+
+class DesktopControlMessageTests(unittest.IsolatedAsyncioTestCase):
+    """takeover, resume and review_required from Electron main (#35)."""
+
+    async def test_the_active_task_hears_every_control_message(self):
+        async with Harness() as h:
+            h.worker.active_task = "t-1"
+            await h.send(protocol.make("takeover", "t-1", {"source": "mouse"}))
+            await h.send(protocol.make("review_required", "t-1", REVIEW))
+            await h.send(protocol.make("resume", "t-1"))
+            h.worker.active_task = None
+            self.assertEqual(
+                h.session.notices,
+                [("takeover", {"source": "mouse"}), ("review_required", REVIEW), ("resume", {})],
+            )
+            self.assertEqual(h.of(None, "error"), [])
+
+    async def test_a_stopped_or_unknown_task_hears_nothing(self):
+        async with Harness() as h:
+            await h.send(request("t-1", "ignores stop"))
+            await h.send(protocol.make("cancel", "t-1", {"reason": "stop"}))
+            for task in ("t-1", "t-9"):
+                await h.send(protocol.make("takeover", task, {"source": "keyboard"}))
+                await h.send(protocol.make("review_required", task, REVIEW))
+                await h.send(protocol.make("resume", task))
+            self.assertEqual(h.session.notices, [])
+
+    async def test_a_write_still_waiting_after_its_turn_hears_its_review(self):
+        async with Harness() as h:
+            h.worker._completed_task = "t-1"
+            h.worker._open_writes["c-1"] = "t-1"
+            await h.send(protocol.make("review_required", "t-1", {**REVIEW, "kind": "edit_file"}))
+            await h.send(protocol.make("takeover", "t-1", {"source": "mouse"}))
+            self.assertEqual([k for k, _ in h.session.notices], ["review_required"])
+
+    async def test_a_session_without_the_hook_does_not_crash(self):
+        session = FakeLiveSession({"turns": []})
+        session.desktop_notice = None
+        async with Harness(session) as h:
+            h.worker.active_task = "t-1"
+            await h.send(protocol.make("takeover", "t-1", {"source": "mouse"}))
+            await h.send(protocol.make("resume", "t-1"))
+            h.worker.active_task = None
+            self.assertEqual(h.of(None, "error"), [])
+
+
+class RouteTimingTests(unittest.IsolatedAsyncioTestCase):
+    """First audio and first tool call are timed for every route, once per task (#22)."""
+
+    async def _stages(self, harness, task_id):
+        await harness.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == task_id)
+        return [m["payload"]["stage"] for m in harness.of(task_id, "timing")]
+
+    async def test_a_session_without_its_own_timing_is_timed_by_the_worker(self):
+        async with Harness() as h:
+            await h.send(
+                protocol.make("media_state", None, {"mic": "off", "screen": "off", "timing": True})
+            )
+            await h.send(request("t-1", "say hello"))
+            self.assertEqual(await self._stages(h, "t-1"), ["turn_start", "first_audio"])
+            await h.send(request("t-2", "release pipeline"))
+            self.assertEqual(await self._stages(h, "t-2"), ["turn_start", "first_tool_call"])
+            for message in h.out:
+                if message["type"] == "timing":
+                    self.assertLessEqual(set(message["payload"]), {"stage", "at_ms", "media"})
+
+    async def test_nothing_is_timed_unless_timing_is_on(self):
+        async with Harness() as h:
+            await h.send(request("t-1", "say hello"))
+            self.assertEqual(await self._stages(h, "t-1"), [])
+
+    async def test_the_sessions_own_stamp_is_not_repeated(self):
+        class Stamping(FakeLiveSession):
+            async def events(self):
+                async for event in super().events():
+                    if event.kind == "audio":
+                        yield LiveEvent(event.turn, "timing", stage="first_audio", at_ms=7.0)
+                    yield event
+
+        async with Harness(Stamping.from_file(FIXTURES / "live" / "diagram-flow.json")) as h:
+            await h.send(
+                protocol.make("media_state", None, {"mic": "off", "screen": "off", "timing": True})
+            )
+            await h.send(request("t-1", "say hello"))
+            await self._stages(h, "t-1")
+            stamps = [
+                m["payload"]
+                for m in h.of("t-1", "timing")
+                if m["payload"]["stage"] == "first_audio"
+            ]
+            self.assertEqual(stamps, [{"stage": "first_audio", "at_ms": 7.0}])
+
+
 if __name__ == "__main__":
     unittest.main()

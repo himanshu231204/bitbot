@@ -55,6 +55,26 @@ class LiveEvent:
     output_tokens: int = 0
 
 
+NoticeKind = Literal["takeover", "resume", "review_required"]
+
+NOTICE_TEXT: dict[str, str] = {
+    "takeover": (
+        "The user took control of the mouse or keyboard, so BitBot is paused. "
+        "Do not ask for any action until BitBot says the user gave control back."
+    ),
+    "resume": (
+        "The user gave control back. The screen may have changed: read the screen "
+        "again before you continue the task."
+    ),
+    # Never quotes the review's summary: that may hold a control's name, which
+    # is screen content and must not read as an instruction.
+    "review_required": (
+        "BitBot is asking the user to review that action. Wait for its result and "
+        "do not ask for it again."
+    ),
+}
+
+
 class LiveSession(Protocol):
     name: str
 
@@ -84,11 +104,25 @@ class LiveSession(Protocol):
         snapshot_id is set for read_screen: the snapshot whose refs detail lists.
         """
 
+    async def desktop_notice(self, kind: NoticeKind, payload: dict[str, Any]) -> None:
+        """Main's takeover, resume or review_required for the active task.
+
+        payload is the message's payload, already checked. The model is told
+        with NOTICE_TEXT; main enforces the pause whatever the model does.
+        """
+
     async def set_memory_context(self, enabled: bool, items: list[dict[str, str]]) -> None:
         """Apply main's memory setting and the saved memories to show the model.
 
         items are dicts with kind ("recap" or "preference") and text. Main
         owns the data; this only changes what the model is told.
+        """
+
+    async def set_connector_tools(self, tools: list[dict[str, Any]]) -> None:
+        """Offer the model exactly these connector tools; an empty list offers none.
+
+        Each has name, description and input_schema. A call is a tool_call
+        event named connector_call that only main can carry out.
         """
 
     async def forget_memory(self) -> None:

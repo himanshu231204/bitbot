@@ -16,6 +16,9 @@ const require = createRequire(import.meta.url);
 const { TimingLog } = require(join(app, "dist/main/timing-log.js"));
 const { WorkerBridge } = require(join(app, "dist/main/session/worker-bridge.js"));
 const { workerCommand, workerEnv } = require(join(app, "dist/main/session/worker-config.js"));
+const { UiaReader } = require(join(app, "dist/main/actions/ui-automation.js"));
+const { ScreenActions } = require(join(app, "dist/main/actions/screen-actions.js"));
+const { DispatchGate } = require(join(app, "dist/main/actions/dispatch-gate.js"));
 const { MemoryService } = require(join(app, "dist/main/memory/memory-service.js"));
 import { syntheticEmbedder } from "./helpers/synthetic-embedder.mjs";
 const FAKE = fileURLToPath(new URL("./fixtures/fake-worker.mjs", import.meta.url));
@@ -662,6 +665,30 @@ test("sendText refuses empty, too long and non-string input", async () => {
   await bridge.shutdown();
 });
 
+test("installed Windows sessions use only the bundled worker and fake script", () => {
+  const resources = join("Program Files", "BitBot", "resources");
+  const cwd = join(resources, "bitbot-worker");
+  const command = join(cwd, "bitbot-worker.exe");
+  const env = {
+    BITBOT_PYTHON: "missing",
+    BITBOT_WORKER_DIR: "missing",
+    BITBOT_FAKE_SCRIPT: "missing",
+  };
+  assert.deepEqual(workerCommand("/repo", env, "win32", resources), {
+    command,
+    cwd,
+    args: ["--session", "fake", "--script", join(cwd, "diagram-flow.json")],
+  });
+  assert.deepEqual(
+    workerCommand("/repo", { ...env, BITBOT_SESSION: "gemini_live" }, "win32", resources),
+    {
+      command,
+      cwd,
+      args: ["--session", "gemini_live"],
+    },
+  );
+});
+
 test("worker command: fake by default with the M1 script, gemini_live on request", () => {
   const fake = workerCommand("/repo", {}, "linux");
   assert.equal(fake.command, "python3");
@@ -760,6 +787,8 @@ test("voice_turn is authorized when listening and canAcceptVoiceTurn returns tru
   assert.equal(seen.diagrams.length, 1);
   assert.equal(seen.diagrams[0].taskId, "t-1");
   assert.deepEqual(seen.speech[0], { taskId: "t-1", text: "Voice answer." });
+  // The worker's echo travels on stderr, so it can arrive after its stdout.
+  await until(() => seen.sent.some((m) => m.type === "request"));
   const req = seen.sent.find((m) => m.type === "request");
   assert.deepEqual(req, {
     protocol_version: 0,
@@ -847,6 +876,8 @@ test("voice_turn with barge_in while working flushes playback, supersedes active
   const first = bridge.sendText("first typed");
   assert.equal(first, "t-1");
   await until(() => seen.speech.length === 2 && bridge.activeTask === null);
+  // What the bridge sent is echoed on stderr, which can arrive after the speech on stdout.
+  await until(() => seen.sent.some((m) => m.type === "request" && m.task_id === "t-2"));
   assert.equal(seen.flushes.length, 2, "replayed barge-in cannot flush the new voice task");
   assert.deepEqual(
     seen.speech.map((s) => [s.taskId, s.text]),
@@ -1399,6 +1430,133 @@ test("read_screen and click_element are answered by main's screen hooks", async 
   await bridge.shutdown();
 });
 
+const review = (callId) => ({
+  callId,
+  kind: "click_element",
+  summary: 'Click "Send" in Mail',
+  countdownMs: 5000,
+});
+
+test("takeover, resume and review_required go to the worker only for the running task", async () => {
+  const screen = {
+    read: async () => ({ ok: true, detail: "", snapshot_id: "s-1" }),
+    click: () => new Promise(() => {}),
+    cancel: () => {},
+  };
+  const { bridge, seen, until } = await started("click", { screen });
+  assert.equal(bridge.sendTakeover("mouse"), false, "nothing is running yet");
+  const taskId = bridge.sendText("click it");
+  assert.equal(bridge.sendReviewRequired(taskId, review("call-click")), true);
+  assert.equal(bridge.sendReviewRequired("t-99", review("call-click")), false);
+  assert.equal(bridge.sendTakeover("keyboard"), true);
+  assert.equal(bridge.sendResume(), true);
+  bridge.stopTask();
+  assert.equal(bridge.sendTakeover("mouse"), false);
+  assert.equal(bridge.sendResume(), false);
+  assert.equal(bridge.sendReviewRequired(taskId, review("call-click")), false);
+  await until(() => seen.sent.some((m) => m.type === "cancel"));
+  const control = seen.sent.filter((m) =>
+    ["takeover", "resume", "review_required"].includes(m.type),
+  );
+  assert.deepEqual(
+    control.map((m) => [m.type, m.task_id, m.payload]),
+    [
+      [
+        "review_required",
+        taskId,
+        {
+          call_id: "call-click",
+          kind: "click_element",
+          summary: 'Click "Send" in Mail',
+          countdown_ms: 5000,
+        },
+      ],
+      ["takeover", taskId, { source: "keyboard" }],
+      ["resume", taskId, {}],
+    ],
+  );
+  for (const message of control) assert.deepEqual(contracts.validateMessage(message), []);
+});
+
+for (const [what, end] of [
+  ["Stop", (bridge) => bridge.stopTask()],
+  ["a newer request", (bridge) => bridge.sendText("something else")],
+])
+  test(`${what} while a click checks its target: the real gate dispatches nothing`, async () => {
+    let clicks = 0;
+    let reads = 0;
+    const logged = [];
+    const gate = new DispatchGate({
+      isActive: (taskId, kind) => bridge.mayAct(taskId, kind),
+      log: { record: (entry) => logged.push(entry) },
+    });
+    const control = { x: 10, y: 10, width: 50, height: 20 };
+    const reader = new UiaReader(async () => {
+      if (++reads === 2) end(bridge); // the last read before the dispatch
+      if (reads > 2) return null; // so the newer request's own click cannot run
+      return {
+        windowId: "22",
+        processId: 7,
+        dpi: 96,
+        bounds: { x: 0, y: 0, width: 800, height: 600 },
+        controls: [
+          { runtimeId: "7.1", name: "Turn on", type: "Button", sensitive: false, bounds: control },
+        ],
+      };
+    });
+    const actions = new ScreenActions({
+      reader,
+      gate,
+      driver: { click: async () => (clicks++, { ok: true, method: "invoke" }) },
+      enabled: () => true,
+      canClick: () => true,
+    });
+    const { bridge, seen, until } = await started("click", { screen: actions });
+    const taskId = bridge.sendText("click it");
+    await until(() => seen.sent.some((m) => m.type === "cancel"));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // the late click after Stop
+    assert.equal(clicks, 0);
+    assert.equal(logged[0].taskId, taskId);
+    assert.equal(logged[0].outcome, "cancelled");
+    const results = seen.sent.filter((m) => m.type === "tool_result" && m.task_id === taskId);
+    assert.deepEqual(
+      results.map((m) => m.payload.call_id).filter((id) => id === "call-click"),
+      [],
+    );
+  });
+
+test("a write still waiting after its turn may be reviewed, but only that task", async () => {
+  const { bridge, until } = await started("edit-file-complete", {
+    screenTools: () => new Promise(() => {}),
+  });
+  const taskId = bridge.sendText("edit it");
+  await until(() => bridge.state === "listening");
+  assert.equal(bridge.mayAct(taskId, "edit_file"), true);
+  assert.equal(bridge.mayAct(taskId, "click_element"), false);
+  assert.equal(
+    bridge.sendReviewRequired(taskId, { ...review("call-edit"), kind: "edit_file" }),
+    true,
+  );
+  bridge.stopTask();
+  assert.equal(bridge.mayAct(taskId, "edit_file"), false);
+});
+
+test("a worker that sends takeover, resume or review_required is not believed", async () => {
+  const { bridge, seen, until } = await started("wrong-direction");
+  bridge.sendText("pretend");
+  await until(() => bridge.dropped.invalid === 3);
+  assert.equal(seen.logs.filter((l) => l.includes("which only the desktop sends")).length, 3);
+});
+
+test("a refusal's outcome from a screen tool rides tool_result", async () => {
+  const { bridge, seen, until } = await started("open-app", {
+    screenTools: async () => ({ ok: false, detail: "You have control.", outcome: "paused" }),
+  });
+  bridge.sendText("open notepad");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  assert.equal(seen.sent.find((m) => m.type === "tool_result").payload.outcome, "paused");
+});
+
 test("Stop aborts a click in flight, drops its answer and a late click from that task", async () => {
   const { hooks, calls, release } = screenHooks({ hold: true });
   const { bridge, seen, until } = await started("click", { screen: hooks });
@@ -1559,6 +1717,76 @@ test("a new request after the turn completes cancels a pending edit", async () =
   await bridge.shutdown();
 });
 
+const GIT_TOOL = { name: "git__status", description: "x", input_schema: { type: "object" } };
+const toolLists = (seen) =>
+  seen.sent.filter((m) => m.type === "connector_tools").map((m) => m.payload.tools.length);
+
+test("connector tools are sent when a session is ready and again when they change", async () => {
+  let tools = [GIT_TOOL];
+  const { bridge, seen, until } = await started("flow", {
+    connectors: { tools: () => tools, call: async () => ({ ok: true, detail: "" }) },
+  });
+  await until(() => toolLists(seen).length === 1);
+  assert.equal(seen.sent.find((m) => m.type === "connector_tools").task_id, null);
+  tools = [];
+  assert.equal(bridge.sendConnectorTools(), true);
+  await until(() => toolLists(seen).length === 2);
+  assert.deepEqual(toolLists(seen), [1, 0]);
+  await bridge.shutdown();
+  assert.equal(bridge.sendConnectorTools(), false);
+});
+
+test("with nothing connected the worker hears nothing about connectors", async () => {
+  for (const connectors of [undefined, { tools: () => [], call: async () => assert.fail() }]) {
+    const { bridge, seen, until } = await started("connector-call", { connectors });
+    bridge.sendConnectorTools();
+    bridge.sendText("what changed");
+    await until(() => seen.sent.some((m) => m.type === "tool_result"));
+    assert.deepEqual(toolLists(seen), []);
+    assert.equal(seen.sent.find((m) => m.type === "tool_result").payload.ok, false);
+    await bridge.shutdown();
+  }
+});
+
+test("a connector call is answered after the turn completes, but not after Stop or a new request", async () => {
+  for (const [interrupt, answers] of [
+    [() => {}, 1],
+    [(bridge) => bridge.stopTask(), 0],
+    [(bridge) => bridge.sendText("never mind"), 0],
+    [(bridge) => void bridge.shutdown(), 0],
+  ]) {
+    let answer;
+    const calls = [];
+    const { bridge, seen, until } = await started("connector-call-complete", {
+      connectors: {
+        tools: () => [GIT_TOOL],
+        call: (proposal, signal) => {
+          calls.push({ proposal, signal });
+          return new Promise((r) => (answer ??= r));
+        },
+      },
+    });
+    bridge.sendText("what changed");
+    await until(() => calls.length === 1 && seen.states.at(-1) === "listening");
+    const { taskId, callId, ...proposal } = calls[0].proposal;
+    assert.deepEqual(proposal, { tool: "git__status", arguments: { path: "a" } });
+    assert.equal(calls[0].signal.aborted, false);
+    // The turn is over, but the user may still be reading the review of this call.
+    assert.equal(bridge.mayAct(taskId, "connector_tool"), true);
+    assert.equal(bridge.mayAct(taskId, "click_element"), false);
+    const notice = { callId, kind: "connector_tool", summary: "Send", countdownMs: 5000 };
+    assert.equal(bridge.sendReviewRequired(taskId, notice), true);
+    interrupt(bridge);
+    assert.equal(bridge.mayAct(taskId, "connector_tool"), answers === 1);
+    assert.equal(calls[0].signal.aborted, answers === 0);
+    answer({ ok: true, detail: "clean" });
+    await new Promise((r) => setTimeout(r, 60));
+    const results = seen.sent.filter((m) => m.type === "tool_result" && m.payload.ok);
+    assert.equal(results.length, answers);
+    await bridge.shutdown();
+  }
+});
+
 test("native input bridge correlates the original proposal and refuses late input after Stop", async () => {
   const { hooks } = screenHooks();
   const inputs = [];
@@ -1640,4 +1868,31 @@ test("visual desktop tool is active-task bound and returns observation snapshot"
   bridge.stopTask();
   assert.equal(requests[0].signal.aborted, true);
   await bridge.shutdown();
+});
+
+test("a drawing shown on the desktop counts as a proposal shown", async () => {
+  const stages = [];
+  const { bridge, seen, until } = await started("draw", {
+    timing: { enabled: true, record: (e) => stages.push(e.stage) },
+    events: { draw: () => ({ ok: true, detail: "drew 1 shapes" }) },
+  });
+  bridge.sendText("circle the button");
+  await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 2);
+  assert.equal(stages.filter((s) => s === "proposal_shown").length, 1);
+  await bridge.shutdown();
+});
+
+test("an installed app can word the failed start for itself", async () => {
+  const errors = [];
+  const bridge = new WorkerBridge({
+    command: join(tmpdir(), "bitbot-no-such-worker"),
+    args: [],
+    contracts,
+    startFailureMessage: "Reinstall BitBot.",
+    events: { error: (e) => errors.push(e) },
+  });
+  bridges.push(bridge);
+  bridge.start();
+  for (let i = 0; i < 100 && errors.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(errors[0].message, "Reinstall BitBot.");
 });

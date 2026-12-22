@@ -68,7 +68,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (msg.type === "cancel") {
+    if (t === null && scenario === "words-before-stop") {
+      const said = { role: "user", final: true, source: "local" };
+      out("transcript", null, { ...said, text: "open notepad" });
+      out("cancel_ack", null, { reason: "stop" });
+      out("transcript", null, { ...said, text: "open brave" });
+      return;
+    }
     out("cancel_ack", t, { reason: msg.payload.reason });
+    if (t === null) return;
     if (scenario === "voice-turn-on-cancel") {
       out("voice_turn", null, { turn_seq: 4, reason: "speech" });
       return;
@@ -140,6 +148,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (msg.type !== "request") return;
   switch (scenario) {
+    case "script":
+      // The request's text is a JSON list of [type, payload, task_id] to send;
+      // task_id defaults to this request's task.
+      if (!msg.payload.input.text?.startsWith("[")) break;
+      for (const [type, payload, task = t] of JSON.parse(msg.payload.input.text))
+        out(type, task, payload);
+      break;
     case "secret-diagnostic":
       process.stderr.write(
         `credentials: ${process.env.GEMINI_API_KEY} ${process.env.GOOGLE_API_KEY}\n`,
@@ -230,6 +245,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("speech", t, { text: "after barge in" });
       out("complete", t);
       break;
+    case "wrong-direction":
+      out("takeover", t, { source: "mouse" });
+      out("resume", t);
+      out("review_required", t, {
+        call_id: "c-1",
+        kind: "click_element",
+        summary: "Click",
+        countdown_ms: 5000,
+      });
+      break;
     case "point":
       out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });
       break;
@@ -269,6 +294,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       // looking at the Apply/Discard dialog.
       out("edit_file", t, { call_id: "call-edit", path: "notes.txt", content: "hello\n" });
       out("complete", t);
+      break;
+    case "connector-call":
+    case "connector-call-complete":
+      out("connector_call", t, {
+        call_id: "call-c",
+        tool: "git__status",
+        arguments: { path: "a" },
+      });
+      if (scenario === "connector-call-complete") out("complete", t);
       break;
     case "native-input":
     case "click":

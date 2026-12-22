@@ -7,6 +7,7 @@ every proposal against the active task before it acts.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Callable
@@ -14,6 +15,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .diagram import diagram_problems
+from .protocol import CONNECTOR_TOOL_NAME
 
 MAX_RECALL_QUERY = 300
 
@@ -24,6 +26,7 @@ MAX_EXPECT_NAME = 120
 MAX_APP = 60
 MAX_PATH = 260
 MAX_CONTENT = 65536
+MAX_CONNECTOR_ARGUMENTS = 65536
 _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
@@ -439,6 +442,25 @@ def _recall_memory(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]
     return {"query": query.strip()}
 
 
+def _no_constant(name: str) -> None:
+    raise ValueError(f"{name} is not JSON")
+
+
+def _connector_call(args: dict[str, Any], frame_id: str | None) -> dict[str, Any]:
+    tool, text = args.get("tool"), args.get("arguments_json")
+    if not isinstance(tool, str) or not CONNECTOR_TOOL_NAME.fullmatch(tool):
+        raise _BadArguments("invalid_arguments", "tool must be one of the listed connector tools")
+    if not isinstance(text, str) or len(text) > MAX_CONNECTOR_ARGUMENTS:
+        raise _BadArguments("invalid_arguments", "arguments_json must be a short JSON object")
+    try:
+        arguments = json.loads(text, parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        raise _BadArguments("invalid_arguments", "arguments_json must be valid JSON") from None
+    if not isinstance(arguments, dict):
+        raise _BadArguments("invalid_arguments", "arguments_json must be a JSON object")
+    return {"tool": tool, "arguments": arguments}
+
+
 # Tools the model may call, the message each becomes, and how its arguments are
 # checked. Every one is only a request: Electron main decides and answers with
 # tool_result.
@@ -457,4 +479,5 @@ _TOOLS: dict[str, tuple[str, Callable[[dict[str, Any], str | None], dict[str, An
     "edit_file": ("edit_file", _edit_file),
     "draw_on_screen": ("draw_on_screen", _draw_on_screen),
     "recall_memory": ("recall_memory", _recall_memory),
+    "connector_call": ("connector_call", _connector_call),
 }

@@ -15,8 +15,17 @@ test("root version is valid SemVer", () => {
 });
 
 test("all package manifests share the root version", () => {
-  for (const p of ["apps/desktop/package.json", "packages/contracts/package.json"]) {
-    assert.equal(JSON.parse(read(p)).version, version, p);
+  const packages = ["packages/contracts", "packages/integrations"];
+  for (const p of ["apps/desktop", ...packages]) {
+    assert.equal(JSON.parse(read(`${p}/package.json`)).version, version, p);
+  }
+  // The packaged app stages production dependencies, so it must name both.
+  const lock = JSON.parse(read("package-lock.json")).packages["apps/desktop"].dependencies;
+  const { dependencies } = JSON.parse(read("apps/desktop/package.json"));
+  for (const p of packages) {
+    const { name } = JSON.parse(read(`${p}/package.json`));
+    assert.equal(dependencies[name], version, name);
+    assert.equal(lock[name], version, `${name} in package-lock.json`);
   }
   const py = read("workers/agent/pyproject.toml").match(/^version\s*=\s*"([^"]+)"/m);
   assert.ok(py, "workers/agent/pyproject.toml has no version");

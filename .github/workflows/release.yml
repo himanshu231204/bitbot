@@ -5,19 +5,21 @@ name: Release
 # fills in empty release notes from CHANGELOG.md, attaches build artifacts to the release and publishes the contracts package
 # to GitHub Packages. Nothing runs on ordinary pushes or pull requests.
 on:
+  workflow_dispatch: {} # Build and smoke-test the Windows installer without publishing.
   release:
     types: [published]
 
 permissions:
-  contents: write   # upload release assets
-  packages: write   # publish to GitHub Packages
+  contents: write # upload release assets
+  packages: write # publish to GitHub Packages
 
 concurrency:
-  group: release-${{ github.event.release.tag_name }}
+  group: release-${{ github.event.release.tag_name || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   release:
+    if: github.event_name == 'release'
     name: Build and publish ${{ github.event.release.tag_name }}
     runs-on: ubuntu-latest
     env:
@@ -87,3 +89,91 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
         run: npm publish ./build/contracts
+
+  windows-installer:
+    name: Windows x64 installer
+    needs: release
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.release.result == 'success') }}
+    runs-on: windows-latest
+    # The signing identity trusts only this environment (docs/signing.md).
+    environment:
+      name: ${{ github.event_name == 'release' && 'release-signing' || 'unsigned-build' }}
+    permissions:
+      contents: write
+      id-token: write # Azure sign-in with OIDC; no signing secret is stored
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - run: npm ci
+      - run: python -m pip install -r workers/agent/requirements-build.txt
+      # Only a published release can sign, and only with all the variables set.
+      - name: Decide whether to sign
+        id: signing
+        if: github.event_name == 'release'
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          ARTIFACT_SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+        run: node apps/desktop/scripts/signing.cjs
+      - name: Install the Artifact Signing signtool plug-in
+        if: steps.signing.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          nuget install Microsoft.ArtifactSigning.Client -Version 1.0.151 -ExcludeVersion -OutputDirectory $env:RUNNER_TEMP
+          Get-Item -LiteralPath $env:BITBOT_SIGN_DLIB -ErrorAction Stop
+      - uses: azure/login@v3
+        if: steps.signing.outputs.sign == 'true'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # The OIDC sign-in expires in minutes and the build is longer, so get the
+      # signing token now; the Azure CLI caches it.
+      - name: Get the signing token
+        if: steps.signing.outputs.sign == 'true'
+        run: az account get-access-token --resource https://codesigning.azure.net --output none
+      - name: Build the bundled worker and Squirrel installer
+        run: npm run make -w @bitbot/desktop -- --arch=x64 --targets=@electron-forge/maker-squirrel
+      - name: Exercise the packaged application and verify the installer
+        shell: pwsh
+        run: |
+          $output = 'apps/desktop/out/make/squirrel.windows/x64'
+          $installer = Get-Item -LiteralPath "$output/BitBot Setup.exe" -ErrorAction Stop
+          Get-FileHash -LiteralPath $installer.FullName
+          $package = Get-Item "$output/*-full.nupkg" -ErrorAction Stop
+          $destination = Join-Path $env:RUNNER_TEMP 'BitBot packaged smoke'
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($package.FullName, $destination)
+          node apps/desktop/test/smoke.mjs (Join-Path $destination 'lib/net45/bitbot.exe')
+      - name: Verify signatures and timestamps
+        if: steps.signing.outputs.sign == 'true'
+        shell: pwsh
+        run: >-
+          ./.github/scripts/verify-signatures.ps1
+          -Installer 'apps/desktop/out/make/squirrel.windows/x64/BitBot Setup.exe'
+          -App (Join-Path $env:RUNNER_TEMP 'BitBot packaged smoke/lib/net45')
+      - name: Attach the installer to the validated release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        shell: pwsh
+        # No space in the name: GitHub would change it, and the checksum file must match the download.
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item 'apps/desktop/out/make/squirrel.windows/x64/BitBot Setup.exe' release/BitBot-Setup.exe
+          $hash = (Get-FileHash -Algorithm SHA256 release/BitBot-Setup.exe).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$PWD/release/SHA256SUMS.txt", "$hash  BitBot-Setup.exe`n")
+          gh release upload "$env:TAG" release/BitBot-Setup.exe release/SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -6,12 +6,12 @@ This guide explains how BitBot's code fits together and how to work on it day to
 
 | Part | Status |
 | --- | --- |
-| Shared contracts (`packages/contracts`) | v0 schemas for 34 control message types, diagrams and connector manifests, plus a JavaScript validator |
-| Python worker (`workers/agent`) | Working: task bookkeeping, `FakeLiveSession`, `GeminiLiveSession` (`providers/gemini/` via ADK), `OllamaLiveSession` (CLI only), loopback media channel |
+| Shared contracts (`packages/contracts`) | v0 schemas for 39 control message types, diagrams and connector manifests, plus a JavaScript validator |
+| Python worker (`workers/agent`) | Working: task bookkeeping, `FakeLiveSession`, `GeminiLiveSession` (`providers/gemini/` via ADK), `OllamaLiveSession`, loopback media channel |
 | Electron desktop app (`apps/desktop`) | Compact/expanded bar (`renderer/src/bar/`), transcript, Stop (`Ctrl+Alt+Shift+X` and Windows double-Escape), typed requests, screen and mic capture, speech playback, editable diagram canvas, desktop drawing on Windows, opt-in SQLite memory, cost estimate and DPAPI API key storage. Opt-in actions (`read_screen`, `show_annotation`, `click_element`, `desktop_input`, `desktop_action`, `browser_*`, `open_app`, `edit_file`) are gated and dispatched only by main. See [docs/m1](docs/m1/README.md) and [apps/desktop/main](apps/desktop/main/README.md) |
 | Overlay (`apps/desktop/overlay`) | Desktop drawing (`draw_diagram`, `draw_on_screen`) is on by default on Windows. Pointer overlay with a tag-free dark classic arrow cursor handles `show_annotation` behind `BITBOT_DESKTOP_ACTIONS=1` |
-| Integrations (`packages/integrations`) | MCP plugin host with manifest checks, per-tool permissions and retries. Not yet connected to the app; no Gmail or Buffer connector |
-| Local Gemma via Ollama | Worker session (`--session ollama`); the desktop cannot select it yet |
+| Integrations (`packages/integrations`) | MCP plugin host with manifest checks, per-tool permissions and retries. Gmail, Buffer and Git status are connected in `apps/desktop/main/connectors` ([docs/connectors.md](docs/connectors.md)); no real account has been used yet |
+| Local Gemma via Ollama | Typed requests only. Choose **Offline (Ollama)** in the bar; tested against a stand-in server |
 
 ## How the pieces fit
 
@@ -48,11 +48,11 @@ flowchart TB
         LiveIF{"LiveSession (live.py)"}
         Gemini["providers/gemini/<br/>ADK run_live"]
         Fake["fake_live.py<br/>scripted offline"]
-        Ollama["ollama_live.py<br/>CLI fallback"]
+        Ollama["ollama_live.py<br/>offline"]
     end
 
     Contracts["packages/contracts<br/>v0 JSON Schemas"]
-    MCP["packages/integrations<br/>MCP ConnectorHost (not wired)"]
+    MCP["packages/integrations<br/>MCP ConnectorHost<br/>Gmail · Buffer · Git status"]
     Google[("Google Gemini Live<br/>& embeddings")]
     LocalOllama[("Local Ollama<br/>127.0.0.1")]
 
@@ -88,7 +88,7 @@ flowchart TB
     MCP -. "planned" .- Act
 ```
 
-- **Control channel.** Electron main starts the worker as a child process and exchanges one JSON message per line on stdin and stdout. Every message follows [`message.v0.schema.json`](packages/contracts/schema/message.v0.schema.json) (34 message types). Stdout is reserved for protocol messages; the worker writes diagnostics to stderr.
+- **Control channel.** Electron main starts the worker as a child process and exchanges one JSON message per line on stdin and stdout. Every message follows [`message.v0.schema.json`](packages/contracts/schema/message.v0.schema.json) (39 message types). Stdout is reserved for protocol messages; the worker writes diagnostics to stderr.
 - **Media channel.** Screen frames and audio are too big for JSON, so the worker listens on a random port on `127.0.0.1` and announces the port and a one-time token in its `ready` message. See [`media.py`](workers/agent/bitbot_worker/media.py) and [docs/m1/media-channel.md](docs/m1/media-channel.md) for the record format. Media stays in memory.
 - **Sessions.** The worker drives a `LiveSession` ([`live.py`](workers/agent/bitbot_worker/live.py)): `FakeLiveSession` plays a scripted JSON file, `GeminiLiveSession` (`providers/gemini/`) talks to Gemini Live through ADK, and `OllamaLiveSession` talks to a loopback Ollama server when invoked from the CLI.
 - **Who decides.** The model only proposes. Every tool call (`draw_diagram`, `draw_on_screen`, `read_screen`, `show_annotation`, `clear_annotations`, `click_element`, `desktop_input`, `desktop_action`, `browser_*`, `open_app`, `edit_file`, `recall_memory`) becomes a message that Electron main checks against the active task, consent and target before replying with `tool_result`. Stop, a newer request or completion drops late events from the old task on both sides. A delayed voice `barge_in` names `interrupted_task_id` so it cannot cancel a newer request.
@@ -103,7 +103,7 @@ See [docs/repository-layout.md](docs/repository-layout.md) for the full tree and
 | `apps/desktop/{preload,renderer,overlay,shared}` | Preload bridge, React bar (`bar/`) and canvas (`canvas/`), click-through overlays and shared IPC/constants |
 | `packages/contracts/schema` | JSON Schemas (draft 2020-12) |
 | `packages/contracts/src/index.mjs` | `validateMessage`, `validateManifest` and `diagramProblems` for Node |
-| `packages/integrations/src` | MCP connector host and stdio/HTTP transports (not yet wired into the desktop app) |
+| `packages/integrations/src` | MCP connector host and stdio/HTTP transports |
 | `workers/agent/bitbot_worker` | Worker source, including `providers/gemini/`. See [workers/agent/README.md](workers/agent/README.md) for each module |
 | `workers/agent/tests` | Worker unit and process tests |
 | `tests/contracts`, `tests/integrations`, `tests/repo` | Root checks run by `npm test`, plus Python contract tests |
@@ -125,7 +125,9 @@ Windows 11 is the target platform. For a step-by-step walkthrough from a clean m
 | Variable | Used by | Needed for |
 | --- | --- | --- |
 | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | `GeminiLiveSession` (fallback if no key is saved in OS storage) | `--session gemini_live` only |
-| `BITBOT_SESSION` | `apps/desktop/main/session/worker-config.ts` | `fake` (default) or `gemini_live` |
+| `BITBOT_SESSION` | `apps/desktop/main/session/session-settings.ts` | `fake`, `gemini_live` or `ollama`. Overrides and locks the choice in the bar |
+| `BITBOT_FAST_PATH` | `apps/desktop/main/voice` | `1` opens an app straight from your words. Needs the session's actions consent |
+| `BITBOT_ASR_MODEL` | worker | Folder of a faster-whisper model for local speech recognition (install `faster-whisper` yourself; the packaged worker leaves it out) |
 | `BITBOT_LIVE_MODEL` | `apps/desktop/main` / worker | Optional Gemini Live model override |
 | `BITBOT_FAKE_SCRIPT` | `worker-config.ts` | Script path for `--session fake` (default: `tests/fixtures/live/diagram-flow.json`) |
 | `BITBOT_PYTHON` | `worker-config.ts` | Python executable override (`python` on Windows, `python3` elsewhere) |

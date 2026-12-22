@@ -12,6 +12,7 @@ Shared BitBot artwork.
 | `make_social_preview.py` | Regenerates `social-preview.png` from the logo |
 | `readme-header.svg` | Centred header at the top of the main README (mascot, name and tagline; text as outlines, mascot embedded, no external files) |
 | `make_readme_header.py` | Regenerates `readme-header.svg` from the logo |
+| `screenshots/` | Real pictures of the app in its demo session, for the README and the site |
 | `architecture.svg` | Legacy static architecture diagram (the main README now renders a Mermaid diagram instead) |
 | `make_architecture.py` | Regenerates `architecture.svg`; standard library only |
 

@@ -13,6 +13,7 @@ const require = createRequire(import.meta.url);
 const dist = fileURLToPath(new URL("../../../dist/main/actions/", import.meta.url));
 const { UiaReader } = require(path.join(dist, "ui-automation.js"));
 const { ScreenActions } = require(path.join(dist, "screen-actions.js"));
+const { DispatchGate } = require(path.join(dist, "dispatch-gate.js"));
 const { PowerShellActionDriver } = require(path.join(dist, "action-driver.js"));
 const { powershellArgs, powershellEnv } = require(path.join(dist, "powershell-host.js"));
 
@@ -82,6 +83,7 @@ function actionsWith(reader, options = {}) {
     driver: new PowerShellActionDriver(),
     enabled: () => true,
     canClick: () => true,
+    gate: new DispatchGate({ isActive: () => true }),
     timing: { record: (r) => timings.push(r) },
     ...options,
   });

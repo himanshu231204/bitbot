@@ -123,8 +123,10 @@ public static class BitBotDesktop {
         [void][BitBotDesktop]::GetWindowThreadProcessId($want, [ref]$wantPid)
         $r = New-Object BitBotDesktop+RECT
         if ($wantPid -eq 0 -or $wantPid -ne $t.processId -or -not [BitBotDesktop]::NormalToken($wantPid) -or
-            -not [BitBotDesktop]::GetWindowRect($want, [ref]$r) -or $r.Left -ne $t.bounds.x -or $r.Top -ne $t.bounds.y -or
-            ($r.Right - $r.Left) -ne $t.bounds.width -or ($r.Bottom - $r.Top) -ne $t.bounds.height -or
+            -not [BitBotDesktop]::GetWindowRect($want, [ref]$r) -or
+            # A reviewed click has no bounds from this host; it compares its own on the read that follows.
+            ($null -ne $t.bounds -and ($r.Left -ne $t.bounds.x -or $r.Top -ne $t.bounds.y -or
+            ($r.Right - $r.Left) -ne $t.bounds.width -or ($r.Bottom - $r.Top) -ne $t.bounds.height)) -or
             (Get-Process -Id $wantPid -ErrorAction Stop).ProcessName -cne $t.processName) { throw 'Target changed' }
         foreach ($key in @(1,2,4,16,17,18,91,92)) { if (([BitBotDesktop]::GetAsyncKeyState($key) -band 0x8000) -ne 0) { throw 'User input' } }
         if ([BitBotDesktop]::GetForegroundWindow() -ne $want) { [void][BitBotDesktop]::SetForegroundWindow($want) }

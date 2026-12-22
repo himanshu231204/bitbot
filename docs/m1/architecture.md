@@ -111,13 +111,25 @@ stateDiagram-v2
 - `AUDIO_OUT` records on the media channel are tagged with a task ID and dropped the same way, with one difference: speech from the task that just completed still plays until Stop, a newer request or the end of the session, because its last chunks can arrive on the media socket after `complete` arrives on stdout. Speech from a stopped or replaced task never plays. `WorkerBridge.canPlay(taskId)` answers this for the media client.
 - Stop, a newer request, an active task's `interrupted` message, session failure, shutdown and media channel close all make `WorkerBridge` or main emit a playback `flush`. Main forwards checked chunks and flushes in order to the renderer, where the AudioWorklet's jitter buffer drops queued audio and waits for a fresh 100 ms prefill before playing again.
 
+## Dispatch gate, review and takeover
+
+Every action goes through one `DispatchGate` (`main/actions/dispatch-gate.ts`) in the same turn of the event loop as its dispatch, and again after every wait. It answers `allow`, `review` or `refuse`.
+
+- It refuses a stopped or replaced task, a paused gate, a missing permission, an old screen read, a window that changed or moved, a changed account, and any bulk delete. In a **dry run** it refuses everything except drawing and pointing, last of all, so the other checks still apply.
+- `risk-rules.ts` names the risk from the control's name and its dialog, in English, Hindi and Hinglish. A risky action needs a **review** (`review.ts`): the bar shows the exact content with a countdown, and an answer counts only for that content. No answer is a no. The worker gets `review_required` so the model waits.
+- **Takeover** (`takeover.ts`, Windows): input that BitBot did not make pauses the gate during an action. The worker gets `takeover`, then `resume` when the user gives control back.
+- Connector writes use the same gate and review through `main/connectors/connector-review.ts`.
+- `ActionLog` keeps the outcome of each action on this computer, without typed text, page text or frames.
+
 ## Worker lifecycle
 
 `main/session/worker-bridge.ts` does all of this and has no Electron import, so `test/worker-bridge.test.mjs` drives it with a scripted fake worker (`test/fixtures/fake-worker.mjs`) and once with the Python worker's fake session. `main/session/worker-config.ts` builds the command from these settings:
 
 | Variable | Default |
 | --- | --- |
-| `BITBOT_SESSION` | `fake`; set `gemini_live` for a real session (needs the key, see the worker README) |
+| `BITBOT_SESSION` | Unset: the session chosen in the bar, `fake` at first. `fake`, `gemini_live` (needs the key) or `ollama` overrides and locks that choice |
+| `BITBOT_FAST_PATH` | Unset (off). `1` lets main open an app from a complete spoken command, after the actions consent |
+| `BITBOT_ASR_MODEL` | Unset (off). Folder of a faster-whisper model for local speech recognition in the worker |
 | `BITBOT_LIVE_MODEL` | Unset (worker uses its default `gemini-3.8-live`) |
 | `BITBOT_FAKE_SCRIPT` | `tests/fixtures/live/diagram-flow.json` |
 | `BITBOT_PYTHON` | `python` on Windows, `python3` elsewhere |
@@ -132,7 +144,7 @@ stateDiagram-v2
 
 Summarize a timing log with `node scripts/timing-summary.mjs <path-to-timing.jsonl>`, which reports per-stage `n`, `p50`, and `p95` strictly within each monotonic clock domain (desktop vs worker), omits incomplete spans rather than treating them as `0 ms`, and compares local capture FPS vs provider send FPS alongside max queue depth and drop counts. No real Gemini Live latency figures have been measured yet; automated tests use synthetic inputs and offline fake/stub sessions only.
 
-The packaged app does not bundle the worker yet, so `npm run make` builds an app that can't start a session on another machine.
+Windows packages start `resources/bitbot-worker/bitbot-worker.exe` with that directory as the working directory. The bundled fake session reads `diagram-flow.json` beside the executable. The installed app ignores the development overrides `BITBOT_PYTHON`, `BITBOT_WORKER_DIR` and `BITBOT_FAKE_SCRIPT`. Both launch paths use the same bridge, media channel and shutdown protocol.
 
 - Main validates every line with `validateMessage`, drops lines that are not JSON or fail the schema, and drops message types only the desktop may send. It also checks every message it writes.
 - Main starts the worker with `python -m bitbot_worker --session gemini_live`. In tests and in development without a key, use the fake session, which needs a script: `python -m bitbot_worker --session fake --script ../../tests/fixtures/live/diagram-flow.json`, run from `workers/agent` like every worker command. Stdout is protocol only; stderr goes to the log.
@@ -149,6 +161,8 @@ apps/desktop/
     capture/   desktop frame capture and mic state
     memory/    opt-in SQLite store (FTS5 + sqlite-vec) and embeddings
     overlay/   desktop drawing and guide pointer window controllers
+    connectors/ Gmail, Buffer and Git status, sign-in and their review
+    voice/     barge-in, stop words and the app-opening fast path
     session/   worker bridge, media client, OS key store and cost meter
   preload/     preload scripts (→ dist/preload, CommonJS, only require electron)
   renderer/    bar (src/bar/) and canvas (src/canvas/) UI: React + Vite + Tailwind + shadcn/ui (→ dist/renderer)

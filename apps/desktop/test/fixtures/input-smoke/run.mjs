@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { UiaReader } from "../../../dist/main/actions/ui-automation.js";
 import { PowerShellActionDriver } from "../../../dist/main/actions/action-driver.js";
+import { DispatchGate } from "../../../dist/main/actions/dispatch-gate.js";
 import { ScreenActions } from "../../../dist/main/actions/screen-actions.js";
 
 assert.equal(process.platform, "win32");
@@ -56,6 +57,7 @@ const actions = new ScreenActions({
   driver: new PowerShellActionDriver(),
   enabled: () => true,
   canClick: () => true,
+  gate: new DispatchGate({ isActive: () => true }),
 });
 let read;
 for (let i = 0; i < 12; i++) {

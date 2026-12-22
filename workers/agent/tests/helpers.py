@@ -44,11 +44,13 @@ def request(task_id: str, text: str | None) -> dict[str, Any]:
 class Harness:
     """Runs a Worker on a FakeLiveSession and records what it emits."""
 
-    def __init__(self, session: LiveSession | None = None) -> None:
+    def __init__(self, session: LiveSession | None = None, recognizer: Any = None) -> None:
         self.session = session if session is not None else FakeLiveSession.from_file(SCRIPT)
         self.out: list[dict[str, Any]] = []
         self.audio_out: list[tuple[str, int]] = []
-        self.worker = Worker(self.session, self.out.append, audio_out=self._on_audio_out)
+        self.worker = Worker(
+            self.session, self.out.append, audio_out=self._on_audio_out, recognizer=recognizer
+        )
         self._lines: asyncio.Queue[str | None] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
 

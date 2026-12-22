@@ -203,7 +203,7 @@ export class FileEditor {
       },
       signal,
     );
-    if (!confirmed) return { ok: false, detail: CONFIRM_DECLINED };
+    if (!confirmed) return { ok: false, detail: CONFIRM_DECLINED, outcome: "declined" };
 
     // 8. Task-epoch re-check after the dialog answers.
     if (!current()) return { ok: false, detail: NOT_CURRENT };
@@ -260,7 +260,7 @@ export class FileEditor {
       } catch {
         // Temp file best-effort cleanup; nothing more to do.
       }
-      return { ok: false, detail: EDIT_WRITE_FAILED };
+      return { ok: false, detail: EDIT_WRITE_FAILED, outcome: "failed" };
     }
 
     try {

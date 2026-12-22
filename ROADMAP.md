@@ -108,6 +108,19 @@ A signed installer anyone can run without setting up Python or Node. Releases be
 | [#54](https://github.com/himanshu231204/bitbot/issues/54) Release: sign the installer and executables (needs: design) | ci | M |
 | [#55](https://github.com/himanshu231204/bitbot/issues/55) Acceptance: install, update and uninstall on a clean Windows 11 machine (needs: windows) | tests | S |
 
+## Built in 0.5.0, checks left
+
+The code for these is written and tested in CI. An issue stays open until the check beside it is recorded.
+
+| Issues | Still needed |
+| --- | --- |
+| [#30](https://github.com/himanshu231204/bitbot/issues/30), [#31](https://github.com/himanshu231204/bitbot/issues/31), [#33](https://github.com/himanshu231204/bitbot/issues/33), [#36](https://github.com/himanshu231204/bitbot/issues/36), [#37](https://github.com/himanshu231204/bitbot/issues/37), [#38](https://github.com/himanshu231204/bitbot/issues/38), [#81](https://github.com/himanshu231204/bitbot/issues/81) | Pointing, clicking and takeover on a Windows PC |
+| [#43](https://github.com/himanshu231204/bitbot/issues/43), [#44](https://github.com/himanshu231204/bitbot/issues/44) | Privacy pauses with real browsers and apps on Windows |
+| [#96](https://github.com/himanshu231204/bitbot/issues/96), [#97](https://github.com/himanshu231204/bitbot/issues/97) | Real speakers, microphone and speech recognition, with measured times |
+| [#49](https://github.com/himanshu231204/bitbot/issues/49), [#50](https://github.com/himanshu231204/bitbot/issues/50) | A Gmail and a Buffer test account |
+| [#22](https://github.com/himanshu231204/bitbot/issues/22), [#52](https://github.com/himanshu231204/bitbot/issues/52) | Measurements with real models |
+| [#53](https://github.com/himanshu231204/bitbot/issues/53), [#54](https://github.com/himanshu231204/bitbot/issues/54) | A clean Windows 11 PC, and a signing account |
+
 ## Already done
 
 - v0 streaming message contract with Node and Python validation ([#5](https://github.com/himanshu231204/bitbot/pull/5))
@@ -126,7 +139,7 @@ A signed installer anyone can run without setting up Python or Node. Releases be
 - Semantic Windows UIA controls and bounded Notepad input pilot (`desktop_input`), visual desktop control preview (`desktop_action` with RobotJS + native Windows host), and direct Playwright Core browser tools (`BITBOT_BROWSER_TOOLS=1`, [#40](https://github.com/himanshu231204/bitbot/issues/40) preview)
 - Task-bound voice interruptions so delayed `barge_in` events cannot cancel newer requests ([#148](https://github.com/himanshu231204/bitbot/issues/148))
 - Memory with an opt-in local store ([#92](https://github.com/himanshu231204/bitbot/issues/92)) and a running cost estimate with a session limit ([#45](https://github.com/himanshu231204/bitbot/issues/45))
-- MCP plugin host with retry rules and a mock server ([#47](https://github.com/himanshu231204/bitbot/issues/47), [#48](https://github.com/himanshu231204/bitbot/issues/48)), not yet connected to the app
+- MCP plugin host with retry rules and a mock server ([#47](https://github.com/himanshu231204/bitbot/issues/47), [#48](https://github.com/himanshu231204/bitbot/issues/48))
 - Offline Gemma session through Ollama in the worker ([#51](https://github.com/himanshu231204/bitbot/issues/51))
 
 ## Changing the roadmap

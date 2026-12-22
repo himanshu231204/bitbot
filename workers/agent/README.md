@@ -59,7 +59,7 @@ python -m bitbot_worker --session ollama --model gemma3:4b
 - **Local only:** `--ollama-host` must be `localhost`, `127.0.0.1` or `::1`, so prompts and screen frames never leave the machine.
 - **Startup checks:** Ollama reachable, model installed, and `tools` in its capabilities. Any failure writes one `session_failed` error that names the fix (`ollama serve`, `ollama pull <model>`, pick a tool-capable model). A model without `vision` still works; frames are not sent to it.
 - **Tools:** four core tools (`draw_diagram`, `read_screen`, `show_annotation`, `clear_annotations`). `read_screen` waits up to 3 seconds and the model continues with the answer; the other three are fire and continue. Everything is a proposal that Electron main decides.
-- **Not yet:** local speech recognition and speech output. Voice turns get a short "type your request" reply and mic audio is dropped. Tests use a fake Ollama server (`tests/fake_ollama.py`); a real Gemma run on a 16 GB machine is not done yet.
+- **Not yet:** voice in the offline session. Voice turns get a short "type your request" reply and mic audio is dropped. Tests use a fake Ollama server (`tests/fake_ollama.py`); a real Gemma run on a 16 GB machine is not done yet.
 
 ## Gemini Live session
 

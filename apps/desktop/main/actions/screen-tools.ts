@@ -10,12 +10,26 @@
 
 import type { TimingLog } from "../timing-log";
 import type { AppLauncherLike } from "./app-launcher";
+import type { ActionEntry } from "./action-log";
+import {
+  refusal,
+  refusalFor,
+  type DispatchGate,
+  type GateReason,
+  type GateRequest,
+} from "./dispatch-gate";
+import { reviewReason, type RequestReview } from "./review";
 import type { FileEditor } from "./file-editor";
+import type { ClickOutcome } from "./screen-actions";
 
 export interface ScreenToolResult {
   ok: boolean;
   detail: string;
   snapshot_id?: string;
+  /** Why an action did not run. Left out where the detail alone is the answer. */
+  outcome?: ClickOutcome;
+  /** The gate's reason code, for the action log. Not sent to the worker. */
+  reason?: GateReason;
 }
 
 const ACTIONS_NOT_ALLOWED = "BitBot is not allowed to open apps in this session.";
@@ -40,6 +54,7 @@ export class ScreenTools {
   private launchSession = 0;
   /** One action at a time: true while openApp or editFile is in flight. */
   private busy = false;
+  private readonly gate: DispatchGate;
 
   constructor(
     private readonly deps: {
@@ -48,8 +63,40 @@ export class ScreenTools {
       canActions?: () => boolean;
       launcher?: AppLauncherLike;
       editor?: FileEditor;
+      /** The shared dispatch gate. */
+      gate: DispatchGate;
+      /** Asks the user before a shell opens. Without it shells are refused. */
+      review?: RequestReview;
     },
-  ) {}
+  ) {
+    this.gate = deps.gate;
+  }
+
+  /** The gate's word now. The caller's own task check counts as Stop. */
+  private check(
+    request: Pick<GateRequest, "kind" | "taskId" | "labels" | "approvedRisk">,
+    isCurrentTask: () => boolean,
+    signal: AbortSignal | undefined,
+  ) {
+    const stopped = signal?.aborted || !isCurrentTask();
+    return this.gate.check(
+      { ...request, permitted: !!this.deps.canActions?.() },
+      stopped ? AbortSignal.abort() : (signal ?? new AbortController().signal),
+    );
+  }
+
+  private logged(
+    entry: Pick<ActionEntry, "taskId" | "kind" | "app" | "element" | "textLength">,
+    result: ScreenToolResult,
+    ran: "verified" | "not_verified",
+  ): ScreenToolResult {
+    this.gate.record({
+      ...entry,
+      outcome: result.outcome ?? (result.ok ? ran : "blocked"),
+      ...(result.reason ? { reason: result.reason } : {}),
+    });
+    return result;
+  }
 
   /**
    * Open an allowlisted app by name under the actions consent. The name is
@@ -64,12 +111,38 @@ export class ScreenTools {
     appName: string,
     isCurrentTask: () => boolean = () => true,
     signal?: AbortSignal,
+    taskId = "",
+    callId: string | null = null,
+  ): Promise<ScreenToolResult> {
+    const target: { app?: string; seen?: boolean } = {};
+    const result = await this.launch(appName, isCurrentTask, signal, taskId, callId, target);
+    return this.logged(
+      { taskId, kind: "open_app", app: target.app },
+      result,
+      target.seen ? "verified" : "not_verified",
+    );
+  }
+
+  private async launch(
+    appName: string,
+    isCurrentTask: () => boolean,
+    signal: AbortSignal | undefined,
+    taskId: string,
+    callId: string | null,
+    target: { app?: string; seen?: boolean },
   ): Promise<ScreenToolResult> {
     // Checked on entry and again right before the launch: Stop, a new task or
     // a revoked grant while the name resolves opens nothing.
     const allowed = () => !!this.deps.canActions?.() && isCurrentTask() && !signal?.aborted;
-    if (!this.deps.canActions?.()) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
-    if (!allowed()) return { ok: false, detail: OPEN_STOPPED };
+    if (!this.deps.canActions?.())
+      return { ok: false, detail: ACTIONS_NOT_ALLOWED, reason: "not_permitted" };
+    const stopped: ScreenToolResult = {
+      ok: false,
+      detail: OPEN_STOPPED,
+      outcome: "cancelled",
+      reason: "stopped",
+    };
+    if (!allowed()) return stopped;
     if (this.busy) return { ok: false, detail: EDIT_BUSY };
     const launcher = this.deps.launcher;
     if (!launcher) return { ok: false, detail: ACTIONS_NOT_ALLOWED };
@@ -81,10 +154,35 @@ export class ScreenTools {
         return { ok: false, detail: APP_AMBIGUOUS(appName) };
       }
       if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
-      if (!allowed()) return { ok: false, detail: OPEN_STOPPED };
+      if (!allowed()) return stopped;
+      target.app = resolution.app.name;
+      const { name, targetPath } = resolution.app;
+      const app = { name, targetPath };
+      const request = { kind: "open_app", taskId, labels: [name] } as const;
+      let verdict = this.check(request, isCurrentTask, signal);
+      if (verdict.decision === "review" && this.deps.review) {
+        const { risk } = verdict;
+        const answer = await this.deps.review(
+          {
+            ...{ taskId, callId, kind: "open_app", destination: name, summary: `Open ${name}` },
+            content: [
+              { label: "App", value: name },
+              { label: "Program", value: targetPath },
+            ],
+            risk,
+          },
+          signal ?? new AbortController().signal,
+        );
+        // Whatever the answer, Stop, a takeover or a revoked grant comes first.
+        verdict = this.check({ ...request, approvedRisk: risk }, isCurrentTask, signal);
+        if (verdict.decision === "allow" && answer !== "approved")
+          return refusal(reviewReason(answer));
+      }
+      if (verdict.decision !== "allow") return refusalFor(verdict);
       const session = this.launchSession;
-      const { launched, verified } = await launcher.launch(resolution.app);
-      if (!launched) return { ok: false, detail: OPEN_NOT_STARTED };
+      const { launched, verified } = await launcher.launch(app);
+      if (!launched) return { ok: false, detail: OPEN_NOT_STARTED, outcome: "failed" };
+      target.seen = verified;
       if (session === this.launchSession) this.launchCount++;
       try {
         this.deps.timing?.record({
@@ -113,14 +211,47 @@ export class ScreenTools {
     content: string,
     isCurrentTask: () => boolean,
     signal?: AbortSignal,
+    taskId = "",
   ): Promise<ScreenToolResult> {
-    if (!this.deps.canActions?.()) return { ok: false, detail: EDIT_NOT_ALLOWED };
+    const result = await this.edit(relPath, content, isCurrentTask, signal, taskId);
+    const element = relPath.split(/[/\\]/u).at(-1);
+    return this.logged(
+      { taskId, kind: "edit_file", element, textLength: [...content].length },
+      result,
+      "verified",
+    );
+  }
+
+  private async edit(
+    relPath: string,
+    content: string,
+    isCurrentTask: () => boolean,
+    signal: AbortSignal | undefined,
+    taskId: string,
+  ): Promise<ScreenToolResult> {
+    if (!this.deps.canActions?.())
+      return { ok: false, detail: EDIT_NOT_ALLOWED, reason: "not_permitted" };
     const editor = this.deps.editor;
     if (!editor) return { ok: false, detail: EDIT_NO_EDITOR };
     if (this.busy) return { ok: false, detail: EDIT_BUSY };
     this.busy = true;
     try {
-      return await editor.editFile(relPath, content, isCurrentTask, signal);
+      const before = this.check({ kind: "edit_file", taskId }, isCurrentTask, signal);
+      if (before.decision === "refuse") return refusalFor(before);
+      // The editor's own dialog is the review. It asks `may` once more after the
+      // answer and then writes without waiting, so the last word is the gate's.
+      const may = () =>
+        this.check({ kind: "edit_file", taskId, approvedRisk: before.risk }, isCurrentTask, signal);
+      const result = await editor.editFile(
+        relPath,
+        content,
+        () => may().decision === "allow",
+        signal,
+      );
+      if (result.ok) return result;
+      const now = may();
+      if (now.decision !== "allow") return refusalFor(now);
+      return result.outcome === "declined" ? { ...result, reason: "declined" } : result;
     } finally {
       this.busy = false;
     }

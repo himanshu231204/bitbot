@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import protocol
+from .asr import LocalRecognition, Recognizer
 from .live import LiveEvent, LiveSession
 from .task_notes import _TaskNotes
 from .tool_args import _TOOLS, _BadArguments
@@ -89,6 +90,7 @@ class Worker:
         *,
         max_frame_meta: int = MAX_FRAME_META,
         max_pending_voice_events: int = MAX_PENDING_VOICE_EVENTS,
+        recognizer: Recognizer | None = None,
     ):
         self.session = session
         self._emit = emit
@@ -102,10 +104,11 @@ class Worker:
         self._task_turn: dict[str, int] = {}
         self._finished: set[str] = set()
         self._completed_task: str | None = None
-        # Write proposals (open_app, edit_file) are non-blocking for the model,
+        # Proposals the user confirms (open_app, edit_file, connector_call) are non-blocking for the model,
         # so the turn often completes while the user is still confirming. Their
         # results are forwarded for the just-completed task too: call_id -> task_id.
         self._open_writes: dict[str, str] = {}
+        self._connector_tools: frozenset[str] = frozenset()
         self.latest_frame_id: str | None = None
         self.dropped_events = 0
         self._media_state_set = False
@@ -119,12 +122,19 @@ class Worker:
         self._latest_pending_voice_seq: int | None = None
         self._active_voice_seq: int | None = None
         self._active_turn_start_sent = False
+        # First-output stages already timed for the active task, and whether
+        # the worker may time them itself (typed turns only).
+        self._stamped: set[str] = set()
+        self._stamp_outputs = False
         self._retired_voice_seqs: OrderedDict[int, None] = OrderedDict()
         # Long-term memory belongs to Electron main. This only records whether
         # the user turned it on, and what each task said, to propose a recap.
         self._memory_enabled = False
         self._notes: dict[str, _TaskNotes] = {}
         self._no_recap: set[str] = set()
+        # Optional local speech recognition, for stop words and simple commands.
+        self._recognizer = recognizer
+        self._recognition: LocalRecognition | None = None
 
     def emit(self, type_: str, task_id: str | None, payload: dict[str, Any] | None = None) -> None:
         self._emit(protocol.make(type_, task_id, payload))
@@ -158,6 +168,9 @@ class Worker:
         if self._media:
             ready["media"] = self._media
         self.emit("ready", None, ready)
+        if self._recognizer is not None:
+            self._recognition = LocalRecognition(self._recognizer, self._on_local_words)
+            self._recognition.start()
         try:
             async for line in lines:
                 if not line.strip():
@@ -169,6 +182,8 @@ class Worker:
                 await self._cancel(self.active_task, "shutdown")
             self._drop_pending_voice_turns()
             self._clear_frame_cache()
+            if self._recognition is not None:
+                await self._recognition.close()
             await self.session.close()
             try:
                 await asyncio.wait_for(pump, timeout=2)
@@ -202,12 +217,16 @@ class Worker:
             await self.session.send_frame(payload)
         elif type_ == "memory_context":
             await self._on_memory_context(payload)
+        elif type_ == "connector_tools":
+            await self._on_connector_tools(payload["tools"])
         elif type_ == "memory_forget":
             await self._on_memory_forget()
         elif type_ == "request":
             await self._start(task_id, payload["input"])
         elif type_ == "cancel":
             await self._cancel(task_id, payload.get("reason", "stop"))
+        elif type_ in protocol.CONTROL_TYPES:
+            await self._on_control(type_, task_id, payload)
         elif type_ == "tool_result":
             call_id = payload["call_id"]
             open_write = self._open_writes.pop(call_id, None) == task_id
@@ -219,6 +238,18 @@ class Worker:
                     payload.get("snapshot_id"),
                 )
         return True
+
+    async def _on_control(self, type_: str, task_id: str, payload: dict[str, Any]) -> None:
+        """takeover, resume or review_required. A stopped or replaced task hears nothing."""
+        waiting = (
+            type_ == "review_required"
+            and self._open_writes.get(payload["call_id"]) == task_id == self._completed_task
+        )
+        if task_id != self.active_task and not waiting:
+            return
+        notice = getattr(self.session, "desktop_notice", None)
+        if callable(notice):
+            await notice(type_, payload)
 
     async def _on_media_state(self, payload: dict[str, Any]) -> None:
         mic = payload["mic"]
@@ -232,7 +263,21 @@ class Worker:
             self._clear_frame_cache()
         if mic != "live":
             self._drop_pending_voice_turns()
+            self._forget_local_words()
         await self.session.set_media_state(mic, screen, timing)
+
+    def _on_local_words(self, text: str, final: bool) -> None:
+        """Words recognised on this machine. Main decides whether they still count."""
+        self.emit(
+            "transcript",
+            self.active_task or self._completed_task,
+            {"role": "user", "text": text, "final": final, "source": "local"},
+        )
+
+    def _forget_local_words(self) -> None:
+        # Words said to an earlier request must not be reported under a newer one.
+        if self._recognition is not None:
+            self._recognition.reset()
 
     async def _on_memory_context(self, payload: dict[str, Any]) -> None:
         self._memory_enabled = payload["enabled"]
@@ -241,6 +286,12 @@ class Worker:
         apply = getattr(self.session, "set_memory_context", None)
         if callable(apply):
             await apply(self._memory_enabled, payload["items"])
+
+    async def _on_connector_tools(self, tools: list[dict[str, Any]]) -> None:
+        self._connector_tools = frozenset(tool["name"] for tool in tools)
+        apply = getattr(self.session, "set_connector_tools", None)
+        if callable(apply):
+            await apply(tools)
 
     async def _on_memory_forget(self) -> None:
         # The user chose Forget everything: drop notes, and do not recap a task
@@ -343,6 +394,7 @@ class Worker:
         self._task_turn[task_id] = self._turn
         self.active_task = task_id
         self._active_turn_start_sent = False
+        self._stamped.clear()
 
         if source["kind"] == "voice" and "turn_seq" in source:
             turn_seq = source["turn_seq"]
@@ -374,8 +426,10 @@ class Worker:
             return
 
         self._drop_pending_voice_turns()
+        self._forget_local_words()
         self._active_voice_seq = None
         text = source["text"] if source["kind"] == "text" else None
+        self._stamp_outputs = text is not None
         if text is not None:
             self._note(task_id, "user", text, True)
             self.emit("transcript", task_id, {"role": "user", "text": text, "final": True})
@@ -408,9 +462,16 @@ class Worker:
         if self.active_task != task_id:
             self._active_voice_seq = None
 
-    async def _cancel(self, task_id: str, reason: str) -> None:
+    async def _cancel(self, task_id: str | None, reason: str) -> None:
+        if task_id is None:
+            # Stop with nothing running. After the ack, no earlier word is reported.
+            self._forget_local_words()
+            self.emit("cancel_ack", None, {"reason": reason})
+            return
         # Deactivate first, so nothing the session produces from here on can
         # be emitted for this task, then ask the session to stop.
+        if reason != "barge_in":
+            self._forget_local_words()
         owns_stream = task_id == (self.active_task or self._completed_task)
         if task_id == self.active_task:
             self.active_task = None
@@ -576,11 +637,13 @@ class Worker:
             if event.text:
                 self.emit("speech", task_id, {"text": event.text})
         elif event.kind == "audio":
+            self._stamp_first(task_id, "first_audio", "audio")
             if event.data and self._audio_out:
                 self._audio_out(task_id, event.data)
         elif event.kind == "interrupted":
             self.emit("interrupted", task_id)
         elif event.kind == "tool_call":
+            self._stamp_first(task_id, "first_tool_call")
             self._on_tool_call(task_id, event)
         elif event.kind == "timing":
             if self._timing_enabled:
@@ -596,6 +659,15 @@ class Worker:
             self._completed_task = task_id
             self.emit("complete", task_id)
             self._propose_recap(task_id)
+
+    def _stamp_first(self, task_id: str, stage: str, media: str | None = None) -> None:
+        """Time a first output for sessions that do not stamp it themselves (#22).
+
+        Not for voice turns: their output can be held until main authorizes the
+        turn, so the time here would not be when it arrived.
+        """
+        if self._timing_enabled and self._stamp_outputs:
+            self._emit_timing(task_id, stage=stage, at_ms=time.monotonic() * 1000.0, media=media)
 
     def _emit_timing_event(self, task_id: str | None, event: LiveEvent) -> None:
         if event.stage not in _TIMING_STAGES or event.at_ms < 0:
@@ -627,6 +699,10 @@ class Worker:
         dropped_audio: int | None = None,
         dropped_frames: int | None = None,
     ) -> None:
+        if task_id is not None and stage in ("first_audio", "first_tool_call"):
+            if stage in self._stamped:
+                return
+            self._stamped.add(stage)
         payload: dict[str, Any] = {"stage": stage, "at_ms": max(0.0, float(at_ms))}
         if media is not None:
             payload["media"] = media
@@ -657,12 +733,14 @@ class Worker:
         frame_id = event.frame_id if event.frame_id is not None else self.latest_frame_id
         try:
             payload = build(event.args, frame_id)
+            if message_type == "connector_call" and payload["tool"] not in self._connector_tools:
+                raise _BadArguments("invalid_arguments", "that connector tool is not available")
         except _BadArguments as exc:
             self.error(task_id, exc.code, str(exc))
             self._reply(event.call_id, False, f"{exc.code.replace('_', ' ')}: {exc}")
             return
         self.emit(message_type, task_id, {"call_id": event.call_id, **payload})
-        if message_type in ("open_app", "edit_file"):
+        if message_type in ("open_app", "edit_file", "connector_call"):
             self._open_writes[event.call_id] = task_id
         if message_type == "diagram_proposal" and self._memory_enabled:
             self._notes.setdefault(task_id, _TaskNotes()).diagrams += 1
@@ -674,6 +752,8 @@ class Worker:
         """Mic audio from the media channel. The session listens continuously."""
         if self._media_state_set and self._mic_state != "live":
             return
+        if self._recognition is not None:
+            self._recognition.feed(pcm)
         await self.session.send_audio(pcm)
 
     async def on_frame_image(self, frame_id: str, jpeg: bytes) -> None:

@@ -12,6 +12,24 @@ From the repository root, with Node 22.16 or newer (Electron Forge needs it):
 npm ci
 ```
 
+## Windows x64 installer
+
+Use Windows x64 with Node.js and x64 Python 3.11 or 3.12 on the build machine. From the repository root in PowerShell, after `npm ci`:
+
+```powershell
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r workers/agent/requirements-build.txt
+$env:BITBOT_PYTHON = (Resolve-Path .venv/Scripts/python.exe).Path
+npm run make -w @bitbot/desktop -- --arch=x64 --targets=@electron-forge/maker-squirrel
+node apps/desktop/test/smoke.mjs (Resolve-Path 'apps/desktop/out/BitBot-win32-x64/bitbot.exe').Path
+```
+
+Run `apps/desktop/out/make/squirrel.windows/x64/BitBot Setup.exe` to install the unsigned preview. Electron Forge packages a PyInstaller directory under `resources/bitbot-worker`. On its first start the app asks for a demo, Gemini Live or offline session. The demo uses a bundled script; Gemini Live asks for your key in the bar. Node.js and Python are build dependencies only.
+
+The packaged smoke test uses a temporary profile, synthetic audio and a system-only executable search path to exercise the bundled worker through startup, two tasks and shutdown. For a clean-machine check, copy only the installer to a Windows 11 x64 machine without Python or Node.js, install, start a session, request a diagram, end the session and verify the worker exits.
+
+Run **Release** manually in GitHub Actions for a build and smoke test. Publishing a versioned GitHub release also uploads it as `BitBot-Setup.exe`, with `SHA256SUMS.txt`, after version validation and tests. Signing and the full install/update/uninstall matrix are tracked in #54 and #55.
+
 ## Scripts
 
 Run from the repository root with `-w @bitbot/desktop`, or from this folder without it.
@@ -29,7 +47,7 @@ Run from the repository root with `-w @bitbot/desktop`, or from this folder with
 
 Set `BITBOT_SMOKE_SCREENSHOT=<path.png>` with `npm run smoke` to save a picture of the bar.
 
-The app starts the worker from `workers/agent` in this checkout, so install its test requirements first (`python -m pip install -r workers/agent/requirements-dev.txt`). **Start session** uses the fake session and the M1 script by default; [docs/m1/architecture.md](../../docs/m1/architecture.md#worker-lifecycle) lists the settings.
+In development the app starts the worker from `workers/agent` in this checkout, so install its test requirements first (`python -m pip install -r workers/agent/requirements-dev.txt`). **Start session** uses the fake session and the M1 script by default; [docs/m1/architecture.md](../../docs/m1/architecture.md#worker-lifecycle) lists the settings.
 
 ## Layout
 
@@ -56,4 +74,4 @@ On Windows, `BITBOT_DESKTOP_ACTIONS=1` lets Gemini Live read controls in the for
 
 Then the fixed PowerShell host `main/actions/uia-click.ps1` moves your real mouse along a gentle curve at the cursor's Balanced speed, and presses the control with UI Automation Invoke, or with a left click at its centre if Invoke is not offered. The request travels on its stdin; nothing from the model reaches its command line. Both PowerShell helpers (this one and the screen reader) start with a fixed command line that bypasses script policy for that one process, and with only standard, non-secret Windows variables in their environment: no provider keys or proxy settings, a fixed system `Path` in place of the inherited one, and `PSModulePath` set to the inbox Windows PowerShell modules. They load UI Automation's client-side providers, without which Win32 and Windows Forms buttons read as plain panes. BitBot re-reads the window every 150 ms for up to 2 seconds and answers `verified` only when a control named `expect.name` has appeared, `not_verified` otherwise. The timing log (`BITBOT_TIMING_LOG`) records `screen_observed`, `action_proposed`, `input_dispatched` and `verified_action`.
 
-Physical mouse takeover (#38) and countdown review (#36) are planned. Opt-in previews also exist for semantic UIA controls and bounded Notepad input (`desktop_input`), general-purpose visual desktop control (`desktop_action`, `BITBOT_GENERAL_DESKTOP=1`), and direct Playwright Core browser tools (`BITBOT_BROWSER_TOOLS=1`); see [main/README.md](main/README.md) for details. On Windows, `npm run smoke` runs `test/fixtures/click-smoke`, which exercises a valid click, stale target, focus change and Stop in a synthetic window.
+Moving the mouse or typing pauses BitBot (#38), and risky buttons need a review in the bar (#39); [architecture.md](../../docs/m1/architecture.md#dispatch-gate-review-and-takeover) explains both. Dry run is on by default, so BitBot only points until you turn it off. Opt-in previews also exist for semantic UIA controls and bounded Notepad input (`desktop_input`), general-purpose visual desktop control (`desktop_action`, `BITBOT_GENERAL_DESKTOP=1`), and direct Playwright Core browser tools (`BITBOT_BROWSER_TOOLS=1`); see [main/README.md](main/README.md) for details. On Windows, `npm run smoke` runs `test/fixtures/click-smoke`, which exercises a valid click, stale target, focus change and Stop in a synthetic window.
