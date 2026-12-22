@@ -18,6 +18,32 @@ export interface ConsentPrompt {
   choices: (Consent | null)[];
 }
 
+const imagesOf = (window: SharedWindow | null) =>
+  window
+    ? `images of one window, "${displayTitle(window.title)}" (${displayTitle(window.processName)}),`
+    : "images of every display, with everything shown on them,";
+
+/** An offline session says so even when there is no screen to share. */
+function offlinePrompt(screen: ScreenSharing, window: SharedWindow | null): ConsentPrompt {
+  const stays =
+    "Your requests go only to the Ollama model on this computer. Nothing is sent to the internet. " +
+    "Voice is not available offline yet, so the mic is not used.";
+  if (!screen) {
+    return {
+      message: "Start an offline session?",
+      detail: stays,
+      buttons: ["Cancel", "Start"],
+      choices: [null, { screen: false, mic: false }],
+    };
+  }
+  return {
+    message: `Share ${window ? "one window" : "your whole desktop"} with the offline model?`,
+    detail: `${stays} If you share the screen, ${imagesOf(window)} go to that model until you end the session.`,
+    buttons: ["Cancel", "Start without screen", "Share screen"],
+    choices: [null, { screen: false, mic: false }, { screen: true, mic: false }],
+  };
+}
+
 /**
  * Null when nothing would be captured, so there is nothing to ask. With `window`
  * the session shares only that window; otherwise it shares the whole desktop.
@@ -25,20 +51,24 @@ export interface ConsentPrompt {
 export function consentPrompt(
   screen: ScreenSharing,
   gemini: boolean,
-  window: SharedWindow | null = null,
+  options: { offline?: boolean; memory?: boolean; window?: SharedWindow | null } = {},
 ): ConsentPrompt | null {
+  const window = options.window ?? null;
+  if (options.offline) return offlinePrompt(screen, window);
+  // Memory can hold notes from offline sessions; a Gemini worker receives them too.
+  const notes =
+    gemini && options.memory
+      ? " Your saved memory notes, including ones from offline sessions, are shared with Google too."
+      : "";
   if (screen) {
-    const images = window
-      ? `images of one window, "${displayTitle(window.title)}" (${displayTitle(window.processName)}),`
-      : "images of every display, with everything shown on them,";
+    const images = imagesOf(window);
     return {
-      message: window
-        ? "Share one window for this session?"
-        : "Share your whole desktop for this session?",
+      message: `Share ${window ? "one window" : "your whole desktop"} for this session?`,
       detail:
-        screen === "gemini"
+        (screen === "gemini"
           ? `BitBot sends ${images} to Google Gemini Live until you end the session. If you share the mic, your microphone audio goes to Google too. Gemini Live usage, including listening time, may be billed while the session is open.`
-          : `BitBot sends ${images} and your microphone audio if you share the mic, to the local test worker on this computer until you end the session.`,
+          : `BitBot sends ${images} and your microphone audio if you share the mic, to the local test worker on this computer until you end the session.`) +
+        notes,
       buttons: ["Cancel", "Share screen only", "Share screen and mic"],
       choices: [null, { screen: true, mic: false }, { screen: true, mic: true }],
     };
@@ -47,7 +77,8 @@ export function consentPrompt(
   return {
     message: "Use the microphone for this session?",
     detail:
-      "BitBot sends your microphone audio to Google Gemini Live until you end the session. Gemini Live usage, including listening time, may be billed while the session is open.",
+      "BitBot sends your microphone audio to Google Gemini Live until you end the session. Gemini Live usage, including listening time, may be billed while the session is open." +
+      notes,
     buttons: ["Cancel", "No mic", "Use mic"],
     choices: [null, { screen: false, mic: false }, { screen: false, mic: true }],
   };
@@ -98,7 +129,7 @@ export function desktopClickPrompt(): ConfirmPrompt {
 export function memoryEnablePrompt(embeddings: boolean): ConfirmPrompt {
   const search = embeddings
     ? "To search them by meaning, BitBot sends each saved note's text to Google's Gemini embedding service. "
-    : "Search stays on this computer. ";
+    : "Search stays on this computer until you start a Gemini session, which tells you before anything is shared. ";
   return {
     message: "Remember your conversations on this computer?",
     detail:

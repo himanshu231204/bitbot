@@ -34,6 +34,8 @@ export const CHANNELS = {
   windowShare: "bitbot:window-share",
   shareableWindows: "bitbot:shareable-windows",
   chooseWindow: "bitbot:choose-window",
+  sessionChoice: "bitbot:session-choice",
+  setSessionChoice: "bitbot:set-session-choice",
 } as const;
 
 /** Main → renderer events. */
@@ -72,12 +74,26 @@ export interface ApiKeyStatus {
 
 export type SetApiKeyResult = { ok: true } | { ok: false; reason: string };
 
+/** Demo (no AI), Gemini Live, or a local model through Ollama. */
+export type SessionKind = "fake" | "gemini_live" | "ollama";
+
+export interface SessionChoiceStatus {
+  /** What the next session will run. */
+  selected: SessionKind;
+  ollamaModel: string;
+  /** BITBOT_SESSION is set, so the choice cannot change. */
+  locked: boolean;
+}
+
+export type SetSessionResult =
+  { ok: true; status: SessionChoiceStatus } | { ok: false; reason: string };
+
 /** Session state, as main sees it (docs/m1/architecture.md). */
 export type BridgeState = "idle" | "starting" | "listening" | "working" | "error";
 
-export type ScreenSharing = "local" | "gemini" | null;
+export type ScreenSharing = "local" | "ollama" | "gemini" | null;
 
-export type ScreenDestination = "gemini" | "local";
+export type ScreenDestination = "gemini" | "ollama" | "local";
 export type ScreenState = "off" | "active" | "paused";
 /** Why the privacy guard is holding sharing back (docs/privacy.md). */
 export type PrivacyReason =
@@ -146,7 +162,7 @@ export interface CostStatus {
 }
 
 export type MicState = "off" | "live" | "muted";
-export type MicDestination = "gemini" | "local";
+export type MicDestination = ScreenDestination;
 /** Mic state and where its audio goes. */
 export interface MicStatus {
   state: MicState;
@@ -232,6 +248,9 @@ export interface BitBotApi {
   shareableWindows(): Promise<ShareableWindow[]>;
   /** Choose one window from the last list, or null for the whole desktop. Ignored while a session runs. */
   chooseWindow(id: string | null): Promise<WindowShareStatus>;
+  sessionChoice(): Promise<SessionChoiceStatus>;
+  /** Applies to the next session. `ollamaModel` is checked by main. */
+  setSessionChoice(kind: SessionKind, ollamaModel?: string): Promise<SetSessionResult>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;

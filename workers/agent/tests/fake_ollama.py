@@ -22,13 +22,18 @@ class FakeOllama:
         capabilities: tuple[str, ...] = ("completion", "tools", "vision"),
         chat_script: list[list[dict[str, Any]]] | None = None,
         chunk_delay_s: float = 0.0,
+        show_extra: dict[str, Any] | None = None,
+        redirect_to: str | None = None,
     ) -> None:
         self.models = models
         self.capabilities = list(capabilities)
         self.chat_script = chat_script or []
         self.chunk_delay_s = chunk_delay_s
+        self.show_extra = show_extra or {}
+        self.redirect_to = redirect_to
         self.chat_requests: list[dict[str, Any]] = []
         self.show_requests: list[dict[str, Any]] = []
+        self.get_paths: list[str] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -44,6 +49,7 @@ class FakeOllama:
                 self.wfile.write(raw)
 
             def do_GET(self) -> None:  # noqa: N802
+                outer.get_paths.append(self.path)
                 if self.path == "/api/tags":
                     self._json(200, {"models": [{"name": m} for m in outer.models]})
                 else:
@@ -52,12 +58,18 @@ class FakeOllama:
             def do_POST(self) -> None:  # noqa: N802
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length) or b"{}")
+                if self.path == "/api/chat" and outer.redirect_to:
+                    self.send_response(302)
+                    self.send_header("Location", outer.redirect_to + self.path)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if self.path == "/api/show":
                     outer.show_requests.append(body)
                     if body.get("model") not in outer.models:
                         self._json(404, {"error": f"model '{body.get('model')}' not found"})
                     else:
-                        self._json(200, {"capabilities": outer.capabilities})
+                        self._json(200, {"capabilities": outer.capabilities, **outer.show_extra})
                 elif self.path == "/api/chat":
                     outer.chat_requests.append(body)
                     index = len(outer.chat_requests) - 1

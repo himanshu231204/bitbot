@@ -24,6 +24,7 @@ import { MemoryControls } from "./MemoryControls";
 import { PrivacyControls } from "./PrivacyControls";
 import { SessionControls } from "./SessionControls";
 import { SharePicker } from "./SharePicker";
+import { SessionPicker } from "./SessionPicker";
 
 declare global {
   interface Window {
@@ -57,6 +58,7 @@ export function Bar() {
   const muted = useRef(false);
   // The key is typed into this field and sent to main; it is never read back.
   const [keyStatus, setKeyStatus] = useState<ApiKeyStatus>({ required: false, configured: false });
+  const [sessionChanges, setSessionChanges] = useState(0);
   const [editingKey, setEditingKey] = useState(false);
   const [keyText, setKeyText] = useState("");
   const [keyProblem, setKeyProblem] = useState("");
@@ -268,6 +270,12 @@ export function Bar() {
       .catch(() => setNotice("The request could not be sent."));
   };
 
+  // Whether the screen can be shared depends on the session, so the picker asks main again.
+  const sessionChanged = () => {
+    void refreshKeyStatus();
+    setSessionChanges((n) => n + 1);
+  };
+
   return (
     <main aria-label="BitBot" className="flex h-full flex-col gap-2 overflow-y-auto bg-card p-2">
       <div className="sticky top-0 z-10 flex shrink-0 flex-col gap-1 bg-card">
@@ -320,6 +328,8 @@ export function Bar() {
           />
         )}
 
+        <SessionPicker inSession={inSession} onChanged={sessionChanged} />
+
         <AskForm text={text} onTextChange={setText} running={running} onSubmit={submit} />
 
         <Transcript events={transcriptEvents} />
@@ -328,7 +338,7 @@ export function Bar() {
 
         <MemoryControls memory={memory} onToggle={toggleMemory} onForget={forgetMemory} />
 
-        <SharePicker inSession={inSession} />
+        <SharePicker key={sessionChanges} inSession={inSession} />
         <PrivacyControls />
 
         <footer

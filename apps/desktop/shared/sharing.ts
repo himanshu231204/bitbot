@@ -4,6 +4,7 @@ import type { MicDestination, MicStatus, PrivacyReason, ScreenStatus } from "./i
 
 const NAME: Record<MicDestination, string> = {
   gemini: "Gemini",
+  ollama: "Ollama on this computer",
   local: "the local test worker",
 };
 

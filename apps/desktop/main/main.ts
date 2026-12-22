@@ -42,10 +42,12 @@ import {
   type MicDestination,
   type MicFailure,
   type MicStatus,
-  type ScreenDestination,
   type ScreenSharing,
   type ScreenState,
   type ScreenStatus,
+  type SessionChoiceStatus,
+  type SessionKind,
+  type SetSessionResult,
   type SetApiKeyResult,
   type SetBlockListResult,
   type ShareableWindow,
@@ -93,6 +95,7 @@ import { MemoryService } from "./memory/memory-service";
 import { MicSession } from "./capture/mic";
 import { createOverlayWindow } from "./overlay/overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
+import { checkNativeParts } from "./smoke-natives";
 import { TimingLog } from "./timing-log";
 import { ScreenActions, type PointerTarget } from "./actions/screen-actions";
 import {
@@ -121,6 +124,13 @@ import {
   type Contracts,
   type ScreenToolsHandler,
 } from "./session/worker-bridge";
+import {
+  geminiOnlyEmbedder,
+  screenTarget,
+  sessionDestination,
+  sessionFailureHint,
+  SessionSettings,
+} from "./session/session-settings";
 import { workerCommand, workerEnv } from "./session/worker-config";
 import {
   allowsPermission,
@@ -195,7 +205,7 @@ function runSmokeTest(win: BrowserWindow): void {
         }), 500))`,
       );
       if (process.env.BITBOT_SMOKE_WORKER === "1") shown.worker = await smokeWorker(win);
-      if (shown.worker && SMOKE_MIC) {
+      if (shown.worker && smokeMicOn()) {
         const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
         await wait(2500);
         await win.webContents.executeJavaScript(`window.bitbot.setMuted(true)`);
@@ -210,6 +220,9 @@ function runSmokeTest(win: BrowserWindow): void {
       }
       if (shown.worker) await new Promise((r) => setTimeout(r, 200)); // let the bar repaint
       shown.cspViolations = cspViolations;
+      if (app.isPackaged) {
+        shown.natives = checkNativeParts({ scriptsDir: path.join(__dirname, "actions") });
+      }
       if (process.platform !== "linux") {
         shown.micAccess = systemPreferences.getMediaAccessStatus("microphone");
       }
@@ -341,7 +354,16 @@ function loadContracts(): Promise<Contracts> {
   return contracts;
 }
 
-const GEMINI = process.env.BITBOT_SESSION === "gemini_live";
+/**
+ * The session choice (Demo, Gemini Live, Offline). Set once the app is ready,
+ * before the bar window opens. Everything that depends on the session reads
+ * `sessions.live`: the running session's choice, else the next one's.
+ */
+let sessions: SessionSettings;
+const isGemini = () => sessions.live.kind === "gemini_live";
+const destination = (): MicDestination => sessionDestination(sessions.live.kind);
+const INSTALLED_START_FAILURE =
+  "BitBot could not start its built-in helper. Reinstall BitBot, or check that antivirus software has not blocked it.";
 
 /**
  * The Gemini API key lives in the OS key store (DPAPI on Windows) and is read
@@ -357,12 +379,9 @@ const shellKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY 
 const hasApiKey = () => Boolean(keyStore?.has() || shellKey());
 const KEY_MISSING_TEXT =
   "Add your Gemini API key to start a session. It is kept in Windows secure storage.";
-const KEY_REJECTED_HINT =
-  "If Google rejected your Gemini API key, replace it: Settings > API key, then start again.";
-const MIC_TO: MicDestination = GEMINI ? "gemini" : "local";
 /** `npm run smoke` cannot click a dialog. Never applies to a Gemini session. */
-const SMOKE_MIC =
-  !GEMINI && process.env.BITBOT_SMOKE_TEST === "1" && process.env.BITBOT_SMOKE_MIC === "1";
+const smokeMicOn = () =>
+  !isGemini() && process.env.BITBOT_SMOKE_TEST === "1" && process.env.BITBOT_SMOKE_MIC === "1";
 
 const MIC_ERROR: Record<MicFailure, string> = {
   blocked:
@@ -387,11 +406,12 @@ function measureSmokeChunk(pcm: Buffer): void {
   }
 }
 
-function screenShareTarget(): ScreenSharing {
-  // Windows 10 2004 introduced full window exclusion; BitBot targets Windows 11.
-  if (process.platform !== "win32" || !(Number(release().split(".")[2]) >= 19041)) return null;
-  if (process.env.BITBOT_SESSION === "gemini_live") return "gemini";
-  return process.env.BITBOT_CAPTURE_FAKE_SCREEN === "1" ? "local" : null;
+function screenShareTarget(kind: SessionKind = sessions.live.kind): ScreenSharing {
+  return screenTarget(kind, {
+    platform: process.platform,
+    release: release(),
+    fakeScreen: process.env.BITBOT_CAPTURE_FAKE_SCREEN === "1",
+  });
 }
 
 let acquiringDesktop = false;
@@ -560,9 +580,9 @@ const DESKTOP_ACTIONS = process.env.BITBOT_DESKTOP_ACTIONS === "1" && process.pl
 /**
  * Opening apps and editing files (#31) are asked about in their own dialog at
  * session start, for Gemini sessions and when desktop actions are turned on.
- * The local fake session asks nothing, so it never has an actions grant.
+ * The demo and offline sessions ask nothing otherwise, so they have no grant.
  */
-const ASK_ACTIONS = GEMINI || DESKTOP_ACTIONS;
+const asksForActions = (kind: SessionKind) => kind === "gemini_live" || DESKTOP_ACTIONS;
 
 // Fixed, trusted targets. Without an absolute SystemRoot none of the Windows
 // ones is listed, so a relative path can never resolve against cwd.
@@ -670,8 +690,18 @@ function getDesktopDrawing(): DesktopDrawing {
   return desktopDrawing;
 }
 
+function timingProvider() {
+  const { kind, model: ollamaModel } = sessions.live;
+  const model =
+    kind === "ollama"
+      ? ollamaModel
+      : kind === "gemini_live"
+        ? process.env.BITBOT_LIVE_MODEL
+        : undefined;
+  return { session: kind, ...(model ? { model } : {}) };
+}
+
 function createTimingLog(): TimingLog {
-  const model = process.env.BITBOT_LIVE_MODEL;
   return new TimingLog(process.env.BITBOT_TIMING_LOG, {
     machine: {
       platform: process.platform,
@@ -682,10 +712,7 @@ function createTimingLog(): TimingLog {
       electron: process.versions.electron,
     },
     network: process.env.BITBOT_TIMING_NETWORK ?? "unknown",
-    provider: {
-      session: GEMINI ? "gemini_live" : "fake",
-      ...(model ? { model } : {}),
-    },
+    provider: timingProvider(),
   });
 }
 
@@ -703,7 +730,8 @@ interface BridgeHandle {
 function createBridge(
   bar: BrowserWindow,
   validators: Contracts,
-  shareTarget: ScreenSharing,
+  shareTarget: () => ScreenSharing,
+  sessionEnded: () => void,
   getScreenState: () => ScreenState,
   setScreenState: (status: ScreenShareStatus) => void,
   isScreenPaused: () => boolean,
@@ -799,7 +827,7 @@ function createBridge(
     failed: () => bridge.captureFailed(),
   });
   const startDesktopCapture = () => {
-    if (shareTarget && consent().screen && !isScreenPaused()) share.start();
+    if (shareTarget() && consent().screen && !isScreenPaused()) share.start();
   };
   const closeMedia = () => {
     closeBrowser();
@@ -831,7 +859,7 @@ function createBridge(
       share.stop("paused");
       return;
     }
-    if (!consent().screen || !shareTarget || !media?.connected) return;
+    if (!consent().screen || !shareTarget() || !media?.connected) return;
     setScreenPausedFlag(false);
     startDesktopCapture();
   };
@@ -885,13 +913,13 @@ function createBridge(
       () => {
         if (media !== client) return;
         mic.connect((pcm) => {
-          if (SMOKE_MIC) measureSmokeChunk(pcm);
+          if (smokeMicOn()) measureSmokeChunk(pcm);
           return client.sendAudio(pcm);
         });
         // Windows says up front when its privacy setting blocks the mic. The smoke
         // test's fake microphone does not go through Windows (CI reports "denied").
         if (
-          !SMOKE_MIC &&
+          !smokeMicOn() &&
           mic.allowed &&
           process.platform !== "linux" &&
           systemPreferences.getMediaAccessStatus("microphone") === "denied"
@@ -928,12 +956,14 @@ function createBridge(
       void bridge.shutdown();
     },
   });
-  const { command, args, cwd } = workerCommand(
-    REPO_ROOT,
-    process.env,
-    process.platform,
-    app.isPackaged ? process.resourcesPath : undefined,
-  );
+  const worker = () =>
+    workerCommand(
+      REPO_ROOT,
+      process.env,
+      process.platform,
+      app.isPackaged ? process.resourcesPath : undefined,
+      sessions.live,
+    );
   // Main owns the gate: a proposal is checked against the active task, a fresh
   // read and consent before the real pointer moves.
   const screenActions: ScreenActions | null = DESKTOP_ACTIONS
@@ -994,14 +1024,28 @@ function createBridge(
       screen.removeListener("display-metrics-changed", clearPointer);
     });
   }
+  // One bridge serves every session. The getters are read at each start and
+  // failure, so they follow the session being run.
   const bridge: WorkerBridge = new WorkerBridge({
-    command,
-    args,
-    cwd,
-    env: () => workerEnv(process.env, GEMINI ? (keyStore?.get() ?? null) : null),
-    failureHint: GEMINI ? KEY_REJECTED_HINT : undefined,
+    get command() {
+      return worker().command;
+    },
+    get args() {
+      return worker().args;
+    },
+    get cwd() {
+      return worker().cwd;
+    },
+    env: () =>
+      workerEnv(process.env, isGemini() ? (keyStore?.get() ?? null) : null, sessions.live.kind),
+    get failureHint() {
+      return sessionFailureHint(sessions.live);
+    },
+    startFailureMessage: app.isPackaged ? INSTALLED_START_FAILURE : undefined,
     contracts: validators,
-    requireMedia: shareTarget !== null || GEMINI,
+    get requireMedia() {
+      return shareTarget() !== null || isGemini();
+    },
     canAcceptVoiceTurn: () => mic.state === "live",
     timing: timingLog,
     ...(screenActions ? { screen: guardScreenHooks(screenActions, share) } : {}),
@@ -1029,7 +1073,10 @@ function createBridge(
         lastState = state;
         stopKeys.setActive(state === "working");
         // The media channel lives only as long as the session.
-        if (state === "idle" || state === "error") endMedia();
+        if (state === "idle" || state === "error") {
+          endMedia();
+          sessionEnded();
+        }
         send(EVENTS.state, state);
         if (state === "listening" && wasStarting) sendMediaState();
       },
@@ -1056,10 +1103,10 @@ function createBridge(
       mediaStatus: (notice) => send(EVENTS.mediaNotice, notice),
       error: (error) => send(EVENTS.error, error),
       usage: ({ inputTokens, outputTokens }) => {
-        if (GEMINI) cost.addUsage(inputTokens, outputTokens);
+        if (isGemini()) cost.addUsage(inputTokens, outputTokens);
       },
       completed: () => {
-        if (GEMINI) cost.taskCompleted();
+        if (isGemini()) cost.taskCompleted();
         share.refresh();
       },
       ending: () => {
@@ -1106,19 +1153,28 @@ function registerIpc(
   let browserConsent = false;
   let workspaceRoot: string | null = null;
   let screenPaused = false;
-  const shareTarget = screenShareTarget();
-  const screenTo: ScreenDestination = shareTarget ?? MIC_TO;
-  let screenStatus: ScreenStatus = { state: "off", to: screenTo };
+  let screenShare: ScreenShareStatus = { state: "off" };
+  const screenStatus = (): ScreenStatus => ({ ...screenShare, to: destination() });
   const setScreenState = (status: ScreenShareStatus) => {
     if (
-      screenStatus.state === status.state &&
-      screenStatus.reason === status.reason &&
-      screenStatus.window === status.window
+      screenShare.state === status.state &&
+      screenShare.reason === status.reason &&
+      screenShare.window === status.window
     )
       return;
-    screenStatus = { ...status, to: screenTo };
+    screenShare = status;
     if (bar.isDestroyed()) return;
-    bar.webContents.send(EVENTS.screen, screenStatus);
+    bar.webContents.send(EVENTS.screen, screenStatus());
+  };
+  // The status lines name where the mic and screen go, which follows the session.
+  const publishDestinations = () => {
+    if (bar.isDestroyed()) return;
+    bar.webContents.send(EVENTS.screen, screenStatus());
+    bar.webContents.send(EVENTS.mic, { state: mic.state, to: destination() });
+  };
+  const sessionEnded = () => {
+    sessions.end();
+    publishDestinations();
   };
   const windowPicker = new WindowPicker({
     sources: () =>
@@ -1145,7 +1201,7 @@ function registerIpc(
     editor,
   });
   const browserTools = new BrowserTools({
-    allowed: () => browserConsent && screenStatus.state === "active" && !screenPaused,
+    allowed: () => browserConsent && screenShare.state === "active" && !screenPaused,
     launch: launchBrowser,
     confirm: async (action, signal, description) => {
       const closeOn = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
@@ -1213,7 +1269,10 @@ function registerIpc(
   }));
   const startSession = async () => {
     if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
-    if (GEMINI && !hasApiKey()) {
+    // What the user is asked about is what runs, whatever changes meanwhile.
+    const chosen = sessions.selected;
+    const gemini = chosen.kind === "gemini_live";
+    if (gemini && !hasApiKey()) {
       if (!bar.isDestroyed()) {
         bar.webContents.send(EVENTS.error, {
           code: "api_key_missing",
@@ -1227,7 +1286,7 @@ function registerIpc(
     // or opening media. The local fake session never has a provider spend limit.
     let limitUsd: number | null;
     try {
-      limitUsd = parseSpendLimit(process.env.BITBOT_SESSION_LIMIT_USD, GEMINI);
+      limitUsd = parseSpendLimit(process.env.BITBOT_SESSION_LIMIT_USD, gemini);
     } catch (err) {
       const message = (err as Error).message;
       console.error(`[bitbot] ${message}`);
@@ -1240,11 +1299,13 @@ function registerIpc(
       }
       return;
     }
-    let answer: Consent = { screen: false, mic: SMOKE_MIC };
+    const offline = chosen.kind === "ollama";
+    const shareTarget = screenShareTarget(chosen.kind);
+    let answer: Consent = { screen: false, mic: !gemini && !offline && smokeMicOn() };
     let sharedWindow: SharedWindow | null = null;
-    const chosen = shareTarget ? windowPicker.chosen : null;
-    if (chosen) {
-      sharedWindow = await identifyWindow(chosen.id, (id) => foreground.observe(id));
+    const pickedWindow = shareTarget ? windowPicker.chosen : null;
+    if (pickedWindow) {
+      sharedWindow = await identifyWindow(pickedWindow.id, (id) => foreground.observe(id));
       if (bar.isDestroyed()) return;
       if (!sharedWindow) {
         // Never fall back to the whole desktop: the user asked for one window.
@@ -1257,7 +1318,11 @@ function registerIpc(
         return;
       }
     }
-    const prompt = consentPrompt(shareTarget, GEMINI, sharedWindow);
+    const prompt = consentPrompt(shareTarget, gemini, {
+      offline,
+      memory: memory.enabled,
+      window: sharedWindow,
+    });
     if (prompt) {
       const { response } = await dialog.showMessageBox(bar, {
         type: "question",
@@ -1277,8 +1342,9 @@ function registerIpc(
       handle ??= createBridge(
         bar,
         validators,
-        shareTarget,
-        () => screenStatus.state,
+        screenShareTarget,
+        sessionEnded,
+        () => screenShare.state,
         setScreenState,
         () => screenPaused,
         (paused) => {
@@ -1308,7 +1374,7 @@ function registerIpc(
     if (handle.bridge.state === "error") await handle.bridge.shutdown();
     if (bar.isDestroyed()) return;
     let grant = { actionsConsent: false, workspaceRoot: null as string | null };
-    if (ASK_ACTIONS) {
+    if (asksForActions(chosen.kind)) {
       const asked = await askActions(actionsPrompt(), {
         showMessageBox: (options) => dialog.showMessageBox(bar, options),
         showOpenDialog: (options) => dialog.showOpenDialog(bar, options),
@@ -1347,15 +1413,30 @@ function registerIpc(
     screenTools.resetLaunchCount();
     consent = answer;
     screenPaused = false;
-    handle.cost.reset();
+    sessions.begin(chosen);
+    timingLog.setProvider(timingProvider());
+    publishDestinations();
+    handle.cost.reset(limitUsd);
     if (answer.screen) handle.share.grant(sharedWindow);
     mic.begin(answer.mic);
     handle.bridge.start();
   };
   ipcMain.handle(CHANNELS.apiKeyStatus, (event): ApiKeyStatus => ({
-    required: GEMINI,
+    required: sessions.selected.kind === "gemini_live",
     configured: fromBar(event) && hasApiKey(),
   }));
+  ipcMain.handle(CHANNELS.sessionChoice, (event): SessionChoiceStatus =>
+    fromBar(event) ? sessions.status() : { selected: "fake", ollamaModel: "", locked: true },
+  );
+  ipcMain.handle(
+    CHANNELS.setSessionChoice,
+    (event, kind: unknown, model: unknown): SetSessionResult => {
+      if (!fromBar(event)) return { ok: false, reason: "BitBot could not change the session." };
+      const result = sessions.choose(kind, model);
+      if (result.ok) publishDestinations();
+      return result;
+    },
+  );
   ipcMain.handle(CHANNELS.setApiKey, (event, key: unknown): SetApiKeyResult => {
     if (!fromBar(event) || !keyStore)
       return { ok: false, reason: "BitBot could not save the key." };
@@ -1379,20 +1460,22 @@ function registerIpc(
   const sessionOpen = () =>
     starting !== null ||
     (handle !== null && handle.bridge.state !== "idle" && handle.bridge.state !== "error");
+  /** Follows the session kind chosen for the next session: the demo shares nothing. */
+  const canShare = () => screenShareTarget(sessions.selected.kind) !== null;
   const windowShare = (): WindowShareStatus => ({
-    available: shareTarget !== null,
-    chosen: shareTarget ? windowPicker.chosen : null,
+    available: canShare(),
+    chosen: canShare() ? windowPicker.chosen : null,
   });
   ipcMain.handle(CHANNELS.windowShare, (event): WindowShareStatus =>
     fromBar(event) ? windowShare() : { available: false, chosen: null },
   );
   ipcMain.handle(CHANNELS.shareableWindows, async (event): Promise<ShareableWindow[]> => {
-    if (!fromBar(event) || !shareTarget || sessionOpen()) return [];
+    if (!fromBar(event) || !canShare() || sessionOpen()) return [];
     return windowPicker.list();
   });
   ipcMain.handle(CHANNELS.chooseWindow, (event, id: unknown): WindowShareStatus => {
     if (!fromBar(event)) return { available: false, chosen: null };
-    if (shareTarget && !sessionOpen()) windowPicker.choose(id);
+    if (canShare() && !sessionOpen()) windowPicker.choose(id);
     return windowShare();
   });
   ipcMain.handle(CHANNELS.startSession, async (event) => {
@@ -1411,7 +1494,7 @@ function registerIpc(
     fromBar(event) && handle ? handle.cost.status : null,
   );
   ipcMain.handle(CHANNELS.screenStatus, (event): ScreenStatus =>
-    fromBar(event) ? screenStatus : { state: "off", to: screenTo },
+    fromBar(event) ? screenStatus() : { state: "off", to: destination() },
   );
   ipcMain.handle(CHANNELS.setScreenPaused, (event, paused: unknown) => {
     if (fromBar(event) && typeof paused === "boolean") handle?.setScreenPaused(paused);
@@ -1442,7 +1525,7 @@ function registerIpc(
   });
   ipcMain.handle(CHANNELS.micStatus, (event): MicStatus => ({
     state: fromBar(event) ? mic.state : "off",
-    to: MIC_TO,
+    to: destination(),
   }));
   ipcMain.handle(CHANNELS.setMuted, (event, muted: unknown) => {
     if (!fromBar(event) || typeof muted !== "boolean") return;
@@ -1457,7 +1540,7 @@ function registerIpc(
     CHANNELS.setMemoryEnabled,
     async (event, enabled: unknown): Promise<MemoryStatus> => {
       if (!fromBar(event) || typeof enabled !== "boolean") return memory.status();
-      if (enabled && !memory.enabled && !(await confirm(memoryEnablePrompt(GEMINI)))) {
+      if (enabled && !memory.enabled && !(await confirm(memoryEnablePrompt(isGemini())))) {
         return memory.status();
       }
       memory.setEnabled(enabled);
@@ -1499,7 +1582,7 @@ function registerIpc(
         playbackPending: handle?.playbackPending() ?? false,
         bridgeState: handle?.bridge.state ?? "idle",
         mic: mic.state,
-        screen: screenStatus.state,
+        screen: screenShare.state,
       }),
   };
 }
@@ -1521,7 +1604,7 @@ if (handleSquirrelEvent(() => app.quit())) {
     let window: BrowserWindow | null = null;
     const mic = new MicSession((state) => {
       if (window && !window.isDestroyed()) {
-        window.webContents.send(EVENTS.mic, { state, to: MIC_TO });
+        window.webContents.send(EVENTS.mic, { state, to: destination() });
       }
     });
     keyStore = new KeyStore(
@@ -1531,15 +1614,18 @@ if (handleSquirrelEvent(() => app.quit())) {
     blockListStore = new BlockListStore(
       path.join(app.getPath("userData"), "privacy-block-list.json"),
     );
+    sessions = new SessionSettings({
+      file: path.join(app.getPath("userData"), "session.json"),
+      env: process.env,
+    });
     const timingLog = createTimingLog();
     const memory = new MemoryService({
       dir: app.getPath("userData"),
       // Embeddings need the Gemini key, so only a Gemini session uses them.
-      embedder: GEMINI
-        ? new GeminiEmbedder({
-            getApiKey: () => process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY,
-          })
-        : null,
+      embedder: geminiOnlyEmbedder(
+        new GeminiEmbedder({ getApiKey: () => keyStore?.get() ?? shellKey() ?? undefined }),
+        () => sessions.lastStarted?.kind === "gemini_live",
+      ),
       log: (line) => console.error(`[bitbot] ${line}`),
     });
     hardenSession(() => window, mic);

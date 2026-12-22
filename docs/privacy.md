@@ -4,7 +4,9 @@ BitBot sends screen images only during a session you agreed to, and it holds the
 
 ## What each session shares
 
-BitBot asks at the start of every session and never remembers the answer. The question names Google Gemini as the receiver and says whether you are sharing your whole desktop or one window. The screen and the microphone are separate choices.
+BitBot asks at the start of every session and never remembers the answer. The question names the receiver (Google Gemini, or the Ollama model on this computer) and says whether you are sharing your whole desktop or one window. The screen and the microphone are separate choices.
+
+The privacy pauses below apply to both. The demo session does not share the screen.
 
 To share one window, expand the bar and pick it under **Share** before you start the session. Then:
 

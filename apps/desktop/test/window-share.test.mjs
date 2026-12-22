@@ -93,12 +93,27 @@ test("whole-desktop consent names Google and the whole desktop", () => {
 
 test("one-window consent names Google, the window and its program, and nothing more", () => {
   const target = { windowId: "22", processId: 7, processName: "notepad.exe", title: "Notes\u202e" };
-  const prompt = consentPrompt("gemini", true, target);
+  const prompt = consentPrompt("gemini", true, { window: target });
   assert.match(prompt.message, /one window/);
   assert.match(prompt.detail, /Google/);
   assert.match(prompt.detail, /"Notes"/);
   assert.match(prompt.detail, /notepad\.exe/);
   assert.doesNotMatch(prompt.detail, /every display|\u202e/);
   assert.deepEqual(prompt.choices, consentPrompt("gemini", true).choices);
-  assert.doesNotMatch(consentPrompt("local", false, target).detail, /Google/);
+  assert.doesNotMatch(consentPrompt("local", false, { window: target }).detail, /Google/);
+});
+
+test("offline consent says what is shared and that it stays on this computer", () => {
+  const window = { windowId: "22", processId: 7, processName: "notepad.exe", title: "Notes" };
+  const whole = consentPrompt("ollama", false, { offline: true });
+  assert.match(whole.message, /whole desktop/);
+  assert.match(whole.detail, /every display/);
+  const one = consentPrompt("ollama", false, { offline: true, window });
+  assert.match(one.message, /one window/);
+  assert.match(one.detail, /"Notes" \(notepad\.exe\)/);
+  assert.doesNotMatch(one.detail, /every display/);
+  for (const { detail } of [whole, one]) {
+    assert.match(detail, /on this computer\. Nothing is sent to the internet/);
+    assert.doesNotMatch(detail, /Google|Gemini/);
+  }
 });

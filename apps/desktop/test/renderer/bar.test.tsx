@@ -29,6 +29,7 @@ type BitBot = {
   playbackFlushed: ReturnType<typeof vi.fn>;
   apiKeyStatus: ReturnType<typeof vi.fn>;
   setApiKey: ReturnType<typeof vi.fn>;
+  sessionChoice: ReturnType<typeof vi.fn>;
   removeApiKey: ReturnType<typeof vi.fn>;
   blockList: ReturnType<typeof vi.fn>;
   setBlockList: ReturnType<typeof vi.fn>;
@@ -79,6 +80,9 @@ function makeBitbot(): BitBot {
     setScreenPaused: vi.fn().mockResolvedValue(undefined),
     playbackFlushed: vi.fn(),
     apiKeyStatus: vi.fn().mockResolvedValue({ required: false, configured: false }),
+    sessionChoice: vi
+      .fn()
+      .mockResolvedValue({ selected: "fake", ollamaModel: "gemma3:4b", locked: false }),
     setApiKey: vi.fn().mockResolvedValue({ ok: true }),
     removeApiKey: vi.fn().mockResolvedValue(undefined),
     blockList: vi.fn().mockResolvedValue([]),
@@ -895,4 +899,22 @@ test("the choice is locked during a session", async () => {
   await act(async () => {});
   actState("listening");
   expect(document.getElementById("share-target")).toBeDisabled();
+});
+
+test("choosing a session that can share the screen shows the window picker", async () => {
+  bitbot.windowShare.mockResolvedValueOnce({ available: false, chosen: null });
+  bitbot.windowShare.mockResolvedValue({ available: true, chosen: null });
+  (bitbot as any).setSessionChoice = vi.fn().mockResolvedValue({
+    ok: true,
+    status: { selected: "ollama", ollamaModel: "gemma3:4b", locked: false },
+  });
+  render(<Bar />);
+  await act(async () => {});
+  expect(document.getElementById("share-target")).toBeNull();
+  await act(async () => {
+    fireEvent.change(document.querySelector("#session-picker select")!, {
+      target: { value: "ollama" },
+    });
+  });
+  expect(document.getElementById("share-target")).not.toBeNull();
 });
