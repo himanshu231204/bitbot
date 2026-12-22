@@ -60,7 +60,7 @@ export function unpackedPath(file: string): string {
   return file.replace(/([\\/])app\.asar([\\/])/, "$1app.asar.unpacked$2");
 }
 
-function defaultLoadVec(db: DatabaseSync): void {
+export function loadSqliteVec(db: DatabaseSync): void {
   // Loaded lazily so a platform without the package still gets keyword search.
   const sqliteVec = require("sqlite-vec") as { getLoadablePath(): string };
   db.loadExtension(unpackedPath(sqliteVec.getLoadablePath()));
@@ -119,7 +119,7 @@ export class MemoryStore {
     const db = new DatabaseSync(options.path, { allowExtension: true });
     let vec = true;
     try {
-      (options.loadVec ?? defaultLoadVec)(db);
+      (options.loadVec ?? loadSqliteVec)(db);
     } catch {
       vec = false;
     }

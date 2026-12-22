@@ -82,6 +82,7 @@ import { MemoryService } from "./memory/memory-service";
 import { MicSession } from "./capture/mic";
 import { createOverlayWindow } from "./overlay/overlay-window";
 import { handleSquirrelEvent } from "./squirrel";
+import { checkNativeParts } from "./smoke-natives";
 import { TimingLog } from "./timing-log";
 import { ScreenActions, type PointerTarget } from "./actions/screen-actions";
 import {
@@ -206,6 +207,9 @@ function runSmokeTest(win: BrowserWindow): void {
       }
       if (shown.worker) await new Promise((r) => setTimeout(r, 200)); // let the bar repaint
       shown.cspViolations = cspViolations;
+      if (app.isPackaged) {
+        shown.natives = checkNativeParts({ scriptsDir: path.join(__dirname, "actions") });
+      }
       if (process.platform !== "linux") {
         shown.micAccess = systemPreferences.getMediaAccessStatus("microphone");
       }
