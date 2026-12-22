@@ -46,13 +46,13 @@ const SENSITIVE_TITLES: RegExp[] = [
   /\bpnb one\b|\bbob world\b|\bimobile\b/,
   // UPI: the word alone also appears in news and code, so it needs a payment word.
   /\bupi\b.*\b(pay|payments?|pin|id|collect|qr|scan|transfers?|transactions?|autopay|mandates?|lite|app)\b/,
-  /\b(pay|payments?|collect|scan|transfers?|transactions?|bhim)\b.*\bupi\b|\bbhim (app|sbi pay)\b/,
+  /\b(pay|payments?|collect|scan|transfers?|transactions?|bhim)\b.*\bupi\b|\bbhim (app|sbi pay)\b|\bbhim - making india cashless\b/,
   /\b3-?d ?secure\b/,
   // Hindi. \b does not work next to Devanagari letters.
   /बैंक|बैंकिंग|यूपीआई/,
   // Banks elsewhere.
   /\bchase (online|bank|mobile)\b|\bchase\.com\b|\bjpmorgan\b|\bbank of america\b|\bwells fargo\b/,
-  /\bcitibank\b|\bcapital one\b|\bhsbc\b|\bbarclays\b|\b(lloyds|td|dbs) bank\b|\bnatwest\b|\bsantander\b/,
+  /\bcitibank\b|\bciti\.com\b|\bcapital one\b|\bhsbc\b|\bbarclays\b|\b(lloyds|td|dbs) bank\b|\bnatwest\b|\bsantander\b/,
   /\bstandard chartered\b|\bdigibank\b/,
   // Password managers, on a page of theirs or an unlock prompt.
   /\b(1password|bitwarden|dashlane|enpass|keeper®?|lastpass|nordpass|proton pass|roboform)(?!\w).*\b(vaults?|password manager|passwords|log ?in|sign ?in|unlock|web app)\b/,
@@ -72,6 +72,23 @@ const SENSITIVE_PARTS: RegExp[] = [
   // The browsers' own password pages.
   /^((google )?password manager|(logins (&|and) )?passwords|icloud passwords)$/,
 ];
+
+/** Too common as a folder or a person's name to count beside anything else. */
+const WHOLE_TITLE = /^(dbs|bhim)$/;
+const BROWSER_PART =
+  /^(google chrome|chromium|microsoft edge|mozilla firefox|firefox|brave|opera|vivaldi)( .*)?$/;
+
+/** The only part of the title, apart from a browser's name and profile after it. */
+function isWholeTitle(parts: string[]): boolean {
+  const [, second, third] = parts;
+  const inBrowser =
+    parts.length === 1 ||
+    (parts.length === 2 && BROWSER_PART.test(second!)) ||
+    // An Edge profile, as in "DBS - Personal - Microsoft Edge".
+    (parts.length === 3 && third === "microsoft edge");
+  if (!inBrowser) return false;
+  return WHOLE_TITLE.test(parts[0] ?? "");
+}
 
 /** A file open in an editor, such as "● upi-payment.ts": its name says nothing private. */
 const CODE_FILE =
@@ -102,6 +119,7 @@ export function isBuiltInSensitive(window: WindowIdentity): boolean {
   const parts = titleParts(normalise(window.title));
   const title = parts.join(" - ");
   return (
+    isWholeTitle(parts) ||
     SENSITIVE_TITLES.some((pattern) => pattern.test(title)) ||
     parts.some((part) => SENSITIVE_PARTS.some((pattern) => pattern.test(part))) ||
     // "Some Local Bank | Accounts"
