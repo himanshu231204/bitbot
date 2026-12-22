@@ -70,6 +70,8 @@
   { "why": "transcript with unknown source", "message": { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "user", "text": "hi", "final": true, "source": "screen" } } },
   { "why": "cancel with unknown reason", "message": { "protocol_version": 0, "type": "cancel", "task_id": "t-1", "payload": { "reason": "timeout" } } },
   { "why": "cancel_ack with extra field", "message": { "protocol_version": 0, "type": "cancel_ack", "task_id": "t-1", "payload": { "reason": "stop", "extra": true } } },
+  { "why": "cancel without a task for a reason other than stop", "message": { "protocol_version": 0, "type": "cancel", "task_id": null, "payload": { "reason": "superseded" } } },
+  { "why": "cancel_ack without a task for a reason other than stop", "message": { "protocol_version": 0, "type": "cancel_ack", "task_id": null, "payload": { "reason": "superseded" } } },
   { "why": "shutdown bound to a task", "message": { "protocol_version": 0, "type": "shutdown", "task_id": "t-1", "payload": {} } },
   { "why": "shutdown with a payload", "message": { "protocol_version": 0, "type": "shutdown", "task_id": null, "payload": { "force": true } } },
   { "why": "edit_file climbs out through a nested parent segment", "message": { "protocol_version": 0, "type": "edit_file", "task_id": "t-1", "payload": { "call_id": "call-edit", "path": "sub/../../escape.txt", "content": "hi\n" } } },

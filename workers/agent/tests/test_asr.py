@@ -252,6 +252,18 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
             await until(lambda r=recognizer: "reset" in r.calls)
             self.assertEqual(self.local(h), [], message["type"])
 
+    async def test_stop_with_no_task_drops_words_still_being_recognised_and_is_acknowledged(self):
+        h, recognizer = await self.harness([Hypothesis("open notepad", True)])
+        recognizer.gate.clear()
+        await h.worker.on_audio(CHUNK)
+        await until(lambda: "accept" in recognizer.calls)
+        await h.send(protocol.make("cancel", None, {"reason": "stop"}))
+        recognizer.gate.set()
+        await until(lambda: "reset" in recognizer.calls)
+        self.assertEqual(self.local(h), [])
+        acks = [m for m in h.out if m["type"] == "cancel_ack"]
+        self.assertEqual([(m["task_id"], m["payload"]) for m in acks], [(None, {"reason": "stop"})])
+
     async def test_a_muted_mic_is_never_recognised_and_the_session_still_gets_live_audio(self):
         h, recognizer = await self.harness()
         await h.worker.on_audio(CHUNK)

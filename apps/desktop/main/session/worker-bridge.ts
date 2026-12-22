@@ -261,6 +261,8 @@ export class WorkerBridge {
   private lastStoppedTask: string | null = null;
   /** The task whose reply a local barge-in silenced: it still runs, but is not heard. */
   private silenced: string | null = null;
+  /** Stops sent with no task that the worker has not answered yet. */
+  private idleStops = 0;
   /** The latest typed request; the worker echoes its text as a user transcript. */
   private typed: { taskId: string; text: string } | null = null;
   private nextTask = 1;
@@ -473,7 +475,13 @@ export class WorkerBridge {
     this.abortScreen();
     if (wasActive) this.active = null;
     this.options.events.taskChanged?.("stop", null);
-    if (!taskId) return;
+    if (!taskId) {
+      // Words said before Stop may still be on their way from the worker's own
+      // recogniser with no task to tell them apart; its answer marks where they end.
+      const running = this.stateValue === "listening" && !this.stopping;
+      if (running && this.write("cancel", null, { reason: "stop" })) this.idleStops++;
+      return;
+    }
     if (wasActive) this.setState("listening");
     this.write("cancel", taskId, { reason: "stop" });
   }
@@ -596,12 +604,15 @@ export class WorkerBridge {
           return;
         }
         if (media) this.options.events.media?.(media);
+        this.idleStops = 0;
         this.setState("listening");
         this.sendMemoryContext();
         return;
       }
       case "cancel_ack":
-        return; // Main already invalidated the task when it sent cancel.
+        // Main already invalidated the task when it sent cancel.
+        if (msg.task_id === null && this.idleStops > 0) this.idleStops--;
+        return;
       case "voice_turn":
         return this.onVoiceTurn(msg);
       case "media_status":
@@ -1042,6 +1053,7 @@ export class WorkerBridge {
     const current =
       this.active !== null ? taskId === this.active : taskId === null || taskId === this.finished;
     if (!current || this.stopping) return this.drop(msg, "local speech for another task");
+    if (this.idleStops > 0) return this.drop(msg, "local speech from before Stop");
     if (this.stateValue !== "listening" && this.stateValue !== "working")
       return this.drop(msg, "local speech outside active session");
     if (!this.options.canAcceptVoiceTurn?.()) return this.drop(msg, "microphone is not live");

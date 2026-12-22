@@ -439,7 +439,12 @@ class Worker:
         if self.active_task != task_id:
             self._active_voice_seq = None
 
-    async def _cancel(self, task_id: str, reason: str) -> None:
+    async def _cancel(self, task_id: str | None, reason: str) -> None:
+        if task_id is None:
+            # Stop with nothing running. After the ack, no earlier word is reported.
+            self._forget_local_words()
+            self.emit("cancel_ack", None, {"reason": reason})
+            return
         # Deactivate first, so nothing the session produces from here on can
         # be emitted for this task, then ask the session to stop.
         if reason != "barge_in":

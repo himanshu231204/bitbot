@@ -31,6 +31,8 @@
   { "protocol_version": 0, "type": "cancel", "task_id": "t-1", "payload": { "reason": "barge_in" } },
   { "protocol_version": 0, "type": "cancel", "task_id": "t-1", "payload": { "reason": "stop" } },
   { "protocol_version": 0, "type": "cancel_ack", "task_id": "t-1", "payload": { "reason": "stop" } },
+  { "protocol_version": 0, "type": "cancel", "task_id": null, "payload": { "reason": "stop" } },
+  { "protocol_version": 0, "type": "cancel_ack", "task_id": null, "payload": { "reason": "stop" } },
   { "protocol_version": 0, "type": "complete", "task_id": "t-1", "payload": {} },
   { "protocol_version": 0, "type": "interrupted", "task_id": "t-1", "payload": {} },
   { "protocol_version": 0, "type": "error", "task_id": null, "payload": { "code": "malformed_message", "message": "not JSON", "recoverable": true } },

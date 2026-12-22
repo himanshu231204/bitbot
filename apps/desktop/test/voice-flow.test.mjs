@@ -16,6 +16,7 @@ const { WorkerBridge } = dist("session/worker-bridge.js");
 const { VoiceControl } = dist("voice/voice-control.js");
 const { FastPath } = dist("voice/fast-path.js");
 const { ScreenTools } = dist("actions/screen-tools.js");
+const { StopKeys } = dist("actions/stop-keys.js");
 const FAKE = fileURLToPath(new URL("./fixtures/fake-worker.mjs", import.meta.url));
 
 const bridges = [];
@@ -54,6 +55,15 @@ async function setup({ consent = true, resolveApp } = {}) {
     openApp,
     currentTask: () => bridge.activeTask,
     micLive: () => true,
+    onBusy: (busy) => keys.setActive(busy || bridge.state === "working"),
+  });
+  const keys = new StopKeys({
+    stop: () => bridge.stopTask(),
+    register: (_key, callback) => {
+      state.shortcut = callback;
+      return true;
+    },
+    unregister: () => (state.shortcut = null),
   });
   const bridge = new WorkerBridge({
     command: process.execPath,
@@ -170,4 +180,34 @@ test("synthetic speech over a reply silences it with no word from the worker", a
   assert.equal(h.state.flushes, flushes + 1);
   assert.equal(h.bridge.canPlay(task), false);
   assert.equal(h.bridge.activeTask, task, "the words that follow decide what happens to it");
+});
+
+test("the Stop shortcut reaches a launch that no task owns yet", async () => {
+  let looking = false;
+  let release;
+  const h = await setup({
+    resolveApp: () => {
+      looking = true;
+      return new Promise((resolve) => (release = resolve));
+    },
+  });
+  h.control.heard({ text: "open notepad", final: true, source: "local" });
+  await h.until(() => looking);
+  assert.equal(h.bridge.activeTask, null);
+  assert.equal(typeof h.state.shortcut, "function", "the shortcut is armed");
+  h.state.shortcut();
+  release();
+  await settleTime();
+  assert.deepEqual(h.launched, []);
+  assert.equal(h.state.shortcut, null, "and released again");
+});
+
+test("a reply that says an app's name aloud opens nothing", async () => {
+  const h = await setup();
+  h.control.playing(60_000);
+  for (const chunk of chunks(speech(2000, 1000))) h.control.micChunk(chunk);
+  h.control.heard({ text: "Open notepad and type your name", final: false, source: "local" });
+  h.control.heard({ text: "Open notepad and type your name", final: true, source: "local" });
+  await settleTime();
+  assert.deepEqual(h.launched, []);
 });

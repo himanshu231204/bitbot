@@ -76,11 +76,14 @@ def decode(line: str) -> dict[str, Any]:
     if type_ in SESSION_TYPES:
         if task_id is not None:
             raise MalformedMessage(f"{type_} must have a null task_id")
-    elif not isinstance(task_id, str) or not task_id:
-        raise MalformedMessage(f"{type_} needs a task_id")
     payload = message["payload"]
     if not isinstance(payload, dict):
         raise MalformedMessage("payload must be an object")
+    # Stop with no task running still has words in progress to drop.
+    idle_stop = type_ == "cancel" and task_id is None and payload.get("reason") == "stop"
+    if type_ not in SESSION_TYPES and not idle_stop:
+        if not isinstance(task_id, str) or not task_id:
+            raise MalformedMessage(f"{type_} needs a task_id")
 
     if type_ == "request":
         source = payload.get("input")

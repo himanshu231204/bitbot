@@ -207,3 +207,25 @@ test("every way a task is replaced or ends is announced", async () => {
   lost.bridge.mediaLost();
   assert.deepEqual(lost.seen.changes, [["ended", null]]);
 });
+
+test("Stop with no task running drops words the worker recognised before it", async () => {
+  const { bridge, seen, until } = await started({ scenario: "words-before-stop" });
+  bridge.stopTask();
+  await until(() => seen.heard.length > 0);
+  assert.deepEqual(
+    seen.sent.filter((m) => m.type === "cancel"),
+    [{ protocol_version: 0, type: "cancel", task_id: null, payload: { reason: "stop" } }],
+  );
+  assert.deepEqual(
+    seen.heard.map((e) => e.text),
+    ["open brave"],
+  );
+  assert.deepEqual(seen.changes, [["stop", null]]);
+});
+
+test("Stop before a session has started or after it ended sends nothing", async () => {
+  const { bridge, seen } = await started();
+  await bridge.shutdown();
+  bridge.stopTask();
+  assert.ok(!seen.sent.some((m) => m.type === "cancel"));
+});

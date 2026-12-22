@@ -81,8 +81,6 @@
             "enum": [
               "request",
               "tool_result",
-              "cancel",
-              "cancel_ack",
               "speech",
               "diagram_proposal",
               "read_screen",
@@ -208,7 +206,20 @@
             "additionalProperties": false,
             "properties": { "reason": { "enum": ["stop", "superseded", "barge_in", "shutdown"] } }
           }
-        }
+        },
+        "if": {
+          "description": "Stop with no task running: the worker drops words it is still recognising.",
+          "type": "object",
+          "properties": {
+            "payload": {
+              "type": "object",
+              "properties": { "reason": { "const": "stop" } },
+              "required": ["reason"]
+            }
+          }
+        },
+        "then": true,
+        "else": { "properties": { "task_id": { "type": "string" } } }
       }
     },
     {

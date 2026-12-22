@@ -726,6 +726,7 @@ function createBridge(
   limitUsd: number | null,
   screenTools: ScreenToolsHandler,
   closeBrowser: () => void,
+  resolveApp: (app: string) => Promise<string | null>,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -759,6 +760,12 @@ function createBridge(
         openApp: ({ app: name, ...request }) =>
           screenTools({ ...request, type: "open_app", payload: { app: name } }),
         currentTask: () => bridge.activeTask,
+        resolveApp,
+        onBusy: (busy) => {
+          fastOpening = busy;
+          stopKeys.setActive(busy || lastState === "working");
+          sendState();
+        },
         micLive: () => mic.state === "live",
         speechEndMs: () => voice.speechEndMs,
         record: (event) => timingLog.record(event),
@@ -785,6 +792,11 @@ function createBridge(
   let media: MediaClient | null = null;
   let capture: DesktopCapture | null = null;
   let lastState: BridgeState = "idle";
+  // Opening an app from the user's words is work too, before any task has it:
+  // the bar offers Stop, and the Stop keys are armed.
+  let fastOpening = false;
+  const sendState = () =>
+    send(EVENTS.state, fastOpening && lastState === "listening" ? "working" : lastState);
 
   const sendMediaState = () => {
     bridge.sendMediaState({
@@ -1069,13 +1081,13 @@ function createBridge(
       state: (state) => {
         const wasStarting = lastState === "starting";
         lastState = state;
-        stopKeys.setActive(state === "working");
+        stopKeys.setActive(state === "working" || fastOpening);
         // The media channel lives only as long as the session.
         if (state === "idle" || state === "error") {
           closeMedia();
           sessionEnded();
         }
-        send(EVENTS.state, state);
+        sendState();
         if (state === "listening" && wasStarting) sendMediaState();
       },
       heard: (speech) => voice.heard(speech),
@@ -1332,6 +1344,11 @@ function registerIpc(
         screenToolsHandler,
         () => {
           void browserTools.close();
+        },
+        async (name) => {
+          if (!actionsConsent) return null;
+          const found = await launcher.resolve(name);
+          return found.kind === "one" ? found.app.targetPath.toLowerCase() : null;
         },
       );
     } catch (err) {
