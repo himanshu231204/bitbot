@@ -11,7 +11,8 @@ const { FastPath } = createRequire(import.meta.url)(join(app, "dist/main/voice/f
 
 const tick = () => new Promise((r) => setImmediate(r));
 
-function setup({ task = "t-1" } = {}) {
+function setup({ task = "t-1", resolve } = {}) {
+  const busy = [];
   const state = { task, mic: true, clock: 1000, speechEnd: null };
   const calls = [];
   const timing = [];
@@ -21,6 +22,8 @@ function setup({ task = "t-1" } = {}) {
         calls.push({ ...req, resolve, reject });
       }),
     currentTask: () => state.task,
+    resolveApp: resolve,
+    onBusy: (value) => busy.push(value),
     micLive: () => state.mic,
     speechEndMs: () => state.speechEnd,
     record: (e) => timing.push(e),
@@ -28,7 +31,7 @@ function setup({ task = "t-1" } = {}) {
   });
   const say = (text, { complete = false, ended = false, source = "provider" } = {}) =>
     fast.spoken({ text, complete, ended, source });
-  return { fast, state, calls, timing, say };
+  return { fast, state, calls, timing, busy, say };
 }
 const opened = (name) => ({ ok: true, detail: `opened ${name} and verified it is in front` });
 
@@ -38,7 +41,7 @@ test("a complete command is sent once, under the current task, while the user ke
   say("Brave kholo");
   await tick();
   assert.equal(calls.length, 0);
-  say("Brave kholo aur YouTube");
+  assert.equal(calls.length, 0);
   say("Brave kholo aur YouTube pe lo-fi chalao");
   say("Brave kholo aur YouTube pe lo-fi chalao", { complete: true, ended: true });
   await tick();
@@ -129,7 +132,7 @@ test("a voice turn cancels the launch of the task it interrupts", async () => {
 
 test("words said before their voice turn opened keep their launch, once", async () => {
   const { fast, state, calls, say } = setup({ task: null });
-  say("Brave kholo aur YouTube", { source: "local" });
+  say("Brave kholo aur gaana chalao", { source: "local" });
   await tick();
   assert.match(calls[0].taskId, /^voice-/);
   state.task = "t-1";
@@ -137,7 +140,7 @@ test("words said before their voice turn opened keep their launch, once", async 
   assert.equal(calls[0].isCurrentTask(), true);
   // The provider now hears the same words, and the local recogniser goes on.
   say("Brave kholo aur YouTube pe");
-  say("Brave kholo aur YouTube pe lo-fi", { source: "local", complete: true, ended: true });
+  say("Brave kholo aur YouTube pe lo-fi chalao", { source: "local", complete: true, ended: true });
   await tick();
   assert.equal(calls.length, 1);
   // The next turn is a new request.
@@ -159,9 +162,6 @@ test("the model's proposal for the same app waits for the launch and is told not
   assert.match(result.detail, /opened Brave/);
   assert.match(result.detail, /do not open it again/i);
   assert.equal(ran, 0);
-  // It is told once; asking again after that is a decision, not a repeat.
-  await fast.modelOpenApp("Brave", run);
-  assert.equal(ran, 1);
 });
 
 test("a launch that failed or was cancelled leaves the model's proposal to run", async () => {
@@ -206,7 +206,7 @@ test("what the model already asked to open for this task is not opened again", a
 
 test("a launch made for a superseded turn still counts when the same words reach the next one", async () => {
   const { fast, state, calls, say } = setup();
-  say("Brave kholo aur YouTube", { source: "local" });
+  say("Brave kholo aur gaana chalao", { source: "local" });
   await tick();
   state.task = "t-2";
   fast.taskChanged("voice", "t-2"); // barge-in opened by the same speech
@@ -219,7 +219,7 @@ test("a launch made for a superseded turn still counts when the same words reach
 
 test("speech end to dispatch is timed, and an early dispatch has no speech end", async () => {
   const early = setup();
-  early.say("Brave kholo aur YouTube");
+  early.say("Brave kholo aur gaana chalao");
   await tick();
   assert.deepEqual(
     early.timing.map((e) => [e.stage, e.taskId]),
@@ -236,4 +236,120 @@ test("speech end to dispatch is timed, and an early dispatch has no speech end",
       ["fast_dispatch", 1000, "t-1"],
     ],
   );
+});
+
+test("the same app under another spelling is opened once, whoever asks first", async () => {
+  for (const [model, spoken] of [
+    ["Brave Browser", "Brave kholo"],
+    ["Note Pad", "open notepad"],
+    ["notepad", "open note pad"],
+  ]) {
+    const first = setup();
+    await first.fast.modelOpenApp(model, async () => opened(model));
+    first.say(spoken, { complete: true, ended: true });
+    await tick();
+    assert.equal(first.calls.length, 0, `${model}, then "${spoken}"`);
+
+    const second = setup();
+    let ran = 0;
+    second.say(spoken, { complete: true, ended: true });
+    await tick();
+    second.calls[0].resolve(opened(model));
+    await second.fast.modelOpenApp(model, async () => (ran++, opened(model)));
+    assert.equal(ran, 0, `"${spoken}", then ${model}`);
+  }
+  const twice = setup();
+  twice.say("open notepad", { complete: true, ended: true });
+  await tick();
+  twice.calls[0].resolve(opened("Notepad"));
+  twice.say("open note pad", { complete: true, ended: true });
+  await tick();
+  assert.equal(twice.calls.length, 1, "two spellings of the same words");
+});
+
+test("names that only begin alike are compared by the app they resolve to", async () => {
+  const installed = { word: "winword.exe", wordpad: "wordpad.exe", "word document": "winword.exe" };
+  const { calls, say } = setup({ resolve: async (name) => installed[name] ?? null });
+  say("open word", { complete: true, ended: true });
+  await tick();
+  calls[0].resolve(opened("Word"));
+  say("open wordpad", { complete: true, ended: true });
+  await tick();
+  assert.deepEqual(
+    calls.map((c) => c.app),
+    ["word", "wordpad"],
+  );
+  calls[1].resolve(opened("WordPad"));
+  say("open word document", { complete: true, ended: true });
+  await tick();
+  assert.equal(calls.length, 2);
+});
+
+test("Stop while two names are being compared opens nothing", async () => {
+  const waiting = [];
+  const { fast, calls, say } = setup({
+    resolve: () => new Promise((resolve) => waiting.push(resolve)),
+  });
+  await fast.modelOpenApp("Wordpad", async () => opened("WordPad"));
+  say("open word", { complete: true, ended: true });
+  await tick();
+  assert.ok(waiting.length > 0);
+  fast.taskChanged("stop", null);
+  while (waiting.length) {
+    waiting.shift()("different" + waiting.length);
+    await tick();
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("the model asking again and again for an app the user's words opened never opens it again", async () => {
+  const { fast, state, calls, say } = setup();
+  let ran = 0;
+  say("open notepad", { complete: true, ended: true });
+  await tick();
+  calls[0].resolve(opened("Notepad"));
+  for (let i = 0; i < 3; i++) {
+    state.clock += 20_000; // a slow model is still answering the same request
+    const result = await fast.modelOpenApp("Notepad", async () => (ran++, opened("Notepad")));
+    assert.match(result.detail, /do not open it again/i);
+  }
+  assert.equal(ran, 0);
+  // Asked for in a later request, it is a new wish.
+  fast.taskChanged("text", "t-2");
+  state.task = "t-2";
+  await fast.modelOpenApp("Notepad", async () => (ran++, opened("Notepad")));
+  assert.equal(ran, 1);
+});
+
+test("a new voice turn may ask for the same app again after a while", async () => {
+  const { fast, state, calls, say } = setup();
+  say("open notepad", { complete: true, ended: true });
+  await tick();
+  calls[0].resolve(opened("Notepad"));
+  await tick();
+  state.clock += 10_000;
+  state.task = "t-2";
+  fast.taskChanged("voice", "t-2");
+  say("open notepad", { complete: true, ended: true });
+  await tick();
+  assert.equal(calls.length, 2);
+});
+
+test("a launch in progress is announced so that Stop can be offered, and Stop ends it", async () => {
+  const { fast, calls, busy, say } = setup({ task: null });
+  say("open notepad and open brave", { complete: true, ended: true });
+  assert.deepEqual(busy, [true]);
+  await tick();
+  fast.taskChanged("stop", null);
+  assert.deepEqual(busy, [true, false]);
+  calls[0].resolve({ ok: false, detail: "stopped" });
+  await tick();
+  assert.equal(calls.length, 1);
+
+  const done = setup({ task: null });
+  done.say("open notepad", { complete: true, ended: true });
+  await tick();
+  done.calls[0].resolve(opened("Notepad"));
+  await tick();
+  assert.deepEqual(done.busy, [true, false]);
 });
