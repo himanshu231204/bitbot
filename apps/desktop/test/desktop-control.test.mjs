@@ -6,6 +6,7 @@ import {
   positionRobot,
 } from "../dist/main/actions/desktop-control.js";
 import { DispatchGate } from "../dist/main/actions/dispatch-gate.js";
+import { openGate } from "./fixtures/gate.mjs";
 const display = {
   display_id: "1",
   bounds: { x: 0, y: 0, width: 1000, height: 800 },
@@ -23,6 +24,7 @@ function setup(options = {}) {
   let observed = front;
   let calls = [];
   const control = new DesktopControl({
+    gate: openGate(),
     allowed: () => true,
     displays: () => [display],
     context: async () => observed,
@@ -299,7 +301,7 @@ test("dispatch gets a Stop signal apart from its deadline", async () => {
 
 // --- The dispatch gate (#36, #33) and the action log (#99) ---
 
-const hit = (name, type = "Button") => JSON.stringify([{ type, name }]);
+const hit = (name, type = "ControlType.Button") => JSON.stringify([{ type, name }]);
 async function gatedInvoke(action, options = {}) {
   const logged = [];
   const world = { active: "t1" };

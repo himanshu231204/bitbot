@@ -1,6 +1,7 @@
 /** What the per-session consent dialog asks, and what each button means. */
 
 import type { ScreenSharing } from "../shared/ipc";
+import { displayTitle, type SharedWindow } from "./capture/window-share";
 
 export interface Consent {
   screen: boolean;
@@ -17,8 +18,13 @@ export interface ConsentPrompt {
   choices: (Consent | null)[];
 }
 
+const imagesOf = (window: SharedWindow | null) =>
+  window
+    ? `images of one window, "${displayTitle(window.title)}" (${displayTitle(window.processName)}),`
+    : "images of every display, with everything shown on them,";
+
 /** An offline session says so even when there is no screen to share. */
-function offlinePrompt(screen: ScreenSharing): ConsentPrompt {
+function offlinePrompt(screen: ScreenSharing, window: SharedWindow | null): ConsentPrompt {
   const stays =
     "Your requests go only to the Ollama model on this computer. Nothing is sent to the internet. " +
     "Voice is not available offline yet, so the mic is not used.";
@@ -31,32 +37,37 @@ function offlinePrompt(screen: ScreenSharing): ConsentPrompt {
     };
   }
   return {
-    message: "Share all displays with the offline model?",
-    detail: `${stays} If you share the screen, images of every display go to that model until you end the session.`,
+    message: `Share ${window ? "one window" : "your whole desktop"} with the offline model?`,
+    detail: `${stays} If you share the screen, ${imagesOf(window)} go to that model until you end the session.`,
     buttons: ["Cancel", "Start without screen", "Share screen"],
     choices: [null, { screen: false, mic: false }, { screen: true, mic: false }],
   };
 }
 
-/** Null when nothing would be captured, so there is nothing to ask. */
+/**
+ * Null when nothing would be captured, so there is nothing to ask. With `window`
+ * the session shares only that window; otherwise it shares the whole desktop.
+ */
 export function consentPrompt(
   screen: ScreenSharing,
   gemini: boolean,
-  options: { offline?: boolean; memory?: boolean } = {},
+  options: { offline?: boolean; memory?: boolean; window?: SharedWindow | null } = {},
 ): ConsentPrompt | null {
-  if (options.offline) return offlinePrompt(screen);
+  const window = options.window ?? null;
+  if (options.offline) return offlinePrompt(screen, window);
   // Memory can hold notes from offline sessions; a Gemini worker receives them too.
   const notes =
     gemini && options.memory
       ? " Your saved memory notes, including ones from offline sessions, are shared with Google too."
       : "";
   if (screen) {
+    const images = imagesOf(window);
     return {
-      message: "Share all displays for this session?",
+      message: `Share ${window ? "one window" : "your whole desktop"} for this session?`,
       detail:
         (screen === "gemini"
-          ? "BitBot sends images of every display to Google Gemini Live until you end the session. If you share the mic, your microphone audio goes to Google too. Gemini Live usage, including listening time, may be billed while the session is open."
-          : "BitBot sends images of every display, and your microphone audio if you share the mic, to the local test worker on this computer until you end the session.") +
+          ? `BitBot sends ${images} to Google Gemini Live until you end the session. If you share the mic, your microphone audio goes to Google too. Gemini Live usage, including listening time, may be billed while the session is open.`
+          : `BitBot sends ${images} and your microphone audio if you share the mic, to the local test worker on this computer until you end the session.`) +
         notes,
       buttons: ["Cancel", "Share screen only", "Share screen and mic"],
       choices: [null, { screen: true, mic: false }, { screen: true, mic: true }],

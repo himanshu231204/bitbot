@@ -3,14 +3,18 @@
 python -m bitbot_worker --session fake --script FILE
 python -m bitbot_worker --session gemini_live [--model MODEL]
 python -m bitbot_worker --session ollama [--model NAME] [--ollama-host URL]
+
+--asr-model FOLDER (or BITBOT_ASR_MODEL) adds local speech recognition to any
+session, from a faster-whisper model that is already in that folder.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 
 from . import protocol
 from .media import MediaServer
@@ -33,7 +37,17 @@ def write_stdout(message: dict) -> None:
     sys.stdout.buffer.flush()
 
 
-async def serve(session) -> None:
+def local_recognizer(model_path: str | None, env: Mapping[str, str]):
+    """The local recogniser the user asked for, or None. Nothing is loaded yet."""
+    path = (model_path or env.get("BITBOT_ASR_MODEL") or "").strip()
+    if not path:
+        return None
+    from .asr.faster_whisper import FasterWhisperRecognizer
+
+    return FasterWhisperRecognizer(path)
+
+
+async def serve(session, recognizer=None) -> None:
     worker: Worker | None = None
 
     async def on_audio(pcm: bytes) -> None:
@@ -49,6 +63,7 @@ async def serve(session) -> None:
         write_stdout,
         audio_out=media.send_audio_out,
         media={"port": media.port, "token": media.token},
+        recognizer=recognizer,
     )
     try:
         await worker.run(stdin_lines())
@@ -63,6 +78,9 @@ def main() -> int:
     parser.add_argument("--model", help="model ID or Ollama tag, for gemini_live or ollama")
     parser.add_argument(
         "--ollama-host", help="local Ollama URL (loopback only), for --session ollama"
+    )
+    parser.add_argument(
+        "--asr-model", help="folder with a local faster-whisper model, for local speech recognition"
     )
     args = parser.parse_args()
 
@@ -98,7 +116,7 @@ def main() -> int:
             )
             return 1
         session = GeminiLiveSession(args.model or DEFAULT_MODEL)
-    asyncio.run(serve(session))
+    asyncio.run(serve(session, local_recognizer(args.asr_model, os.environ)))
     return 0
 
 

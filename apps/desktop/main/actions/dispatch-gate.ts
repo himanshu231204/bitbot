@@ -7,7 +7,9 @@
  *
  * - `allow`: dispatch now, in the same turn of the event loop.
  * - `review`: ask the user first, then check again with `approvedRisk` set to
- *   the risk they saw. A caller with no way to ask refuses instead.
+ *   the risk they saw and `approvedTarget` to targetOf(the request they saw).
+ *   The risk alone is only a class: an approved "Send" would fit any other
+ *   Send button. A caller with no way to ask refuses instead.
  * - `refuse`: do nothing. REASON_DETAIL[reason] is what the model is told and
  *   outcomeOf(reason) is the tool_result outcome.
  *
@@ -16,12 +18,29 @@
  * not replace them.
  *
  * Text from the screen, a page or a tool result may go in `labels` and
- * `context`, where it can only raise the risk. `permitted`, `approvedRisk` and
- * the task state must come from main's own state and dialogs.
+ * `dialog`, where it can only raise the risk. `permitted`, `approvedRisk`,
+ * `approvedTarget` and the task state must come from main's own state and
+ * dialogs.
  */
+import { createHash } from "node:crypto";
+
 import type { ActionEntry } from "./action-log";
+import {
+  RISKS,
+  classifyRisk,
+  isNamed,
+  isShell,
+  worse,
+  type DialogText,
+  type Label,
+  type RiskClass,
+} from "./risk-rules";
+
+export { classifyRisk, type DialogText, type Label, type RiskClass };
 
 export const ACTION_KINDS = [
+  "draw_on_screen",
+  "diagram_proposal",
   "show_annotation",
   "click_element",
   "desktop_input",
@@ -33,20 +52,6 @@ export const ACTION_KINDS = [
   "connector_tool",
 ] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
-
-/** Ordered: a later class wins when a label matches several. */
-const RISKS = [
-  "none",
-  "unknown",
-  "overwrite",
-  "run_command",
-  "publish",
-  "send",
-  "purchase",
-  "delete",
-  "bulk_delete",
-] as const;
-export type RiskClass = (typeof RISKS)[number];
 
 export type GateReason =
   | "ok"
@@ -70,8 +75,8 @@ export type GateReason =
 export interface WindowIdentity {
   windowId: string;
   processId: number;
-  /** Physical pixels. */
-  bounds: { x: number; y: number; width: number; height: number };
+  /** Physical pixels. Every kind but the drawing ones needs it. */
+  bounds?: { x: number; y: number; width: number; height: number };
 }
 
 export interface GateRequest {
@@ -82,17 +87,21 @@ export interface GateRequest {
   /** How old the frame or screen read behind the proposal is. */
   observation?: { ageMs: number; maxAgeMs: number };
   /** The window the proposal was based on, and the one in front now (null: target not found). */
-  window?: { expected: WindowIdentity; current: WindowIdentity | null };
+  window?: { expected: WindowIdentity | null; current: WindowIdentity | null };
   /** The account the proposal was based on, and the one in use now. */
   account?: { expected: string; current: string | null };
-  /** Names of what will be pressed: a button, an app or a connector tool. */
-  labels?: readonly string[];
-  /** Other names in the same window. They matter when the label is only "OK" or "Yes". */
-  context?: readonly string[];
+  /** What will be pressed: a control, an app or a connector tool. Give a control's type if known. */
+  labels?: readonly Label[];
+  /** The text of the dialog the control is in. Without it an "OK" or "Yes" needs a review. */
+  dialog?: DialogText;
+  /** What tells this target from others with the same name, such as a runtime ID. Main only. */
+  targetId?: string;
   /** What the caller knows about the action. Raises the risk; never lowers it. */
   risk?: RiskClass;
   /** The risk the user approved in main's own dialog. */
   approvedRisk?: RiskClass;
+  /** targetOf() of the request the user approved. If it is given, any other target is refused. */
+  approvedTarget?: string;
 }
 
 export interface GateState {
@@ -109,17 +118,24 @@ export interface GateDecision {
 
 interface KindRule {
   observed?: true;
-  window?: true;
+  /** The same window in the same place. */
+  window?: "place";
+  /** Changes nothing, so its text is not a risk. */
+  shows?: true;
   /** Presses something, so a target with no name is not understood. */
   named?: true;
   /** The least risk this kind has. */
   base?: RiskClass;
 }
 const RULES: Record<ActionKind, KindRule> = {
-  show_annotation: { observed: true, window: true },
-  click_element: { observed: true, window: true, named: true },
-  desktop_input: { observed: true, window: true },
-  desktop_action: { observed: true, window: true },
+  // A frame shows whole monitors and does not say which window was in front, so
+  // DesktopDrawing checks its age and monitors. A window given here must match.
+  draw_on_screen: { shows: true },
+  diagram_proposal: { shows: true },
+  show_annotation: { observed: true, window: "place", shows: true },
+  click_element: { observed: true, window: "place", named: true },
+  desktop_input: { observed: true, window: "place" },
+  desktop_action: { observed: true, window: "place" },
   browser_navigate: {},
   browser_action: { observed: true },
   open_app: { named: true },
@@ -178,196 +194,54 @@ export function refusalFor(verdict: GateDecision): Refusal {
   return refusal(verdict.decision === "review" ? "review_unavailable" : verdict.reason);
 }
 
-// --- Risk from names -------------------------------------------------------
-
-/** Cyrillic and Greek letters that look like Latin ones, so "Dеlete" still reads as delete. */
-const LOOKALIKES: Record<string, string> = {
-  ...{ а: "a", е: "e", о: "o", р: "p", с: "c", у: "y", х: "x", і: "i", ѕ: "s", ԁ: "d", һ: "h" },
-  ...{ ј: "j", ӏ: "l", ν: "v", ο: "o", α: "a", ε: "e", ι: "i", κ: "k", ρ: "p", τ: "t", υ: "u" },
-};
-
-/** Lower case, no accents, nuqta, accelerators, invisible or look-alike letters; one space between words. */
-function normalise(text: string, splitCamel = false): string {
-  const plain = text.normalize("NFKC").replace(/\p{Cf}/gu, "");
-  return ` ${(splitCamel ? plain.replace(/(\p{Ll})(?=\p{Lu})/gu, "$1 ") : plain)
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f\u093c'’‘`]/gu, "")
-    .replace(/\u0901/gu, "\u0902") // chandrabindu and anusvara are used interchangeably
-    .replace(/(\p{L})&(?=\p{L})/gu, "$1")
-    .replace(/[\u0370-\u052f]/gu, (ch) => LOOKALIKES[ch] ?? ch)
-    .split(/[^\p{L}\p{M}\p{N}]+/u)
-    .filter(Boolean)
-    .join(" ")} `;
-}
-
-/** Whole words or phrases; a trailing * also matches longer words. */
-function words(...phrases: string[]): RegExp {
-  const alternatives = phrases.map((phrase) =>
-    phrase.endsWith("*")
-      ? `${normalise(phrase.slice(0, -1)).trim()}[^ ]*`
-      : normalise(phrase).trim(),
-  );
-  return new RegExp(` (?:${alternatives.join("|")})(?= )`, "u");
-}
-
-/** These mean the risk wherever they appear in a name. */
-const STRONG: [RiskClass, RegExp][] = [
-  [
-    "delete",
-    words(
-      ...["delete*", "erase*", "uninstall*", "discard*", "dont save", "clear all"],
-      ...["move to trash", "move to bin", "move to recycle bin"],
-      ...["हटा*", "मिटा*", "डिलीट*", "डिलिट*", "रिमूव*", "अनइंस्टॉल*"],
-      ...["hata*", "mitao", "mita do", "mita de*", "mitaye*", "mitaiye"],
-    ),
-  ],
-  [
-    "purchase",
-    words(
-      ...["buy", "purchase*", "checkout", "check out", "place order", "place your order"],
-      ...["order now", "pay now", "confirm order", "confirm payment", "complete payment"],
-      ...["make payment", "transfer money", "send money", "donate", "book now", "recharge*"],
-      ...["खरीद*", "भुगतान*", "पेमेंट*", "ऑर्डर करें", "ऑर्डर करो", "ऑर्डर कर दो", "ऑर्डर दें"],
-      ...["पैसे भेज*", "रिचार्ज*", "kharid*", "khareed*", "bhugtan*", "paise bhej*"],
-      ...["payment kar*", "pay kar*", "order kar*"],
-    ),
-  ],
-  [
-    "send",
-    words(
-      ...["send", "reply all", "भेज*", "सेंड*", "सबमिट*", "जवाब दें", "जवाब दो", "bhej*"],
-      ...["jawab do", "jawab de*", "submit kar*", "reply kar*"],
-    ),
-  ],
-  [
-    "publish",
-    words(
-      ...["publish*", "tweet", "retweet", "repost", "go live", "make public"],
-      ...["पब्लिश*", "प्रकाशित*", "पोस्ट करें", "पोस्ट करो", "पोस्ट कर दो"],
-      ...["शेयर करें", "शेयर करो", "शेयर कर दो", "post kar*", "share kar*"],
-    ),
-  ],
-  [
-    "run_command",
-    words(
-      ...["run as administrator", "run as admin", "run command*", "run script*"],
-      ...["रन करें", "रन करो", "कमांड चला*", "इंस्टॉल*", "run kar*", "command chala*", "install kar*"],
-    ),
-  ],
-  [
-    "overwrite",
-    words(
-      ...["overwrite*", "save as", "replace all", "restore version", "restore this version"],
-      ...["ओवरराइट*", "सेव*", "सहेज*", "save kar*", "replace kar*"],
-    ),
-  ],
-];
-/**
- * Everyday words that name a button when they come first or the name is short,
- * and mean little inside a long title such as "How I run ten kilometres".
- */
-const WEAK: [RiskClass, RegExp][] = [
-  ["delete", words("remove")],
-  ["purchase", words("pay", "order", "subscribe")],
-  ["send", words("submit", "reply")],
-  ["publish", words("post", "share", "upload")],
-  ["run_command", words("run", "execute", "install")],
-  ["overwrite", words("save", "replace", "revert")],
-];
-const SHORT_NAME_WORDS = 4;
-/** With any delete word, these make it a bulk delete. */
-const MANY = words(
-  ...["all", "every", "everything", "entire", "multiple"],
-  ...[
-    "सभी",
-    "सब",
-    "सारे",
-    "सारी",
-    "सारा",
-    "sab",
-    "sabhi",
-    "saare",
-    "saari",
-    "saara",
-    "sare",
-    "sari",
-  ],
-);
-const COUNTED =
-  / (?:0*[2-9]|0*[1-9]\d+) (?:items?|files?|messages?|emails?|mails?|photos?|conversations?|chats?|folders?|rows?|contacts?|records?|फाइल\S*|आइटम\S*|मैसेज\S*)(?= )/u;
-const BULK = words(
-  ...["empty trash", "empty bin", "empty recycle bin", "empty the recycle bin", "empty folder"],
-  ...["clear all data", "clear all history", "clear all messages", "clear all files"],
-  ...["clear browsing data", "clear history", "clear data", "factory reset", "reset this pc"],
-  ...["format disk", "format drive", "format volume", "wipe*"],
-  ...["ट्रैश खाली*", "बिन खाली*", "trash khali*", "bin khali*"],
-);
-const JUST_CONFIRMS = words(
-  ...["ok", "okay", "yes", "confirm", "continue", "proceed", "apply"],
-  ...["हां", "ठीक है", "पुष्टि करें", "जारी रखें", "haan", "han", "theek hai", "thik hai"],
-);
-const SHELLS = words(
-  ...["cmd", "command prompt", "powershell*", "pwsh*", "terminal", "bash", "wsl", "ubuntu"],
-  ...["registry editor", "regedit", "task scheduler", "run"],
-);
-
-const worse = (a: RiskClass, b: RiskClass): RiskClass =>
-  RISKS.indexOf(a) >= RISKS.indexOf(b) ? a : b;
-
-function riskOfText(text: string): RiskClass {
-  let risk: RiskClass = "none";
-  if (BULK.test(text)) return "bulk_delete";
-  const count = text.trim().split(" ").length;
-  for (const [found, pattern] of STRONG) if (pattern.test(text)) risk = worse(risk, found);
-  for (const [found, pattern] of WEAK) {
-    const at = text.search(pattern);
-    if (at === 0 || (at > 0 && count <= SHORT_NAME_WORDS)) risk = worse(risk, found);
-  }
-  return risk === "delete" && (MANY.test(text) || COUNTED.test(text)) ? "bulk_delete" : risk;
-}
-function riskOfName(name: string): RiskClass {
-  const joined = normalise(name);
-  const split = normalise(name, true);
-  return split === joined ? riskOfText(joined) : worse(riskOfText(joined), riskOfText(split));
-}
-
-/** The worst risk any name gives. Fixed rules; no name can lower it. */
-export function classifyRisk(names: {
-  labels?: readonly string[];
-  context?: readonly string[];
-}): RiskClass {
-  let risk: RiskClass = "none";
-  for (const label of names.labels ?? []) {
-    risk = worse(risk, riskOfName(label));
-    const text = normalise(label);
-    if (!names.context || !JUST_CONFIRMS.test(text) || text.replace(JUST_CONFIRMS, "").trim())
-      continue;
-    for (const near of names.context) {
-      const found = riskOfName(near);
-      // "Delete all" elsewhere in the window is not what OK does for certain.
-      risk = worse(risk, found === "bulk_delete" ? "delete" : found);
-    }
-  }
-  return risk;
-}
+const nameOf = (label: Label): string => (typeof label === "string" ? label : label.name);
 
 function riskOf(request: GateRequest, rule: KindRule): RiskClass {
-  if (request.kind === "show_annotation") return "none";
+  if (rule.shows) return "none";
   let risk = rule.base ?? "none";
   // A connector knows whether a tool only reads; if it does not say, ask.
   const hint = request.risk ?? (request.kind === "connector_tool" ? "unknown" : "none");
   risk = worse(risk, RISKS.includes(hint) ? hint : "unknown");
   if (request.kind === "open_app") {
-    if (request.labels?.some((name) => SHELLS.test(normalise(name))))
-      risk = worse(risk, "run_command");
+    if (request.labels?.some((label) => isShell(nameOf(label)))) risk = worse(risk, "run_command");
   } else {
     risk = worse(risk, classifyRisk(request));
   }
-  const unnamed = !request.labels?.some((name) => normalise(name).trim());
+  const unnamed = !request.labels?.some((label) => isNamed(nameOf(label)));
   // An empty list means the caller looked for a name and found none.
   if (unnamed && (rule.named || request.labels)) risk = worse(risk, "unknown");
   return risk;
+}
+
+/** A real window. Two unknown ones must never compare as the same. */
+const known = (window: WindowIdentity | null | undefined): window is WindowIdentity =>
+  !!window &&
+  typeof window.windowId === "string" &&
+  !/^0*$/u.test(window.windowId) &&
+  Number.isSafeInteger(window.processId) &&
+  window.processId > 0;
+const placed = (b: WindowIdentity["bounds"]): b is NonNullable<WindowIdentity["bounds"]> =>
+  !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 0 && b.height > 0;
+
+/**
+ * What an approval is bound to: this task, kind, window, account and control.
+ * An opaque value to keep between the question and the second check.
+ */
+export function targetOf(request: GateRequest): string {
+  const window = request.window?.expected;
+  const labels = (request.labels ?? []).map((label) =>
+    typeof label === "string" ? [label] : [label.name, label.type ?? null],
+  );
+  const { kind, taskId, targetId = null } = request;
+  const account = request.account?.expected ?? null;
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        ...[kind, taskId, targetId, account, window?.windowId ?? null, window?.processId ?? null],
+        labels,
+      ]),
+    )
+    .digest("base64url");
 }
 
 /** The whole decision, from data only. */
@@ -391,18 +265,24 @@ export function decide(request: GateRequest, state: GateState): GateDecision {
   if (rule.window || request.window) {
     const expected = request.window?.expected;
     const current = request.window?.current;
-    if (!expected || !current) return refuse("target_changed");
+    if (!known(expected) || !known(current)) return refuse("target_changed");
     if (expected.windowId !== current.windowId || expected.processId !== current.processId)
       return refuse("window_changed");
-    const a = expected.bounds;
-    const b = current.bounds;
-    if (a.x !== b.x || a.y !== b.y || a.width !== b.width || a.height !== b.height)
-      return refuse("window_moved");
+    if (!rule.shows || rule.window === "place") {
+      const a = expected.bounds;
+      const b = current.bounds;
+      if (!placed(a) || !placed(b)) return refuse("target_changed");
+      if (a.x !== b.x || a.y !== b.y || a.width !== b.width || a.height !== b.height)
+        return refuse("window_moved");
+    }
   }
   if (request.account && request.account.expected !== request.account.current)
     return refuse("account_changed");
   const risk = riskOf(request, rule);
   if (risk === "bulk_delete") return refuse("bulk_delete", risk);
+  // Fail closed: what the user agreed to was something else.
+  if (request.approvedTarget !== undefined && request.approvedTarget !== targetOf(request))
+    return refuse("target_changed", risk);
   if (risk === "none" || request.approvedRisk === risk)
     return { decision: "allow", reason: "ok", risk };
   return { decision: "review", reason: "needs_review", risk };
@@ -410,7 +290,7 @@ export function decide(request: GateRequest, state: GateState): GateDecision {
 
 export interface DispatchGateOptions {
   /** Whether this task may act now (WorkerBridge.mayAct). */
-  isActive?: (taskId: string, kind: ActionKind) => boolean;
+  isActive: (taskId: string, kind: ActionKind) => boolean;
   /** The target moved or went away: whatever is drawn over it is now wrong. */
   targetChanged?: () => void;
   /** Where results are kept for the user (ActionLog). */
@@ -421,7 +301,7 @@ export interface DispatchGateOptions {
 export class DispatchGate {
   private held = false;
 
-  constructor(private readonly options: DispatchGateOptions = {}) {}
+  constructor(private readonly options: DispatchGateOptions) {}
 
   get paused(): boolean {
     return this.held;
@@ -444,7 +324,7 @@ export class DispatchGate {
     let decision: GateDecision;
     try {
       decision = decide(request, {
-        active: this.options.isActive?.(request.taskId, request.kind) ?? true,
+        active: this.options.isActive(request.taskId, request.kind) === true,
         stopped: signal.aborted,
         paused: this.held,
       });

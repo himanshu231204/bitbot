@@ -9,6 +9,7 @@
  */
 import { spawn } from "node:child_process";
 import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host.js";
+import type { ScreenHooks } from "../session/worker-bridge";
 import { unpackedScriptPath } from "./ui-automation.js";
 
 /** What the host saw: a move beyond a small threshold, a button or wheel, or a key. */
@@ -185,6 +186,27 @@ export class Takeover {
     this.watching = null;
     watching?.end();
   }
+}
+
+/** Without a working watch nobody would notice the user, so nothing runs. */
+export const NOT_WATCHED = {
+  ok: false,
+  outcome: "blocked" as const,
+  detail: "BitBot cannot tell when you use the mouse or keyboard, so nothing was done.",
+};
+
+/** Clicks and input run with the user's own input watched; reading and pointing move nothing. */
+export function watchedHooks(hooks: ScreenHooks, takeover: Pick<Takeover, "during">): ScreenHooks {
+  const { input } = hooks;
+  return {
+    ...hooks,
+    click: (taskId, proposal, signal) =>
+      takeover.during(() => hooks.click(taskId, proposal, signal), NOT_WATCHED),
+    ...(input && {
+      input: (taskId, proposal, signal) =>
+        takeover.during(() => input.call(hooks, taskId, proposal, signal), NOT_WATCHED),
+    }),
+  } satisfies ScreenHooks;
 }
 
 /** Resolves the unpacked path of the physical input watch host script. */

@@ -7,6 +7,7 @@ import {
   ANSWER_SETTLE_MS,
   Takeover,
   WATCH_READY_MS,
+  watchedHooks,
   windowsTakeoverWatch,
 } from "../dist/main/actions/takeover.js";
 import { DispatchGate } from "../dist/main/actions/dispatch-gate.js";
@@ -215,7 +216,7 @@ test("where no watch exists at all, actions run without one", async () => {
 
 for (const moment of ["the last read", "the driver's eased move"])
   test(`moving the mouse during ${moment}: the next click never lands, and no frame follows`, async () => {
-    const gate = new DispatchGate();
+    const gate = new DispatchGate({ isActive: () => true });
     const frames = { on: true, sent: 0 };
     let landed = 0;
     let armed = false;
@@ -368,4 +369,29 @@ test("the host ignores injected input and BitBot's own windows, and never prints
       /^("ready"|"(mouse|click|keyboard)", [km]\.time|string word, uint time|word)$/,
       what,
     );
+});
+
+test("clicks and input are watched; reading, pointing and cancelling are not", async () => {
+  const { takeover } = setup();
+  let watched = 0;
+  const during = (run, refused) => (watched++, takeover.active ? refused : run());
+  const hooks = watchedHooks(
+    {
+      read: async () => "read",
+      click: async () => "click",
+      input: async () => "input",
+      point: async () => "point",
+      cancel: () => "cancel",
+    },
+    { during },
+  );
+  assert.equal(await hooks.click("t", {}, null), "click");
+  assert.equal(await hooks.input("t", {}, null), "input");
+  assert.equal(watched, 2);
+  assert.equal(await hooks.read("t", null), "read");
+  assert.equal(await hooks.point("t", {}, null), "point");
+  assert.equal(hooks.cancel(), "cancel");
+  assert.equal(watched, 2);
+  const blind = watchedHooks(hooks, { during: async (_run, refused) => refused });
+  assert.equal((await blind.click("t", {}, null)).outcome, "blocked");
 });

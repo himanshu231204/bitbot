@@ -275,6 +275,27 @@ test("handles 0-frame, 1-frame, blank, and malformed lines without NaN or Infini
   assert.match(formatted, /provider send FPS: n\/a/);
 });
 
+test("barge-in is reported from its detection and from the user's first sound", () => {
+  const { desktop } = summarizeTimingLines([
+    metaLine,
+    ev({ domain: "desktop", ts_ms: 1000, stage: "speech_start", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 1280, stage: "barge_in", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 1300, stage: "playback_silenced", task_id: "t-1" }),
+  ]);
+  assert.equal(desktop["barge_in -> playback_silenced"].p50Ms, 20);
+  assert.equal(desktop["speech_start -> playback_silenced"].p50Ms, 300);
+});
+
+test("the local fast path is reported from speech end, leaving out early dispatches", () => {
+  const { desktop } = summarizeTimingLines([
+    metaLine,
+    ev({ domain: "desktop", ts_ms: 1000, stage: "speech_end", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 1700, stage: "fast_dispatch", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 5000, stage: "fast_dispatch", task_id: "t-2" }),
+  ]);
+  assert.deepEqual(desktop["speech_end -> fast_dispatch"], { n: 1, p50Ms: 700, p95Ms: 700 });
+});
+
 test("a log with several runs never pairs stages across them, and names every route", () => {
   const meta = (session) =>
     JSON.stringify({ kind: "meta", network: "none", provider: { session } });

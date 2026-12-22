@@ -7,7 +7,17 @@ import { unpackedScriptPath } from "./ui-automation";
 import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host";
 import type { ScreenToolResult } from "./screen-tools";
 import { elementName } from "./action-log";
-import { DispatchGate, refusal, refusalFor, type RiskClass } from "./dispatch-gate";
+import {
+  refusal,
+  refusalFor,
+  targetOf,
+  type DispatchGate,
+  type GateDecision,
+  type GateRequest,
+  type Label,
+  type RiskClass,
+} from "./dispatch-gate";
+import { controlType } from "./risk-rules";
 
 type Point = { x: number; y: number };
 type Bounds = Point & { width: number; height: number };
@@ -140,18 +150,18 @@ function hitsOf(proof: string): { type: string; name: string }[] {
   try {
     const hits: unknown = JSON.parse(proof);
     return Array.isArray(hits)
-      ? hits.filter((hit) => typeof hit?.type === "string" && typeof hit?.name === "string")
+      ? hits
+          .filter((hit) => typeof hit?.type === "string" && typeof hit?.name === "string")
+          .map(({ type, name }) => ({ type: controlType(type), name }))
       : [];
   } catch {
     return [];
   }
 }
 /** What the gate needs to know: names only where the action presses or drops on them. */
-function gateFacts(action: DesktopAction, proof: string): { labels?: string[]; risk?: RiskClass } {
+function gateFacts(action: DesktopAction, proof: string): { labels?: Label[]; risk?: RiskClass } {
   if (action.kind === "key" && action.key === "ctrl+s") return { risk: "overwrite" };
-  return ["click", "double_click", "drag"].includes(action.kind)
-    ? { labels: hitsOf(proof).map((hit) => hit.name) }
-    : {};
+  return ["click", "double_click", "drag"].includes(action.kind) ? { labels: hitsOf(proof) } : {};
 }
 /** Kept out of the answer's text; filled in for the action log as it becomes known. */
 interface LogTarget {
@@ -204,11 +214,11 @@ export class DesktopControl {
         stop: AbortSignal,
       ) => Promise<boolean>;
       now?: () => number;
-      /** The shared dispatch gate. Without it only this class's own state is checked. */
-      gate?: DispatchGate;
+      /** The shared dispatch gate. */
+      gate: DispatchGate;
     },
   ) {
-    this.dispatchGate = deps.gate ?? new DispatchGate();
+    this.dispatchGate = deps.gate;
   }
   get busy(): boolean {
     return this.working;
@@ -318,24 +328,24 @@ export class DesktopControl {
         observation.topology === topologyKey(this.deps.displays());
       const target = observation.target;
       logTarget.app = target.processName;
+      const request = (since: number, current: Foreground | null, proof?: string): GateRequest => ({
+        kind: "desktop_action",
+        taskId,
+        permitted: this.deps.allowed(),
+        observation: { ageMs: this.now() - since, maxAgeMs: maxAge },
+        window: { expected: target, current },
+        // The action and the exact controls under it: what the user is shown.
+        ...(proof === undefined
+          ? {}
+          : { targetId: JSON.stringify([action, proof]), ...gateFacts(action, proof) }),
+      });
       const ask = (
         since: number,
         current: Foreground | null,
         proof?: string,
-        approvedRisk?: RiskClass,
-      ) =>
-        this.dispatchGate.check(
-          {
-            kind: "desktop_action",
-            taskId,
-            permitted: this.deps.allowed(),
-            observation: { ageMs: this.now() - since, maxAgeMs: maxAge },
-            window: { expected: target, current },
-            ...(proof === undefined ? {} : gateFacts(action, proof)),
-            approvedRisk,
-          },
-          scoped,
-        );
+        approval?: Pick<GateRequest, "approvedRisk" | "approvedTarget">,
+      ): GateDecision =>
+        this.dispatchGate.check({ ...request(since, current, proof), ...approval }, scoped);
       const early = ask(observation.at, target);
       if (early.decision === "refuse") return refusalFor(early);
       if (!fresh()) return refused();
@@ -351,6 +361,10 @@ export class DesktopControl {
       if (hit) logTarget.element = elementName(hit.type, hit.name);
       const proposed = ask(observation.at, current, proof);
       if (proposed.decision === "refuse") return refusalFor(proposed);
+      const approval = {
+        approvedRisk: proposed.risk,
+        approvedTarget: targetOf(request(observation.at, current, proof)),
+      };
       const approved = await this.deps.confirm(target, action, points, scoped, proof);
       // The wait for the person does not use up the frame's budget: everything
       // after approval is checked afresh against the live window and target.
@@ -361,17 +375,17 @@ export class DesktopControl {
         observation.topology === topologyKey(this.deps.displays());
       // Stop, a takeover or a newer task during the dialog is reported as that,
       // whatever was answered. The dialog itself still has the foreground here.
-      const answered = ask(approvedAt, target, proof, proposed.risk);
+      const answered = ask(approvedAt, target, proof, approval);
       if (answered.decision !== "allow") return refusalFor(answered);
       if (!approved) return refusal("declined");
       if (!settled()) return refused();
       // The approval dialog takes the foreground; hand it back to the same window.
       const restored = await this.deps.restore(target, scoped);
-      const back = ask(approvedAt, target, proof, proposed.risk);
+      const back = ask(approvedAt, target, proof, approval);
       if (back.decision !== "allow") return refusalFor(back);
       if (!restored || !settled()) return refused();
       const after = await this.deps.context(scoped);
-      const returned = ask(approvedAt, after, proof, proposed.risk);
+      const returned = ask(approvedAt, after, proof, approval);
       if (returned.decision !== "allow") return refusalFor(returned);
       if (!after || !same(target, after) || !settled()) return refused();
       const afterProof = await this.deps.check(target, action, points, scoped);
@@ -380,7 +394,7 @@ export class DesktopControl {
       if (remaining <= 0) return refused();
       const dispatchSignal = AbortSignal.any([scoped, AbortSignal.timeout(Math.ceil(remaining))]);
       // The last word, in the same turn of the event loop as the dispatch.
-      const verdict = ask(approvedAt, after, afterProof, proposed.risk);
+      const verdict = ask(approvedAt, after, afterProof, approval);
       if (verdict.decision !== "allow") return refusalFor(verdict);
       const accepted = await this.deps.dispatch(
         target,

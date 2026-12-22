@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { UiaReader } from "../dist/main/actions/ui-automation.js";
 import { ScreenActions } from "../dist/main/actions/screen-actions.js";
-import { DispatchGate } from "../dist/main/actions/dispatch-gate.js";
+import { openGate } from "./fixtures/gate.mjs";
 
 const button = (name, runtimeId = "7.1") => ({
   runtimeId,
@@ -42,6 +42,7 @@ function setup(options = {}) {
   const clock = { now: 1000 };
   const timings = [];
   const actions = new ScreenActions({
+    gate: openGate(),
     reader,
     driver,
     enabled: options.enabled ?? (() => true),
@@ -268,6 +269,7 @@ test("pausing during a read discards it, so no control names are published", asy
     return screen.value;
   });
   const actions = new ScreenActions({
+    gate: openGate(),
     reader,
     driver: { click: async () => ({ ok: true, method: "invoke" }) },
     enabled: () => sharing,
@@ -343,6 +345,7 @@ test("an older read finishing late does not clear a newer snapshot", async () =>
     return value;
   });
   const actions = new ScreenActions({
+    gate: openGate(),
     reader,
     driver: {
       click: async () => {
@@ -393,6 +396,7 @@ test("a verification read that outlasts the window is cut off and not verified",
     return new Promise((resolve) => s?.addEventListener("abort", () => resolve(null)));
   });
   const actions = new ScreenActions({
+    gate: openGate(),
     reader,
     driver: { click: async () => ({ ok: true, method: "invoke" }) },
     enabled: () => true,
@@ -427,6 +431,7 @@ test("point resolves on a fresh read, shows the pointer and keeps the snapshot f
   const screen = { value: window([button("Turn on")]) };
   const reader = new UiaReader(async () => screen.value);
   const wired = new ScreenActions({
+    gate: openGate(),
     reader,
     driver: {
       click: async (target) => {
@@ -475,6 +480,7 @@ async function pointing(options = {}) {
   const shows = [];
   let sharing = true;
   const actions = new ScreenActions({
+    gate: openGate(),
     reader,
     driver: { click: async () => ({ ok: true, method: "invoke" }) },
     pointer: {
@@ -590,6 +596,7 @@ test("point refuses stale, paused, missing-pointer or changed controls", async (
   let enabled = true;
   const reader = new UiaReader(async () => screen.value);
   const wired = new ScreenActions({
+    gate: openGate(),
     reader,
     driver: { click: async () => ({ ok: true, method: "invoke" }) },
     pointer: {
@@ -638,6 +645,7 @@ function pointerSetup({ readDelayMs = 0, focusedInput } = {}) {
     },
   };
   const actions = new ScreenActions({
+    gate: openGate(),
     reader,
     driver: {
       click: async () => {
@@ -724,6 +732,7 @@ function inputSetup(options = {}) {
   const screen = { value: window([button("Turn on")], { focusedInput: focus }) };
   const sent = [];
   const actions = new ScreenActions({
+    gate: openGate(),
     reader: new UiaReader(async () => {
       options.onRead?.();
       return screen.value;
@@ -884,6 +893,7 @@ function semanticSetup({
   const screen = { value: window([control]) };
   const calls = [];
   const actions = new ScreenActions({
+    gate: openGate(),
     reader: new UiaReader(async (sig) => {
       if (calls.length && verifyRead) await verifyRead(sig);
       return screen.value;
@@ -1033,7 +1043,7 @@ function gated(options = {}) {
   const dispatched = [];
   const logged = [];
   let cleared = 0;
-  const gate = new DispatchGate({
+  const gate = openGate({
     log: { record: (e) => logged.push(e) },
     targetChanged: () => cleared++,
     ...options.gate,
@@ -1306,23 +1316,23 @@ for (const [what, change] of [
     assert.deepEqual(h.dispatched, []);
   });
 
-test("a risk that changed since the approval is asked again, not carried over", async () => {
-  const h = reviewed(
-    ({ h: inner }) => {
-      if (h.asked.length > 1) return "declined";
-      inner.screen.value = window([button("OK"), { ...button("Pay now"), runtimeId: "7.8" }]);
-      return "approved";
-    },
-    { name: "OK" },
-  );
-  h.screen.value = window([button("OK"), { ...button("Delete file?"), runtimeId: "7.8" }]);
+test("a dialog whose question changed since the approval is not answered", async () => {
+  const ask = (text) =>
+    window([button("Yes")], { dialog: { title: "Files", text: [text], complete: true } });
+  const h = reviewed(({ h: inner }) => {
+    inner.screen.value = ask("Delete budget.xlsx?");
+    return "approved";
+  });
+  h.screen.value = ask("Delete draft.txt?");
   const result = await h.click();
   assert.deepEqual(
-    h.asked.map((r) => r.risk),
-    ["delete", "purchase"],
+    h.asked.map((r) => [r.risk, r.content.at(-1)]),
+    [["delete", { label: "Dialog", value: "Files\nDelete draft.txt?" }]],
   );
-  assert.equal(result.outcome, "declined");
+  assert.equal(h.logged[0].reason, "target_changed");
+  assert.equal(result.ok, false);
   assert.deepEqual(h.dispatched, []);
+  assert.equal(JSON.stringify([result, h.logged]).includes("draft.txt"), false);
 });
 
 test("the window cannot be brought back after the approval: nothing is clicked", async () => {
@@ -1385,4 +1395,49 @@ test("a risky checkbox is set only after the same review", async () => {
     assert.equal(set, sets, result.detail);
     assert.equal(result.ok, sets === 1);
   }
+});
+
+const dialogOf = (...text) => ({ title: "Example", text, complete: true });
+for (const [what, dialog, outcome, reason] of [
+  [
+    "a question about 40 items",
+    dialogOf("Permanently delete these 40 items?"),
+    "blocked",
+    "bulk_delete",
+  ],
+  ["a question about one item", dialogOf("Delete this file?"), "blocked", "review_unavailable"],
+  ["text that could not be read", undefined, "blocked", "review_unavailable"],
+  ["a plain notice", dialogOf("Your changes have been saved."), "verified", undefined],
+])
+  test(`Yes in a dialog with ${what}: ${reason ?? "clicked"}`, async () => {
+    const { actions, screen, dispatched, logged } = gated();
+    screen.value = window([button("Yes")], { dialog });
+    const read = await actions.read("t-1", signal());
+    // The dialog's text is for main's own decision only.
+    assert.equal(JSON.stringify(read).includes("40 items"), false);
+    const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+    assert.deepEqual([result.outcome, logged[0].reason], [outcome, reason]);
+    assert.equal(JSON.stringify([result, logged]).includes("40 items"), false);
+    assert.equal(dispatched.length, reason ? 0 : 1);
+  });
+
+test("a dialog whose question changed after the read is judged by the new question", async () => {
+  const { actions, screen, dispatched, logged } = gated();
+  screen.value = window([button("Yes")], { dialog: dialogOf("Your changes have been saved.") });
+  const read = await actions.read("t-1", signal());
+  screen.value = window([button("Yes")], { dialog: dialogOf("Delete all 40 files?") });
+  await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.deepEqual(dispatched, []);
+  assert.equal(logged[0].reason, "bulk_delete");
+});
+
+test("a list item that mentions a risky word can be opened", async () => {
+  const { actions, screen, dispatched } = gated();
+  screen.value = window([
+    { ...button("Re: please send the report"), type: "ListItem" },
+    button("Send", "7.2"),
+  ]);
+  const read = await actions.read("t-1", signal());
+  await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(dispatched.length, 1);
 });

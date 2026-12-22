@@ -3,11 +3,14 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host.js";
+import type { DialogText } from "./risk-rules.js";
 
 /** Snapshot cap; screen-tools marks a full snapshot truncated. */
 export const MAX_CONTROLS = 80;
 const MAX_LABEL = 120;
 const MAX_HOST_CONTROLS = 400;
+const MAX_DIALOG_PARTS = 40;
+const MAX_DIALOG_TEXT = 500;
 const TYPES = new Set([
   "Button",
   "CheckBox",
@@ -79,6 +82,8 @@ export interface NativeTarget {
   visibleNames: string[];
   /** Where the window is in the same fresh read, for the dispatch gate. */
   windowBounds: UiaBounds;
+  /** The dialog's text in the same fresh read, if the window is one. For the dispatch gate only. */
+  dialog?: DialogText;
 }
 export interface FocusedInputTarget {
   windowId: string;
@@ -89,11 +94,16 @@ export interface FocusedInputTarget {
 export interface UiaSnapshot {
   inputAvailable: boolean;
   id: string;
+  /** The window that was read, so the privacy guard can tell it is the one it checked. */
+  windowId: string;
+  processId: number;
   /** Target-window DPI awareness value, not a monitor-coordinate scale. */
   dpi: number;
   bounds: UiaBounds;
   /** Process name of the window, when the host could read it. Main only. */
   processName?: string;
+  /** What the dialog says, if the window is one. Main only: never sent to the model or logged. */
+  dialog?: DialogText;
   elements: UiaElement[];
 }
 interface Control {
@@ -110,6 +120,7 @@ interface Observation {
   dpi: number;
   bounds: UiaBounds;
   processName?: string;
+  dialog?: DialogText;
   controls: Control[];
   focusedInput: string | null;
 }
@@ -136,6 +147,25 @@ function bounds(input: unknown): UiaBounds | null {
 }
 function overlap(a: UiaBounds, b: UiaBounds): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+/** The host's dialog text. A damaged one is kept as incomplete, so it never reads as harmless. */
+function dialogText(input: unknown): DialogText | undefined {
+  if (input === undefined || input === null) return undefined;
+  const r = record(input);
+  const text: unknown[] = Array.isArray(r?.text) ? r.text : [];
+  const valid = text
+    .filter((part): part is string => typeof part === "string")
+    .slice(0, MAX_DIALOG_PARTS)
+    .map((part) => part.slice(0, MAX_DIALOG_TEXT));
+  return {
+    title: typeof r?.title === "string" ? r.title.slice(0, MAX_DIALOG_TEXT) : "",
+    text: valid,
+    complete:
+      r?.complete === true &&
+      Array.isArray(r.text) &&
+      valid.length === text.length &&
+      valid.every((part) => part.length < MAX_DIALOG_TEXT),
+  };
 }
 function parse(input: unknown): Observation | null {
   const r = record(input);
@@ -202,10 +232,12 @@ function parse(input: unknown): Observation | null {
     /^-?\d+(\.-?\d+)*$/.test(focus.runtimeId)
       ? focus.runtimeId
       : null;
+  const dialog = dialogText(r.dialog);
   return {
     windowId,
     processId,
     dpi,
+    ...(dialog ? { dialog } : {}),
     focusedInput,
     bounds: windowBounds,
     ...(typeof r.processName === "string" && r.processName
@@ -291,6 +323,7 @@ function nativeTarget(observation: Observation, control: Control, ref: string): 
     runtimeId: control.runtimeId,
     visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
     windowBounds: { ...observation.bounds },
+    ...(observation.dialog ? { dialog: observation.dialog } : {}),
   };
 }
 
@@ -329,6 +362,9 @@ export class UiaReader {
     this.latest = { id, observation, refs };
     return {
       id,
+      windowId: observation.windowId,
+      processId: observation.processId,
+      ...(observation.dialog ? { dialog: observation.dialog } : {}),
       inputAvailable: observation.focusedInput !== null,
       dpi: observation.dpi,
       bounds: { ...observation.bounds },

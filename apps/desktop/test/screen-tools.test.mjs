@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ScreenTools } from "../dist/main/actions/screen-tools.js";
 import { DispatchGate } from "../dist/main/actions/dispatch-gate.js";
+import { openGate } from "./fixtures/gate.mjs";
 
 function fakeTiming() {
   const records = [];
@@ -29,10 +30,7 @@ test("openApp refuses when actions are not allowed", async () => {
     { kind: "one", app: { name: "Notepad", targetPath: "C:\\x\\notepad.exe" } },
     true,
   );
-  const tools = new ScreenTools({
-    canActions: () => false,
-    launcher,
-  });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => false, launcher });
   const result = await tools.openApp("Notepad");
   assert.equal(result.ok, false);
   assert.match(result.detail, /not allowed|actions/);
@@ -42,10 +40,7 @@ test("openApp refuses when actions are not allowed", async () => {
 
 test("openApp refuses an unknown app name", async () => {
   const launcher = fakeLauncher({ kind: "none" }, false);
-  const tools = new ScreenTools({
-    canActions: () => true,
-    launcher,
-  });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => true, launcher });
   const result = await tools.openApp("NoSuchApp");
   assert.equal(result.ok, false);
   assert.match(result.detail, /NoSuchApp|don't have|allowlist/);
@@ -54,10 +49,7 @@ test("openApp refuses an unknown app name", async () => {
 
 test("openApp refuses an ambiguous app name", async () => {
   const launcher = fakeLauncher({ kind: "ambiguous" }, false);
-  const tools = new ScreenTools({
-    canActions: () => true,
-    launcher,
-  });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => true, launcher });
   const result = await tools.openApp("Foo");
   assert.equal(result.ok, false);
   assert.match(result.detail, /Foo|more than one|either/);
@@ -71,6 +63,7 @@ test("openApp opens and verifies the app is in front, recording verified_action 
   );
   const timing = fakeTiming();
   const tools = new ScreenTools({
+    gate: openGate(),
     canActions: () => true,
     launcher,
     timing,
@@ -90,6 +83,7 @@ test("openApp opens but could not verify is still ok, recording verified_action 
   );
   const timing = fakeTiming();
   const tools = new ScreenTools({
+    gate: openGate(),
     canActions: () => true,
     launcher,
     timing,
@@ -107,10 +101,7 @@ test("openApp refuses beyond the per-session launch cap", async () => {
     { kind: "one", app: { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" } },
     true,
   );
-  const tools = new ScreenTools({
-    canActions: () => true,
-    launcher,
-  });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => true, launcher });
   for (let i = 0; i < 10; i++) {
     const result = await tools.openApp("Notepad");
     assert.equal(result.ok, true);
@@ -149,10 +140,7 @@ function busyEditor(result) {
 
 test("editFile refuses while another action is in flight, then the first completes", async () => {
   const { editor, release, started } = busyEditor({ ok: true, detail: "5 bytes, 1 lines" });
-  const tools = new ScreenTools({
-    canActions: () => true,
-    editor,
-  });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => true, editor });
   const first = tools.editFile("notes.txt", "hello", () => true);
   await started; // first editFile is awaiting confirmation: busy = true
   const second = tools.editFile("notes.txt", "world", () => true);
@@ -172,11 +160,7 @@ test("openApp refuses busy while editFile is in flight", async () => {
     { kind: "one", app: { name: "Notepad", targetPath: "C:\\Windows\\System32\\notepad.exe" } },
     true,
   );
-  const tools = new ScreenTools({
-    canActions: () => true,
-    launcher,
-    editor,
-  });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => true, launcher, editor });
   const first = tools.editFile("notes.txt", "hello", () => true);
   await started;
   const refused = await tools.openApp("Notepad");
@@ -214,6 +198,7 @@ test("editFile refuses busy while openApp is in flight", async () => {
     },
   };
   const tools = new ScreenTools({
+    gate: openGate(),
     canActions: () => true,
     launcher: holdLauncher,
     editor,
@@ -235,7 +220,7 @@ test("a launch the launcher refused is reported as not opened, and a new session
     launch: async () => ({ launched: false, verified: false }),
     resetCount: () => resets++,
   };
-  const tools = new ScreenTools({ canActions: () => true, launcher });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => true, launcher });
   const result = await tools.openApp("Notepad");
   assert.equal(result.ok, false);
   assert.doesNotMatch(result.detail, /opened/);
@@ -258,7 +243,7 @@ test("Stop while open_app is resolving the name opens nothing", async () => {
       return { launched: true, verified: true };
     },
   };
-  const tools = new ScreenTools({ canActions: () => true, launcher });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => true, launcher });
   const stop = new AbortController();
   const pending = tools.openApp("Notepad", () => !stop.signal.aborted, stop.signal);
   stop.abort();
@@ -278,7 +263,7 @@ test("open_app for a task that is no longer current opens nothing", async () => 
     },
   };
   let consent = true;
-  const tools = new ScreenTools({ canActions: () => consent, launcher });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => consent, launcher });
   assert.equal((await tools.openApp("Notepad", () => false)).ok, false);
   const revoked = {
     resolve: async () => {
@@ -287,7 +272,11 @@ test("open_app for a task that is no longer current opens nothing", async () => 
     },
     launch: launcher.launch,
   };
-  const tools2 = new ScreenTools({ canActions: () => consent, launcher: revoked });
+  const tools2 = new ScreenTools({
+    gate: openGate(),
+    canActions: () => consent,
+    launcher: revoked,
+  });
   consent = true;
   assert.equal((await tools2.openApp("Notepad", () => true)).ok, false);
   assert.equal(launches, 0);
@@ -307,7 +296,7 @@ test("a launch from the last session that finishes late does not use the new ses
     },
     resetCount: () => {},
   };
-  const tools = new ScreenTools({ canActions: () => true, launcher });
+  const tools = new ScreenTools({ gate: openGate(), canActions: () => true, launcher });
   const late = tools.openApp("Notepad");
   await new Promise((r) => setTimeout(r, 10));
   tools.resetLaunchCount(); // the session ended and a new one began
@@ -383,9 +372,10 @@ test("an app and an edit that run are logged with the name and length, not the c
 test("an app that could not be seen in front is not logged as verified", async () => {
   const logged = [];
   const tools = new ScreenTools({
+    gate: openGate(),
     canActions: () => true,
     launcher: fakeLauncher({ kind: "one", app: { name: "Paint", targetPath: "C:\\p.exe" } }, false),
-    gate: new DispatchGate({ log: { record: (e) => logged.push(e) } }),
+    gate: openGate({ log: { record: (e) => logged.push(e) } }),
   });
   assert.equal((await tools.openApp("Paint")).ok, true);
   assert.equal(logged[0].outcome, "not_verified");

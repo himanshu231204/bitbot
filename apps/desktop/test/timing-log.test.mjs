@@ -249,6 +249,24 @@ test("the click path's stages are recorded", () => {
   assert.deepEqual(recorded, stages);
 });
 
+test("the voice stages are recorded without any words", () => {
+  const filePath = makeTempFile();
+  const log = new TimingLog(filePath, baseMeta);
+  for (const stage of ["speech_start", "barge_in", "fast_dispatch"])
+    log.record({ domain: "desktop", tsMs: 5, stage, taskId: "t-1", media: "audio", text: "ruko" });
+  log.close();
+  const raw = readFileSync(filePath, "utf8");
+  assert.doesNotMatch(raw, /ruko/);
+  assert.deepEqual(
+    raw
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l).stage)
+      .filter(Boolean),
+    ["speech_start", "barge_in", "fast_dispatch"],
+  );
+});
+
 test("a change of session writes a new meta line, and ollama is not recorded as fake", () => {
   const filePath = makeTempFile();
   const log = new TimingLog(filePath, baseMeta);

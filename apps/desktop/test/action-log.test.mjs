@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
-import { ActionLog, siteOf } from "../dist/main/actions/action-log.js";
+import { ActionLog, elementName, siteOf } from "../dist/main/actions/action-log.js";
 
 const dirs = [];
 afterEach(() => {
@@ -89,6 +89,31 @@ test("typed text, content, page text and anything unexpected never reach the fil
   const raw = readFileSync(file, "utf8");
   assert.equal(raw.includes(secret), false);
   assert.equal(log.list()[0].textLength, secret.length);
+});
+
+test("addresses, links and long numbers in a button's name are not kept; a sentence is only its type", () => {
+  const { log } = setup();
+  for (const element of [
+    "Call +91 98765 43210",
+    "Pay card 4111-1111-1111-1111",
+    "Remove a.person@example.com",
+    "Open https://example.com/reset?token=synthetic",
+    "Page 2 of 14",
+  ])
+    log.record(entry({ element }));
+  assert.deepEqual(
+    log
+      .list()
+      .map((e) => e.element)
+      .reverse(),
+    ["Call +[number]", "Pay card [number]", "Remove [address]", "Open [link]", "Page 2 of 14"],
+  );
+  assert.equal(elementName("ControlType.Button", "Save"), "Save");
+  assert.equal(
+    elementName("Button", "Message from Asha: the results came back, please call me tonight"),
+    "Button",
+  );
+  assert.equal(elementName("ListItem", "Private subject"), "ListItem");
 });
 
 test("names are capped and stay on one line", () => {

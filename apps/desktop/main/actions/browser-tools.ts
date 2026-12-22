@@ -4,11 +4,11 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "playwright-core";
 import type { Browser, Page } from "playwright-core";
 import type { ScreenToolResult } from "./screen-tools";
-import { siteOf } from "./action-log";
+import { elementName, siteOf } from "./action-log";
 import {
-  DispatchGate,
   refusal,
   refusalFor,
+  type DispatchGate,
   type GateDecision,
   type GateRequest,
   type Refusal,
@@ -143,8 +143,34 @@ class BrowserRefusal extends Error {
   }
 }
 
+/**
+ * Every name the page gives a control, because its visible text and its
+ * accessible name can say different things. Empty if it has none. Runs in the
+ * page, so it uses nothing from outside. What the user typed is never read.
+ */
+export function pageLabel(node: Node): string {
+  const el = node as HTMLElement;
+  const input = el instanceof HTMLInputElement ? el : null;
+  const pressed = !!input && ["submit", "button", "reset", "image"].includes(input.type);
+  const names = [
+    el.getAttribute("aria-label"),
+    el instanceof HTMLSelectElement ? null : el.innerText,
+    pressed ? input.value || (input.type === "submit" ? "Submit" : null) : null,
+    el.getAttribute("title"),
+    el.getAttribute("alt") ?? el.querySelector("img[alt]")?.getAttribute("alt"),
+    el.getAttribute("placeholder"),
+  ].map((name) => name?.replace(/\s+/gu, " ").trim());
+  return [...new Set(names.filter(Boolean))].join(" / ");
+}
+const shortLabel = (label: string): string =>
+  label === "" ? "(no name)" : label.length > 120 ? `${label.slice(0, 120)}…` : label;
+
 /** Page-supplied facts about the target in OwnedBrowser.describe's text. Untrusted. */
-function describedTarget(description: string): { site?: string; label?: string; button: boolean } {
+function describedTarget(description: string): {
+  site?: string;
+  label?: string;
+  tag?: string;
+} {
   const quoted = / on ("(?:[^"\\]|\\.)*")\nTarget: /u.exec(description)?.[1];
   let label: string | undefined;
   try {
@@ -155,7 +181,7 @@ function describedTarget(description: string): { site?: string; label?: string; 
   return {
     site: siteOf(description.split(": ")[0]!),
     label,
-    button: description.includes('\nTarget: {"tag":"BUTTON"'),
+    tag: /\nTarget: \{"tag":"([A-Z]+)"/u.exec(description)?.[1],
   };
 }
 
@@ -182,11 +208,11 @@ export class BrowserTools {
         signal: AbortSignal,
         description: string,
       ) => Promise<boolean>;
-      /** The shared dispatch gate. Without it only this class's own state is checked. */
-      gate?: DispatchGate;
+      /** The shared dispatch gate. */
+      gate: DispatchGate;
     },
   ) {
-    this.gate = deps.gate ?? new DispatchGate();
+    this.gate = deps.gate;
   }
 
   private check(
@@ -298,16 +324,22 @@ export class BrowserTools {
     this.observed = null;
     return this.run(signal, false, async (page) => {
       const description = page.describe ? await page.describe(action) : "Browser operation";
-      const { site, label, button } = describedTarget(description);
+      const { site, label, tag } = describedTarget(description);
       logTarget.app = site;
-      if (button && label) logTarget.element = label;
+      if (tag === "BUTTON" && label) logTarget.element = elementName("Button", label);
       const ask = (approvedRisk?: GateRequest["approvedRisk"]) =>
         this.check(
           {
             kind: "browser_action",
             taskId,
             observation: { ageMs: performance.now() - this.observedAt, maxAgeMs: 15000 },
-            ...(action.kind === "click" ? { labels: label ? [label] : [] } : {}),
+            ...(action.kind === "click"
+              ? {
+                  labels: label
+                    ? [{ name: label, type: tag === "A" ? "Hyperlink" : "Button" }]
+                    : [],
+                }
+              : {}),
             approvedRisk,
           },
           page,
@@ -438,8 +470,9 @@ export async function launchBrowser(): Promise<OwnedBrowser> {
       fingerprints = [];
       await Promise.all(old.map((r) => r.dispose().catch(() => {})));
     };
-    const fingerprint = (target: (typeof refs)[number]) =>
-      target.evaluate((node) => {
+    const fingerprint = async (target: (typeof refs)[number]) => {
+      const label = await target.evaluate(pageLabel);
+      return target.evaluate((node, label) => {
         const el = node as HTMLElement;
         const input = el instanceof HTMLInputElement ? el : null;
         const form =
@@ -462,13 +495,10 @@ export async function launchBrowser(): Promise<OwnedBrowser> {
           href,
           formAction: formAction ?? "",
           method: el.getAttribute("formmethod") ?? form?.method,
-          label:
-            el.getAttribute("aria-label") ||
-            el.innerText ||
-            el.getAttribute("placeholder") ||
-            el.tagName,
+          label,
         });
-      });
+      }, label);
+    };
     const matching = async (ref: string) => {
       const i = Number(ref.slice(1)) - 1;
       const target = refs[i];
@@ -518,14 +548,7 @@ export async function launchBrowser(): Promise<OwnedBrowser> {
             await handle.dispose();
             continue;
           }
-          const label = await handle.evaluate((el) =>
-            (
-              (el as Element).getAttribute("aria-label") ||
-              (el as HTMLElement).innerText ||
-              (el as Element).getAttribute("placeholder") ||
-              (el as Element).tagName
-            ).slice(0, 60),
-          );
+          const label = await handle.evaluate(pageLabel);
           const identity = await fingerprint(handle);
           if (identity.length > 1500) {
             await handle.dispose();
@@ -533,7 +556,7 @@ export async function launchBrowser(): Promise<OwnedBrowser> {
           }
           refs.push(handle);
           fingerprints.push(identity);
-          entries.push(`e${refs.length}: ${JSON.stringify(label)}`);
+          entries.push(`e${refs.length}: ${JSON.stringify(shortLabel(label))}`);
         }
         observedPage = page;
         observedUrl = page.url();
@@ -545,14 +568,7 @@ export async function launchBrowser(): Promise<OwnedBrowser> {
         const origin = browserUrl(page.url()) ? new URL(page.url()).origin : "blank page";
         if (action.kind === "click" || action.kind === "type") {
           const target = await matching(action.ref);
-          const label = await target.evaluate((el) =>
-            (
-              (el as Element).getAttribute("aria-label") ||
-              (el as HTMLElement).innerText ||
-              (el as Element).getAttribute("placeholder") ||
-              (el as Element).tagName
-            ).slice(0, 60),
-          );
+          const label = await target.evaluate(pageLabel);
           return `${page.url()}: ${action.kind} on ${JSON.stringify(label)}\nTarget: ${(await fingerprint(target)).slice(0, 1500)}`;
         }
         if (action.kind === "switch_tab" || action.kind === "close_tab") {

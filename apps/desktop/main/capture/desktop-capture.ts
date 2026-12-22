@@ -20,7 +20,7 @@ export interface FrameMetadata {
   displays: FrameDisplay[];
 }
 
-interface Snapshot {
+export interface Snapshot {
   displays: FrameDisplay[];
   jpeg: Buffer;
 }

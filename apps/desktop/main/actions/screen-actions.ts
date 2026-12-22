@@ -13,23 +13,24 @@ import {
   type UiaReader,
 } from "./ui-automation";
 import {
-  DispatchGate,
   refusal,
   refusalFor,
   type ActionKind,
+  type DialogText,
+  type DispatchGate,
   type GateDecision,
   type GateReason,
+  type Label,
   type RiskClass,
 } from "./dispatch-gate";
 import { reviewReason, type RequestReview } from "./review";
+import type { ReviewField } from "../../shared/ipc";
 import { elementName, type ActionEntry } from "./action-log";
 import type { TimingRecordInput } from "../timing-log";
 
 export const MAX_SNAPSHOT_AGE_MS = 10_000;
 export const VERIFY_TIMEOUT_MS = 2_000;
 export const VERIFY_INTERVAL_MS = 150;
-/** How often one proposal may ask the user, if its risk changes after the answer. */
-const MAX_REVIEWS = 2;
 /** Moves smaller than this, in physical pixels, leave the pointer where it is. */
 export const POINTER_MOVE_TOLERANCE_PX = 4;
 
@@ -140,6 +141,8 @@ export interface ReadResult {
   ok: boolean;
   detail: string;
   snapshot_id?: string;
+  /** The window that was read. Stays in main. */
+  windowId?: string;
 }
 export interface ClickResult {
   ok: boolean;
@@ -160,8 +163,8 @@ export interface ScreenActionsOptions {
   /** Fail closed: Windows, the opt-in flag and screen consent. */
   enabled: () => boolean;
   canClick: () => boolean;
-  /** The shared dispatch gate. Without it only this class's own state is checked. */
-  gate?: DispatchGate;
+  /** The shared dispatch gate. */
+  gate: DispatchGate;
   /** Asks the user about a risky control. Without it those are refused. */
   review?: RequestReview;
   /** Brings the target's window back in front after the user answered in the bar. */
@@ -184,8 +187,11 @@ interface Snapshot {
   taskId: string;
   atMs: number;
   names: Set<string>;
-  /** Where the window was, to refuse a target whose window has moved since. */
+  /** Which window was read and where it was, to refuse one that has changed or moved since. */
+  windowId: string;
+  processId: number;
   bounds: UiaBounds;
+  dialog?: DialogText;
   app?: string;
   controls: Map<string, { name: string; type: string }>;
 }
@@ -195,11 +201,12 @@ interface FreshTarget {
   windowId: string;
   processId: number;
   windowBounds: UiaBounds;
+  runtimeId?: string;
 }
 /** What the gate checks a found control with, right before the dispatch. */
 interface GateNames {
-  labels?: string[];
-  context?: string[];
+  labels?: Label[];
+  dialog?: DialogText;
   approvedRisk?: RiskClass;
 }
 interface FoundControl {
@@ -218,9 +225,21 @@ interface ControlRequest {
   refuse: (target: NativeTarget) => ClickResult | null;
   stopped: ClickResult;
 }
-/** The exact control: an approval counts for this one only. */
+/** The exact control and the question around it: an approval counts for these only. */
 const identityOf = (t: NativeTarget) =>
-  JSON.stringify([t.windowId, t.processId, t.runtimeId, t.element.type, t.element.name]);
+  JSON.stringify([
+    ...[t.windowId, t.processId, t.runtimeId, t.element.type, t.element.name],
+    t.dialog ? [t.dialog.title, t.dialog.text, t.dialog.complete] : null,
+  ]);
+/** What the dialog asks, for the user only; without it "Yes" says nothing. */
+function questionOf(dialog: DialogText | undefined): ReviewField[] {
+  if (!dialog) return [];
+  const value = [dialog.title, ...dialog.text].filter((part) => part.trim()).join("\n");
+  return [
+    ...(value ? [{ label: "Dialog", value }] : []),
+    ...(dialog.complete ? [] : [{ label: "Note", value: "Some of the dialog could not be read." }]),
+  ];
+}
 
 /** What the action log says about a target; filled in as it becomes known. */
 type LogTarget = Pick<ActionEntry, "app" | "element" | "operation" | "textLength">;
@@ -270,7 +289,7 @@ export class ScreenActions {
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(private readonly options: ScreenActionsOptions) {
-    this.dispatchGate = options.gate ?? new DispatchGate();
+    this.dispatchGate = options.gate;
     this.now = options.now ?? (() => performance.now());
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
@@ -324,9 +343,8 @@ export class ScreenActions {
     signal: AbortSignal,
     names: GateNames = {},
   ): GateDecision {
-    const { windowId = "", processId = 0 } = target ?? {};
-    // resolveTarget has already refused another window; the bounds are compared here.
-    const expected = { windowId, processId, bounds: snapshot.bounds };
+    const { windowId, processId, bounds } = snapshot;
+    const expected = { windowId, processId, bounds };
     return this.dispatchGate.check(
       {
         kind,
@@ -342,8 +360,13 @@ export class ScreenActions {
           current:
             target === undefined
               ? expected
-              : target && { windowId, processId, bounds: target.windowBounds },
+              : target && {
+                  windowId: target.windowId,
+                  processId: target.processId,
+                  bounds: target.windowBounds,
+                },
         },
+        ...(target?.runtimeId ? { targetId: target.runtimeId } : {}),
         ...names,
       },
       signal,
@@ -364,7 +387,7 @@ export class ScreenActions {
     const { kind } = request;
     const { review, refocus } = this.options;
     let approved: { target: string; risk: RiskClass } | undefined;
-    for (let asked = 0; ; asked++) {
+    for (;;) {
       const target = await this.resolveTarget(
         snapshot.id,
         request.ref,
@@ -376,13 +399,13 @@ export class ScreenActions {
       const refused = request.refuse(target);
       if (refused) return refused;
       const { name } = target.element;
-      const names: GateNames = { labels: [name], context: target.visibleNames };
+      const names: GateNames = { labels: [target.element], dialog: target.dialog };
       const identity = identityOf(target);
-      if (approved?.target === identity) names.approvedRisk = approved.risk;
+      if (approved && approved.target !== identity) return refusal("target_changed");
+      if (approved) names.approvedRisk = approved.risk;
       const verdict = this.check(kind, snapshot, target, signal, names);
       if (verdict.decision === "allow") return { target, names };
-      if (verdict.decision === "refuse" || !review || asked >= MAX_REVIEWS)
-        return refusalFor(verdict);
+      if (verdict.decision === "refuse" || !review || approved) return refusalFor(verdict);
 
       const app = snapshot.app || "the window in front";
       const before = this.now();
@@ -397,6 +420,7 @@ export class ScreenActions {
           content: [
             { label: "App", value: app },
             { label: target.element.type, value: name },
+            ...questionOf(target.dialog),
           ],
           risk: verdict.risk,
         },
@@ -571,7 +595,10 @@ export class ScreenActions {
       taskId,
       atMs: this.now(),
       names: new Set(snapshot.elements.map((e) => e.name)),
+      windowId: snapshot.windowId,
+      processId: snapshot.processId,
       bounds: snapshot.bounds,
+      dialog: snapshot.dialog,
       app: snapshot.processName,
       controls: new Map(snapshot.elements.map((e) => [e.ref, { name: e.name, type: e.type }])),
     };
@@ -588,6 +615,7 @@ export class ScreenActions {
     return {
       ok: true,
       snapshot_id: snapshot.id,
+      windowId: snapshot.windowId,
       detail: [detail, hint].filter(Boolean).join("\n") || "No controls were found.",
     };
   }
@@ -634,10 +662,10 @@ export class ScreenActions {
     const signal = this.guard(callerSignal);
     if (signal.aborted) return cancelled;
     // Refuse before the next read what cannot run anyway: a pause, an old task, a risky name.
-    const label = snapshot.controls.get(proposal.target.ref)?.name;
+    const label = snapshot.controls.get(proposal.target.ref);
     const early = this.check("click_element", snapshot, undefined, signal, {
       labels: label === undefined ? [] : [label],
-      context: [...snapshot.names],
+      dialog: snapshot.dialog,
     });
     const mayAsk = early.decision === "review" && this.options.review;
     if (label !== undefined && early.decision !== "allow" && !mayAsk) return refusalFor(early);

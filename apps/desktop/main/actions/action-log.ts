@@ -72,8 +72,18 @@ const COMMAND_TYPES = new Set(
  * is kept for those.
  */
 export function elementName(type: string, controlName: string): string {
-  return COMMAND_TYPES.has(type) ? controlName : type;
+  const command = COMMAND_TYPES.has(type.replace(/^ControlType\./u, ""));
+  return command && controlName.trim().length <= MAX_COMMAND_NAME ? controlName : type;
 }
+/** A longer name is a sentence, such as a notification with its text. */
+const MAX_COMMAND_NAME = 60;
+
+/** Button names can carry an address or an account, card or phone number. */
+const withoutPrivate = (text: string): string =>
+  text
+    .replace(/\b(?:https?:\/\/|www\.)\S+/giu, "[link]")
+    .replace(/[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/gu, "[address]")
+    .replace(/\p{Nd}(?:[\s().-]{0,2}\p{Nd}){5,}/gu, "[number]");
 
 const CODE = /^[a-z][a-z0-9_]{0,39}$/u;
 const code = (value: unknown): value is string => typeof value === "string" && CODE.test(value);
@@ -93,7 +103,7 @@ function clean(value: unknown): LoggedAction | null {
   if (typeof v.taskId !== "string" || v.taskId.length > 64 || !code(v.kind)) return null;
   if (typeof v.outcome !== "string" || !OUTCOMES.has(v.outcome)) return null;
   const app = name(v.app);
-  const element = name(v.element);
+  const element = typeof v.element === "string" ? name(withoutPrivate(v.element)) : undefined;
   return {
     at: v.at,
     taskId: v.taskId,

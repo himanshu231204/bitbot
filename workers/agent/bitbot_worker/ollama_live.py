@@ -247,6 +247,7 @@ class OllamaLiveSession:
         return None
 
     async def start_turn(self, turn: int, text: str | None) -> None:
+        self._notices.clear()  # about an earlier turn
         task = asyncio.create_task(self._run_turn(turn, text))
         self._tasks[turn] = task
         task.add_done_callback(lambda _t, turn=turn: self._tasks.pop(turn, None))

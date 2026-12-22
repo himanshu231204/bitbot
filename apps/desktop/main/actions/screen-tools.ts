@@ -12,9 +12,9 @@ import type { TimingLog } from "../timing-log";
 import type { AppLauncherLike } from "./app-launcher";
 import type { ActionEntry } from "./action-log";
 import {
-  DispatchGate,
   refusal,
   refusalFor,
+  type DispatchGate,
   type GateReason,
   type GateRequest,
 } from "./dispatch-gate";
@@ -63,13 +63,13 @@ export class ScreenTools {
       canActions?: () => boolean;
       launcher?: AppLauncherLike;
       editor?: FileEditor;
-      /** The shared dispatch gate. Without it only this class's own state is checked. */
-      gate?: DispatchGate;
+      /** The shared dispatch gate. */
+      gate: DispatchGate;
       /** Asks the user before a shell opens. Without it shells are refused. */
       review?: RequestReview;
     },
   ) {
-    this.gate = deps.gate ?? new DispatchGate();
+    this.gate = deps.gate;
   }
 
   /** The gate's word now. The caller's own task check counts as Stop. */

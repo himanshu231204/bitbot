@@ -1,5 +1,6 @@
 import { Mic, MicOff, MonitorOff, Pause, Play, Power, Square } from "lucide-react";
 import type { BridgeState, MicStatus, ScreenStatus } from "../../../shared/ipc";
+import { pausedByUser } from "../../../shared/sharing";
 import { Button } from "@/components/ui/button";
 
 /** Start/End, Pause sharing, Mute and Stop: always visible, even in the compact bar. */
@@ -8,14 +9,16 @@ export function SessionControls(props: {
   inSession: boolean;
   speaking: boolean;
   screenStatus: ScreenStatus;
+  /** Sharing is off until the user gives control back, and only Resume control does that. */
+  takenOver: boolean;
   mic: MicStatus;
   onToggleSession: () => void;
   onToggleScreenPause: () => void;
   onToggleMute: () => void;
 }) {
-  const { state, inSession, speaking, screenStatus, mic } = props;
+  const { state, inSession, speaking, screenStatus, takenOver, mic } = props;
   const screenOff = screenStatus.state === "off";
-  const screenPaused = screenStatus.state === "paused";
+  const screenPaused = pausedByUser(screenStatus);
   return (
     <div role="toolbar" aria-label="Session controls" className="flex shrink-0 flex-wrap gap-2">
       <Button id="session" size="sm" onClick={props.onToggleSession}>
@@ -27,13 +30,15 @@ export function SessionControls(props: {
         size="sm"
         variant="outline"
         aria-pressed={screenPaused}
-        disabled={screenOff}
+        disabled={screenOff || takenOver}
         title={
           screenOff
             ? "Screen sharing is off"
-            : screenPaused
-              ? "Resume screen sharing"
-              : "Pause screen sharing"
+            : takenOver
+              ? "Press Resume control to share again"
+              : screenPaused
+                ? "Resume screen sharing"
+                : "Pause screen sharing"
         }
         onClick={props.onToggleScreenPause}
       >

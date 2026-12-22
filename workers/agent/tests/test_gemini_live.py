@@ -406,6 +406,13 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["ok"])
         self.assertIn("took control", result["notice"])
 
+    async def test_a_takeover_in_an_earlier_turn_is_not_told_in_the_next(self):
+        await self.session.start_turn(1, "click play")
+        await self.session.desktop_notice("takeover", {"source": "mouse"})
+        self.session._adopted_voice_seq = self.session._voice_turn_seq = 7
+        await self.session.start_turn(2, None)
+        self.assertIsNone(self.session._notice)
+
     async def test_resume_tells_the_model_to_read_the_screen_again(self):
         await self.session.desktop_notice("resume", {})  # no turn: nobody to tell
         self.assertEqual(queued(self.session), [])
