@@ -467,7 +467,7 @@ export async function windowsDesktopContext(signal: AbortSignal): Promise<Foregr
   return r;
 }
 export async function windowsDesktopFocus(
-  target: Foreground,
+  target: Pick<Foreground, "windowId" | "processId" | "processName"> & Partial<Foreground>,
   signal: AbortSignal,
 ): Promise<boolean> {
   const r = (await host({ kind: "focus", target }, signal)) as { ok?: boolean } | null;

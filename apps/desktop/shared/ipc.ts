@@ -81,7 +81,8 @@ export interface SessionChoiceStatus {
 }
 
 export type SetSessionResult =
-  { ok: true; status: SessionChoiceStatus } | { ok: false; reason: string };
+  | { ok: true; status: SessionChoiceStatus }
+  | { ok: false; reason: string };
 
 /** Session state, as main sees it (docs/m1/architecture.md). */
 export type BridgeState = "idle" | "starting" | "listening" | "working" | "error";
@@ -97,10 +98,20 @@ export interface ScreenStatus {
 }
 
 export type MediaNoticeEvent =
-  "audio_dropped" | "frame_dropped" | "discontinuity" | "reconnecting" | "reconnected";
+  | "audio_dropped"
+  | "frame_dropped"
+  | "discontinuity"
+  | "reconnecting"
+  | "reconnected";
 
 export type MediaNoticeReason =
-  "backpressure" | "mute" | "pause" | "reconnect" | "go_away" | "stream_error" | "timeout";
+  | "backpressure"
+  | "mute"
+  | "pause"
+  | "reconnect"
+  | "go_away"
+  | "stream_error"
+  | "timeout";
 
 /** Fixed-enum diagnostic notice about media drops, discontinuities, or reconnects. */
 export interface MediaNotice {
@@ -182,6 +193,32 @@ export interface BridgeError {
 export interface MemoryStatus {
   enabled: boolean;
   count: number;
+}
+
+/** One labelled part of what an action will send or do. */
+export interface ReviewField {
+  label: string;
+  value: string;
+}
+
+/** An action that waits for the user's answer (#39). Text is shown whole, never cut. */
+export interface ReviewView {
+  /** Single use. An answer must carry it and the digest of what was shown. */
+  id: string;
+  digest: string;
+  kind: string;
+  destination: string;
+  summary: string;
+  content: ReviewField[];
+  /** Why it is reviewed: send, publish, delete, purchase and so on. */
+  risk: string;
+  warning?: string;
+  /** Time left when this was sent. When it runs out, nothing is done. */
+  closesInMs: number;
+  /** Main ignores Approve before this, so a stray click cannot approve. */
+  approveInMs: number;
+  /** The user is reading, so the short countdown no longer runs. */
+  held: boolean;
 }
 
 export type Unsubscribe = () => void;

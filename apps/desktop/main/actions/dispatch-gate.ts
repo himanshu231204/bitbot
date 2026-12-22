@@ -63,6 +63,8 @@ export type GateReason =
   | "account_changed"
   | "bulk_delete"
   | "review_unavailable"
+  | "review_expired"
+  | "review_closed"
   | "declined";
 
 export interface WindowIdentity {
@@ -146,6 +148,10 @@ export const REASON_DETAIL: Record<GateReason, string> = {
     "That would delete many things at once. BitBot never does that; the user can do it themselves.",
   review_unavailable:
     "That could send, publish, delete, buy, overwrite or run something, and BitBot cannot ask the user to review it here, so nothing was done. Ask the user to do this step.",
+  review_expired:
+    "The user did not answer the review in time, so nothing was done. Ask whether they still want it before you try again.",
+  review_closed:
+    "The review closed before the user answered, so nothing was done. Check where the task stands before you try again.",
   declined: "The user did not approve this, so nothing was done. Do not ask again unless they do.",
 };
 
@@ -153,6 +159,7 @@ export const REASON_DETAIL: Record<GateReason, string> = {
 export function outcomeOf(reason: GateReason): "cancelled" | "paused" | "declined" | "blocked" {
   if (reason === "stopped" || reason === "not_active_task") return "cancelled";
   if (reason === "paused" || reason === "declined") return reason;
+  if (reason === "review_expired") return "declined";
   return "blocked";
 }
 
@@ -245,7 +252,15 @@ const STRONG: [RiskClass, RegExp][] = [
     "run_command",
     words(
       ...["run as administrator", "run as admin", "run command*", "run script*"],
-      ...["रन करें", "रन करो", "कमांड चला*", "इंस्टॉल*", "run kar*", "command chala*", "install kar*"],
+      ...[
+        "रन करें",
+        "रन करो",
+        "कमांड चला*",
+        "इंस्टॉल*",
+        "run kar*",
+        "command chala*",
+        "install kar*",
+      ],
     ),
   ],
   [

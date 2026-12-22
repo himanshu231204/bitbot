@@ -350,14 +350,15 @@ function gatedTools(options = {}) {
       return { ok: true, detail: "5 bytes, 1 lines" };
     },
   };
-  const tools = new ScreenTools({ canActions: () => true, launcher, editor, gate });
+  const review = options.review && ((request) => options.review(request, h));
+  const tools = new ScreenTools({ canActions: () => true, launcher, editor, gate, review });
   const current = () => !stop.signal.aborted;
   return {
     ...h,
     logged,
     written,
     launcher,
-    open: () => tools.openApp(name, current, stop.signal, "t-1"),
+    open: () => tools.openApp(name, current, stop.signal, "t-1", "c-9"),
     edit: () => tools.editFile("notes/plan.txt", "private words", current, stop.signal, "t-1"),
   };
 }
@@ -397,6 +398,55 @@ test("a shell is not opened, because nothing can review it", async () => {
   assert.equal(h.launcher.calls.launch, 0);
   assert.equal(h.logged[0].reason, "review_unavailable");
 });
+
+test("a shell opens only after the user approves exactly that program", async () => {
+  const asked = [];
+  const yes = gatedTools({
+    app: "Windows PowerShell",
+    review: (request) => (asked.push(request), "approved"),
+  });
+  assert.equal((await yes.open()).ok, true);
+  assert.equal(yes.launcher.calls.launch, 1);
+  assert.deepEqual(asked, [
+    {
+      taskId: "t-1",
+      callId: "c-9",
+      kind: "open_app",
+      destination: "Windows PowerShell",
+      summary: "Open Windows PowerShell",
+      content: [
+        { label: "App", value: "Windows PowerShell" },
+        { label: "Program", value: "C:\\x.exe" },
+      ],
+      risk: "run_command",
+    },
+  ]);
+  for (const [answer, outcome, reason] of [
+    ["declined", "declined", "declined"],
+    ["expired", "declined", "review_expired"],
+    ["invalidated", "blocked", "review_closed"],
+  ]) {
+    const no = gatedTools({ app: "Windows PowerShell", review: () => answer });
+    assert.equal((await no.open()).outcome, outcome);
+    assert.equal(no.launcher.calls.launch, 0);
+    assert.equal(no.logged[0].reason, reason);
+  }
+  const plain = gatedTools({ review: () => assert.fail("a plain app is not asked about") });
+  assert.equal((await plain.open()).ok, true);
+});
+
+for (const [what, interrupt, outcome] of [
+  ["Stop", ({ stop }) => stop.abort(), "cancelled"],
+  ["a takeover", ({ gate }) => gate.pause(), "paused"],
+])
+  test(`${what} while the shell's review is open: an approval that raced it opens nothing`, async () => {
+    const h = gatedTools({
+      app: "Windows PowerShell",
+      review: (_request, inner) => (interrupt(inner), "approved"),
+    });
+    assert.equal((await h.open()).outcome, outcome);
+    assert.equal(h.launcher.calls.launch, 0);
+  });
 
 test("declining the edit is told to the model as declined", async () => {
   const h = gatedTools({ onConfirm: () => false });

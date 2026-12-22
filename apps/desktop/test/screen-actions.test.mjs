@@ -1042,20 +1042,21 @@ function gated(options = {}) {
     await options.onRead?.();
     return screen.value;
   });
+  const driver = {
+    click: async (target) => {
+      dispatched.push(["click", target.element.name]);
+      screen.value = window([button("Turn off")]);
+      return { ok: true, method: "invoke" };
+    },
+    input: async (target, input) => {
+      dispatched.push(["input", input.kind, Object.keys(target).sort().join()]);
+      return { ok: true };
+    },
+  };
   const actions = new ScreenActions({
     reader,
     gate,
-    driver: {
-      click: async (target) => {
-        dispatched.push(["click", target.element.name]);
-        screen.value = window([button("Turn off")]);
-        return { ok: true, method: "invoke" };
-      },
-      input: async (target, input) => {
-        dispatched.push(["input", input.kind, Object.keys(target).sort().join()]);
-        return { ok: true };
-      },
-    },
+    driver,
     pointer: {
       show: async (target) => {
         dispatched.push(["point", target.element.name]);
@@ -1067,8 +1068,9 @@ function gated(options = {}) {
     canClick: () => true,
     verifyTimeoutMs: 200,
     verifyIntervalMs: 5,
+    ...options.actions,
   });
-  return { actions, screen, gate, dispatched, logged, clearedCount: () => cleared };
+  return { actions, driver, screen, gate, dispatched, logged, clearedCount: () => cleared };
 }
 const pointAt = (snapshotId) => ({
   call_id: "c-p",
@@ -1216,4 +1218,171 @@ test("content names such as a message subject are not logged, only the control's
   const read = await actions.read("t-1", signal());
   await actions.click("t-1", proposal(read.snapshot_id), signal());
   assert.equal(logged[0].element, "ListItem");
+});
+
+/** A window with one risky button, and a user whose answer is scripted. */
+function reviewed(answer, options = {}) {
+  const asked = [];
+  const order = [];
+  const clock = { now: 0 };
+  const h = gated({
+    onRead: () => order.push("read"),
+    actions: {
+      now: () => clock.now,
+      review: async (request, signal) => {
+        asked.push(request);
+        order.push("review");
+        return typeof answer === "function" ? answer({ h, request, signal, clock }) : answer;
+      },
+      refocus: async (target) => {
+        order.push("refocus");
+        return options.refocus?.(target) ?? true;
+      },
+    },
+  });
+  h.screen.value = window([button(options.name ?? "Send")], { processName: "mail" });
+  const click = async (stop = signal()) => {
+    const read = await h.actions.read("t-1", stop);
+    order.length = 0;
+    return h.actions.click("t-1", proposal(read.snapshot_id), stop);
+  };
+  return { ...h, asked, order, clock, click };
+}
+
+test("a risky button is clicked once the user approves it, on a fresh read of the same target", async () => {
+  // Reading the review takes longer than a screen read stays valid; that time is the user's.
+  const h = reviewed(({ clock }) => {
+    clock.now += 45_000;
+    return "approved";
+  });
+  const result = await h.click();
+  assert.equal(result.ok, true, result.detail);
+  assert.deepEqual(h.dispatched, [["click", "Send"]]);
+  assert.deepEqual(h.order.slice(0, 4), ["read", "review", "refocus", "read"]);
+  assert.equal(h.asked.length, 1);
+  const { target, ...shown } = h.asked[0];
+  assert.deepEqual(shown, {
+    taskId: "t-1",
+    callId: "c-1",
+    kind: "click_element",
+    destination: "mail",
+    summary: 'Click "Send" in mail',
+    content: [
+      { label: "App", value: "mail" },
+      { label: "Button", value: "Send" },
+    ],
+    risk: "send",
+  });
+  assert.match(target, /22/, "bound to the window and control");
+});
+
+for (const [answer, outcome, reason] of [
+  ["declined", "declined", "declined"],
+  ["expired", "declined", "review_expired"],
+  ["invalidated", "blocked", "review_closed"],
+])
+  test(`a review that ends ${answer} clicks nothing`, async () => {
+    const h = reviewed(answer);
+    const result = await h.click();
+    assert.equal(result.ok, false);
+    assert.equal(result.outcome, outcome);
+    assert.deepEqual(h.dispatched, []);
+    assert.equal(h.logged[0].reason, reason);
+  });
+
+for (const [what, change] of [
+  ["the button was renamed", () => window([button("Delete account")])],
+  ["another button took its place", () => window([{ ...button("Send"), runtimeId: "7.99" }])],
+  ["another window came forward", () => window([button("Send")], { windowId: "23" })],
+  ["the window moved", () => window([button("Send")], MOVED)],
+])
+  test(`approved, but ${what} meanwhile: nothing is clicked`, async () => {
+    const h = reviewed(({ h: inner }) => {
+      inner.screen.value = change();
+      return "approved";
+    });
+    const result = await h.click();
+    assert.equal(result.ok, false);
+    assert.deepEqual(h.dispatched, []);
+  });
+
+test("a risk that changed since the approval is asked again, not carried over", async () => {
+  const h = reviewed(
+    ({ h: inner }) => {
+      if (h.asked.length > 1) return "declined";
+      inner.screen.value = window([button("OK"), { ...button("Pay now"), runtimeId: "7.8" }]);
+      return "approved";
+    },
+    { name: "OK" },
+  );
+  h.screen.value = window([button("OK"), { ...button("Delete file?"), runtimeId: "7.8" }]);
+  const result = await h.click();
+  assert.deepEqual(
+    h.asked.map((r) => r.risk),
+    ["delete", "purchase"],
+  );
+  assert.equal(result.outcome, "declined");
+  assert.deepEqual(h.dispatched, []);
+});
+
+test("the window cannot be brought back after the approval: nothing is clicked", async () => {
+  const h = reviewed("approved", { refocus: () => false });
+  const result = await h.click();
+  assert.equal(result.ok, false);
+  assert.equal(h.logged[0].reason, "target_changed");
+  assert.deepEqual(h.dispatched, []);
+});
+
+test("Stop and takeover while a review is open: nothing is clicked", async () => {
+  for (const [end, outcome] of [
+    [({ stop }) => stop.abort(), "cancelled"],
+    [({ h }) => (h.gate.pause(), h.actions.cancel()), "paused"],
+  ]) {
+    const stop = new AbortController();
+    const h = reviewed(({ h: inner }) => {
+      end({ h: inner, stop });
+      return "approved"; // even an approval that raced it
+    });
+    const result = await h.click(stop.signal);
+    assert.equal(result.outcome, outcome);
+    assert.deepEqual(h.dispatched, []);
+  }
+});
+
+test("a bulk delete is refused without asking, and a harmless button is not asked about", async () => {
+  const bulk = reviewed("approved", { name: "Delete all" });
+  assert.equal((await bulk.click()).outcome, "blocked");
+  assert.deepEqual(bulk.asked, []);
+  const plain = reviewed("declined", { name: "Turn on" });
+  assert.equal((await plain.click()).ok, true);
+  assert.deepEqual(plain.asked, []);
+});
+
+test("a risky checkbox is set only after the same review", async () => {
+  for (const [answer, sets] of [
+    ["approved", 1],
+    ["declined", 0],
+  ]) {
+    let set = 0;
+    const h = reviewed(({ clock }) => {
+      clock.now += 45_000;
+      return answer;
+    });
+    const box = { ...button("Share with everyone"), type: "CheckBox", state: "unchecked" };
+    h.screen.value = window([box], { processName: "mail" });
+    h.driver.control = async () => {
+      set++;
+      h.screen.value = window([{ ...box, state: "checked" }]);
+      return { ok: true };
+    };
+    const read = await h.actions.read("t-1", signal());
+    const result = await h.actions.input(
+      "t-1",
+      { ...typing(read.snapshot_id), input: { kind: "control", ref: "e1", state: "checked" } },
+      signal(),
+    );
+    assert.equal(h.asked[0].summary, 'Set "Share with everyone" to checked in mail');
+    assert.equal(set, sets, result.detail);
+    assert.equal(result.ok, sets === 1);
+  }
 });

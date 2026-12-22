@@ -11,7 +11,14 @@
 import type { TimingLog } from "../timing-log";
 import type { AppLauncherLike } from "./app-launcher";
 import type { ActionEntry } from "./action-log";
-import { DispatchGate, refusalFor, type GateReason, type GateRequest } from "./dispatch-gate";
+import {
+  DispatchGate,
+  refusal,
+  refusalFor,
+  type GateReason,
+  type GateRequest,
+} from "./dispatch-gate";
+import { reviewReason, type RequestReview } from "./review";
 import type { FileEditor } from "./file-editor";
 import type { ClickOutcome } from "./screen-actions";
 
@@ -58,6 +65,8 @@ export class ScreenTools {
       editor?: FileEditor;
       /** The shared dispatch gate. Without it only this class's own state is checked. */
       gate?: DispatchGate;
+      /** Asks the user before a shell opens. Without it shells are refused. */
+      review?: RequestReview;
     },
   ) {
     this.gate = deps.gate ?? new DispatchGate();
@@ -103,9 +112,10 @@ export class ScreenTools {
     isCurrentTask: () => boolean = () => true,
     signal?: AbortSignal,
     taskId = "",
+    callId: string | null = null,
   ): Promise<ScreenToolResult> {
     const target: { app?: string; seen?: boolean } = {};
-    const result = await this.launch(appName, isCurrentTask, signal, taskId, target);
+    const result = await this.launch(appName, isCurrentTask, signal, taskId, callId, target);
     return this.logged(
       { taskId, kind: "open_app", app: target.app },
       result,
@@ -118,6 +128,7 @@ export class ScreenTools {
     isCurrentTask: () => boolean,
     signal: AbortSignal | undefined,
     taskId: string,
+    callId: string | null,
     target: { app?: string; seen?: boolean },
   ): Promise<ScreenToolResult> {
     // Checked on entry and again right before the launch: Stop, a new task or
@@ -145,14 +156,31 @@ export class ScreenTools {
       if (this.launchCount >= OPEN_APP_CAP) return { ok: false, detail: OPEN_CAP };
       if (!allowed()) return stopped;
       target.app = resolution.app.name;
-      const verdict = this.check(
-        { kind: "open_app", taskId, labels: [resolution.app.name] },
-        isCurrentTask,
-        signal,
-      );
+      const { name, targetPath } = resolution.app;
+      const app = { name, targetPath };
+      const request = { kind: "open_app", taskId, labels: [name] } as const;
+      let verdict = this.check(request, isCurrentTask, signal);
+      if (verdict.decision === "review" && this.deps.review) {
+        const { risk } = verdict;
+        const answer = await this.deps.review(
+          {
+            ...{ taskId, callId, kind: "open_app", destination: name, summary: `Open ${name}` },
+            content: [
+              { label: "App", value: name },
+              { label: "Program", value: targetPath },
+            ],
+            risk,
+          },
+          signal ?? new AbortController().signal,
+        );
+        // Whatever the answer, Stop, a takeover or a revoked grant comes first.
+        verdict = this.check({ ...request, approvedRisk: risk }, isCurrentTask, signal);
+        if (verdict.decision === "allow" && answer !== "approved")
+          return refusal(reviewReason(answer));
+      }
       if (verdict.decision !== "allow") return refusalFor(verdict);
       const session = this.launchSession;
-      const { launched, verified } = await launcher.launch(resolution.app);
+      const { launched, verified } = await launcher.launch(app);
       if (!launched) return { ok: false, detail: OPEN_NOT_STARTED, outcome: "failed" };
       target.seen = verified;
       if (session === this.launchSession) this.launchCount++;
