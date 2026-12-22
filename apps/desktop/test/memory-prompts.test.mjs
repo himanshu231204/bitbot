@@ -22,6 +22,10 @@ test("the Gemini session's prompt says note text goes to Google; the local one d
   assert.doesNotMatch(memoryEnablePrompt(false).detail, /Google/);
 });
 
+test("the local prompt does not promise what a later Gemini session would break", () => {
+  assert.match(memoryEnablePrompt(false).detail, /until you start a Gemini session/);
+});
+
 test("forgetting names how many memories go and cannot be undone", () => {
   assert.match(memoryForgetPrompt(1).detail, /1 saved memory /);
   assert.match(memoryForgetPrompt(12).detail, /12 saved memories /);

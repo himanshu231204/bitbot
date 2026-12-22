@@ -5,7 +5,7 @@
 // Needs Python with the worker's test requirements. Set
 // BITBOT_SMOKE_WORKER=0 to skip the worker round trip.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,6 +91,15 @@ if (shown.background !== "rgb(0, 0, 0)")
 for (const v of shown.cspViolations ?? []) problems.push(`CSP violation: ${v}`);
 const worker = shown.worker;
 if (packaged && !worker) problems.push("packaged worker did not run");
+if (packaged) {
+  // The installed app must load its native modules and hold every script in the source.
+  const natives = shown.natives ?? { problems: ["native parts were not checked"], scripts: [] };
+  problems.push(...natives.problems);
+  for (const script of readdirSync(join(app, "main", "actions"))) {
+    if (script.endsWith(".ps1") && !natives.scripts.includes(script))
+      problems.push(`${script} is not in the package`);
+  }
+}
 if (worker) {
   if (worker.errors.length) problems.push(`worker errors: ${worker.errors.join(", ")}`);
   if (!worker.sent) problems.push("the request was not accepted");

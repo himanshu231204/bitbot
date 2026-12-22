@@ -45,7 +45,7 @@ export interface TimingMeta {
   };
   network: string;
   provider: {
-    session: "fake" | "gemini_live";
+    session: "fake" | "gemini_live" | "ollama";
     model?: string;
   };
 }
@@ -64,7 +64,9 @@ export interface TimingRecordInput {
 
 const VALID_DOMAINS: ReadonlySet<string> = new Set(["desktop", "worker"]);
 const VALID_MEDIA: ReadonlySet<string> = new Set(["audio", "frame", "text"]);
-const VALID_SESSIONS: ReadonlySet<string> = new Set(["fake", "gemini_live"]);
+const VALID_SESSIONS: ReadonlySet<string> = new Set(["fake", "gemini_live", "ollama"]);
+/** Task and frame IDs are short tokens (t-1, a UUID). Anything else could be text. */
+const ID = /^[A-Za-z0-9._:-]{1,64}$/;
 const VALID_STAGES: ReadonlySet<string> = new Set<TimingStage>([
   "frame_capture",
   "frame_sent",
@@ -116,11 +118,11 @@ function sanitizeMeta(meta: TimingMeta): TimingMeta & { started_at_iso: string }
     typeof meta?.network === "string" && meta.network.length > 0 ? meta.network : "unknown";
 
   const rawProvider = meta?.provider;
-  const session: "fake" | "gemini_live" =
+  const session =
     typeof rawProvider?.session === "string" && VALID_SESSIONS.has(rawProvider.session)
-      ? (rawProvider.session as "fake" | "gemini_live")
+      ? rawProvider.session
       : "fake";
-  const provider: TimingMeta["provider"] = { session };
+  const provider = { session } as TimingMeta["provider"];
   if (typeof rawProvider?.model === "string" && rawProvider.model.length > 0) {
     provider.model = rawProvider.model;
   }
@@ -148,10 +150,10 @@ function sanitizeEvent(event: TimingRecordInput): Record<string, unknown> | null
     stage: event.stage,
   };
 
-  if (event.taskId === null || (typeof event.taskId === "string" && event.taskId.length > 0)) {
+  if (event.taskId === null || (typeof event.taskId === "string" && ID.test(event.taskId))) {
     entry.task_id = event.taskId;
   }
-  if (event.frameId === null || (typeof event.frameId === "string" && event.frameId.length > 0)) {
+  if (event.frameId === null || (typeof event.frameId === "string" && ID.test(event.frameId))) {
     entry.frame_id = event.frameId;
   }
   if (typeof event.media === "string" && VALID_MEDIA.has(event.media)) {
@@ -174,8 +176,12 @@ export class TimingLog {
   private fd: number | null = null;
   private readonly isEnabled: boolean;
   private closed = false;
+  private provider = "";
 
-  constructor(path: string | undefined, meta: TimingMeta) {
+  constructor(
+    path: string | undefined,
+    private readonly meta: TimingMeta,
+  ) {
     const trimmed = typeof path === "string" ? path.trim() : "";
     if (!trimmed) {
       this.isEnabled = false;
@@ -186,7 +192,21 @@ export class TimingLog {
     mkdirSync(dirname(resolved), { recursive: true });
     this.fd = openSync(resolved, "a");
     this.isEnabled = true;
-    this.writeLine({ kind: "meta", ...sanitizeMeta(meta) });
+    this.writeMeta(meta);
+  }
+
+  /** The session being run changed: later events belong to a new meta line. */
+  setProvider(provider: TimingMeta["provider"]): void {
+    if (!this.isEnabled || this.closed) return;
+    this.writeMeta({ ...this.meta, provider });
+  }
+
+  private writeMeta(meta: TimingMeta): void {
+    const clean = sanitizeMeta(meta);
+    const provider = JSON.stringify(clean.provider);
+    if (provider === this.provider) return;
+    this.provider = provider;
+    this.writeLine({ kind: "meta", ...clean });
   }
 
   get enabled(): boolean {

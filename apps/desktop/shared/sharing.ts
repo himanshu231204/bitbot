@@ -4,6 +4,7 @@ import type { MicDestination, MicStatus, ScreenStatus } from "./ipc";
 
 const NAME: Record<MicDestination, string> = {
   gemini: "Gemini",
+  ollama: "Ollama on this computer",
   local: "the local test worker",
 };
 
