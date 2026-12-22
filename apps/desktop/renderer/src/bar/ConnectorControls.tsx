@@ -55,6 +55,7 @@ export function ConnectorControls() {
     setProblem("");
     window.bitbot
       .disconnectConnector(id)
+      .then((result) => setProblem(result.ok ? "" : result.reason))
       .catch(() => setProblem("That could not be disconnected."));
   };
   const submit = (event: FormEvent) => {
@@ -68,6 +69,10 @@ export function ConnectorControls() {
 
   return (
     <section id="connectors" aria-label="Connectors" className="flex flex-col gap-2 text-sm">
+      <p className="text-muted-foreground">
+        Connected services are used only in a Gemini Live session. Every draft, message and post
+        waits for your approval.
+      </p>
       {rows.map((row) => {
         const on = row.state === "on" || row.state === "connecting";
         const verb = row.state === "on" ? "Disconnect" : on ? "Cancel" : "Connect";

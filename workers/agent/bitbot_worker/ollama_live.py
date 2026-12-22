@@ -26,7 +26,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import urlparse
 
-from .live import LiveEvent
+from .live import NOTICE_TEXT, LiveEvent
 
 # A placeholder until the 16 GB benchmark (#52) picks the model.
 DEFAULT_MODEL = "gemma3:4b"
@@ -170,6 +170,7 @@ class OllamaLiveSession:
         self._tasks: dict[int, asyncio.Task[None]] = {}
         self._pending: dict[str, asyncio.Future[tuple[bool, str, str | None]]] = {}
         self._calls = itertools.count(1)
+        self._notices: list[str] = []
 
     # --- HTTP ---------------------------------------------------------------
 
@@ -246,6 +247,7 @@ class OllamaLiveSession:
         return None
 
     async def start_turn(self, turn: int, text: str | None) -> None:
+        self._notices.clear()  # about an earlier turn
         task = asyncio.create_task(self._run_turn(turn, text))
         self._tasks[turn] = task
         task.add_done_callback(lambda _t, turn=turn: self._tasks.pop(turn, None))
@@ -257,7 +259,13 @@ class OllamaLiveSession:
         if fut is not None and not fut.done():
             fut.set_result((ok, detail, snapshot_id))
 
+    async def desktop_notice(self, kind: str, payload: dict[str, Any]) -> None:
+        # Held until the next model call, so it never lands between a tool call
+        # and its answer in the history.
+        self._notices.append(NOTICE_TEXT[kind])
+
     async def interrupt(self, turn: int) -> None:
+        self._notices.clear()
         task = self._tasks.pop(turn, None)
         if task:
             task.cancel()
@@ -302,6 +310,8 @@ class OllamaLiveSession:
 
     async def _chat_round(self, turn: int) -> bool:
         """One model call. Returns True when a read_screen answer was fed back."""
+        self._history.extend({"role": "system", "content": note} for note in self._notices)
+        self._notices.clear()
         body = {
             "model": self.model,
             "stream": True,

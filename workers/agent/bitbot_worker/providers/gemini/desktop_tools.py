@@ -49,6 +49,8 @@ class _DesktopToolsMixin:
             result: dict[str, Any] = {"ok": ok, "detail": detail}
             if snapshot_id is not None:
                 result["snapshot_id"] = snapshot_id
+            if self._notice is not None:
+                result["notice"], self._notice = self._notice, None
             future.set_result(result)
 
     def _reject_pending(self, detail: str) -> None:
@@ -317,6 +319,8 @@ class _DesktopToolsMixin:
         future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         pending = self._pending
         pending[call_id] = future
+        limit = TOOL_RESULT_TIMEOUT_S if timeout is None else timeout
+        self._deadlines[call_id] = asyncio.get_running_loop().time() + limit
         if turn_seq > 0:
             self._pending_turn_seq[call_id] = turn_seq
         await self._events.put(
@@ -330,12 +334,16 @@ class _DesktopToolsMixin:
                 turn_seq=turn_seq,
             )
         )
+        clock = asyncio.get_running_loop().time
+        deadlines = self._deadlines
         try:
-            return await asyncio.wait_for(
-                future, TOOL_RESULT_TIMEOUT_S if timeout is None else timeout
-            )
-        except TimeoutError:
+            # Read the deadline again after each wait: a review extends it.
+            while (left := deadlines[call_id] - clock()) > 0:
+                await asyncio.wait({future}, timeout=left)
+                if future.done():
+                    return future.result()
             return {"ok": False, "detail": "the desktop did not answer in time"}
         finally:
+            deadlines.pop(call_id, None)
             pending.pop(call_id, None)
             self._pending_turn_seq.pop(call_id, None)

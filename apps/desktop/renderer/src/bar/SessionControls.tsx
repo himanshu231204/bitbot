@@ -9,12 +9,14 @@ export function SessionControls(props: {
   inSession: boolean;
   speaking: boolean;
   screenStatus: ScreenStatus;
+  /** Sharing is off until the user gives control back, and only Resume control does that. */
+  takenOver: boolean;
   mic: MicStatus;
   onToggleSession: () => void;
   onToggleScreenPause: () => void;
   onToggleMute: () => void;
 }) {
-  const { state, inSession, speaking, screenStatus, mic } = props;
+  const { state, inSession, speaking, screenStatus, takenOver, mic } = props;
   const screenOff = screenStatus.state === "off";
   const screenPaused = pausedByUser(screenStatus);
   return (
@@ -28,13 +30,15 @@ export function SessionControls(props: {
         size="sm"
         variant="outline"
         aria-pressed={screenPaused}
-        disabled={screenOff}
+        disabled={screenOff || takenOver}
         title={
           screenOff
             ? "Screen sharing is off"
-            : screenPaused
-              ? "Resume screen sharing"
-              : "Pause screen sharing"
+            : takenOver
+              ? "Press Resume control to share again"
+              : screenPaused
+                ? "Resume screen sharing"
+                : "Pause screen sharing"
         }
         onClick={props.onToggleScreenPause}
       >

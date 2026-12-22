@@ -4,6 +4,7 @@ import type {
   ApiKeyStatus,
   BitBotApi,
   BridgeState,
+  ControlStatus,
   CostStatus,
   DiagramEvent,
   MemoryStatus,
@@ -15,6 +16,7 @@ import { pausedByUser } from "../../../shared/sharing";
 import { addTranscriptEvent, Transcript } from "../transcript";
 import { DiagramCanvas } from "../canvas/DiagramCanvas";
 import { Button } from "@/components/ui/button";
+import { ActionLogPanel } from "./ActionLogPanel";
 import { ApiKeyForm } from "./ApiKeyForm";
 import { AskForm } from "./AskForm";
 import { BarHeader } from "./BarHeader";
@@ -22,10 +24,13 @@ import { ConnectorControls } from "./ConnectorControls";
 import { formatCost, formatMediaNotice, STATUS } from "./format";
 import { useDoubleEscapeStop, useMicCapture, useMuteShortcut, useSpeechPlayback } from "./hooks";
 import { MemoryControls } from "./MemoryControls";
+import { PointerSpeedPicker } from "./PointerSpeedPicker";
 import { PrivacyControls } from "./PrivacyControls";
+import { ReviewCard } from "./ReviewCard";
 import { SessionControls } from "./SessionControls";
 import { SharePicker } from "./SharePicker";
 import { SessionPicker } from "./SessionPicker";
+import { TakeoverNotice } from "./TakeoverNotice";
 
 declare global {
   interface Window {
@@ -55,6 +60,8 @@ export function Bar() {
   const [memory, setMemory] = useState<MemoryStatus>({ enabled: false, count: 0 });
   // True while queued speech is still playing, which can outlast the task.
   const [speaking, setSpeaking] = useState(false);
+  // An action that waits for the user's answer, and whether the user took over.
+  const [control, setControl] = useState<ControlStatus>({ review: null, takenOver: false });
   // Read by the audio callback, so Mute takes effect before React re-renders.
   const muted = useRef(false);
   // The key is typed into this field and sent to main; it is never read back.
@@ -64,7 +71,8 @@ export function Bar() {
   const [keyText, setKeyText] = useState("");
   const [keyProblem, setKeyProblem] = useState("");
   const showKeyForm = keyStatus.required && (!keyStatus.configured || editingKey);
-  const isExpanded = expanded || showKeyForm;
+  // A review needs room to read, whatever size the bar was.
+  const isExpanded = expanded || showKeyForm || control.review !== null;
   useEffect(() => {
     void window.bitbot
       .setBarView(isExpanded ? "expanded" : "compact")
@@ -81,6 +89,7 @@ export function Bar() {
   useEffect(() => {
     let sharingUpdated = false;
     let micUpdated = false;
+    let controlUpdated = false;
     window.bitbot
       .appInfo()
       .then((info) =>
@@ -107,6 +116,10 @@ export function Bar() {
       }),
       window.bitbot.onMediaNotice((event) => setNotice(formatMediaNotice(event))),
       window.bitbot.onCost(setCost),
+      window.bitbot.onControl((value) => {
+        controlUpdated = true;
+        setControl(value);
+      }),
       window.bitbot.onTranscript((e) => {
         setTranscriptEvents((current) => addTranscriptEvent(current, e));
         if (e.role === "model" && e.final) setLastLine(e.text);
@@ -137,6 +150,12 @@ export function Bar() {
       .then((value) => setCost((current) => current ?? value))
       .catch(() => {});
     void refreshKeyStatus();
+    window.bitbot
+      .controlStatus()
+      .then((value) => {
+        if (!controlUpdated) setControl(value);
+      })
+      .catch(() => {});
     // After a page reload the worker may still be running; ask main where it stands.
     window.bitbot
       .sessionState()
@@ -159,6 +178,7 @@ export function Bar() {
     return () => {
       sharingUpdated = true;
       micUpdated = true;
+      controlUpdated = true;
       offs.forEach((off) => off());
     };
   }, []);
@@ -214,7 +234,14 @@ export function Bar() {
   };
 
   const sessionStatus = speaking && state === "listening" ? "Speaking" : STATUS[state];
-  const status = bridgeOk ? sessionStatus : "Bridge unavailable";
+  // One state at a time, the one that needs the user first.
+  const status = !bridgeOk
+    ? "Bridge unavailable"
+    : control.review
+      ? "Needs your approval"
+      : control.takenOver
+        ? "Paused, you have control"
+        : sessionStatus;
 
   const toggleSession = () => {
     const ending = inSession;
@@ -283,7 +310,7 @@ export function Bar() {
         <BarHeader
           status={status}
           isExpanded={isExpanded}
-          showKeyForm={showKeyForm}
+          showKeyForm={showKeyForm || control.review !== null}
           expandButton={expandButton}
           onToggleExpanded={() => {
             setExpanded(!isExpanded);
@@ -297,12 +324,16 @@ export function Bar() {
           inSession={inSession}
           speaking={speaking}
           screenStatus={screenStatus}
+          takenOver={control.takenOver}
           mic={mic}
           onToggleSession={toggleSession}
           onToggleScreenPause={toggleScreenPause}
           onToggleMute={toggleMute}
         />
       </div>
+
+      {control.takenOver && <TakeoverNotice />}
+      {control.review && <ReviewCard key={control.review.id} review={control.review} />}
 
       <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
         {lastLine}
@@ -342,6 +373,8 @@ export function Bar() {
         <ConnectorControls />
         <SharePicker key={sessionChanges} inSession={inSession} />
         <PrivacyControls />
+        <PointerSpeedPicker />
+        <ActionLogPanel />
 
         <footer
           id="about"

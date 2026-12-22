@@ -62,6 +62,15 @@ type BitBot = {
   connectConnector: ReturnType<typeof vi.fn>;
   disconnectConnector: ReturnType<typeof vi.fn>;
   onConnectors: ReturnType<typeof vi.fn>;
+  controlStatus: ReturnType<typeof vi.fn>;
+  onControl: ReturnType<typeof vi.fn>;
+  answerReview: ReturnType<typeof vi.fn>;
+  holdReview: ReturnType<typeof vi.fn>;
+  resumeControl: ReturnType<typeof vi.fn>;
+  actionLog: ReturnType<typeof vi.fn>;
+  clearActionLog: ReturnType<typeof vi.fn>;
+  pointerSpeed: ReturnType<typeof vi.fn>;
+  setPointerSpeed: ReturnType<typeof vi.fn>;
 };
 
 let bitbot: BitBot;
@@ -74,9 +83,22 @@ let onTranscriptCb: ((e: any) => void) | null;
 let onSpeechAudioCb: ((e: any) => void) | null;
 let onDiagramCb: ((e: any) => void) | null;
 let onErrorCb: ((e: any) => void) | null;
+let onControlCb: ((e: any) => void) | null;
 
 function makeBitbot(): BitBot {
   return {
+    controlStatus: vi.fn().mockResolvedValue({ review: null, takenOver: false }),
+    onControl: vi.fn((cb) => {
+      onControlCb = cb;
+      return vi.fn();
+    }),
+    answerReview: vi.fn().mockResolvedValue(true),
+    holdReview: vi.fn().mockResolvedValue(true),
+    resumeControl: vi.fn().mockResolvedValue(true),
+    actionLog: vi.fn().mockResolvedValue([]),
+    clearActionLog: vi.fn().mockResolvedValue(true),
+    pointerSpeed: vi.fn().mockResolvedValue("fast"),
+    setPointerSpeed: vi.fn().mockResolvedValue(true),
     setBarView: vi.fn().mockResolvedValue(undefined),
     appInfo: vi.fn().mockResolvedValue({ version: "0.2.0", electron: "30", platform: "win32" }),
     sessionState: vi.fn().mockResolvedValue("idle"),
@@ -925,4 +947,125 @@ test("choosing a session that can share the screen shows the window picker", asy
     });
   });
   expect(document.getElementById("share-target")).not.toBeNull();
+});
+
+// --- Review, takeover, action log and pointer speed (#39, #38, #99, #37) ---
+
+const review = {
+  id: "r-1",
+  digest: "d-1",
+  kind: "click_element",
+  destination: "mail",
+  summary: 'Click "Send" in mail',
+  content: [
+    { label: "App", value: "mail" },
+    { label: "Dialog", value: "Send this?\nनमस्ते Asha" },
+  ],
+  risk: "send",
+  closesInMs: 3000,
+  approveInMs: 500,
+  held: false,
+};
+
+test("a review expands the bar, shows everything, and approves only with its own ID and digest", async () => {
+  vi.useFakeTimers();
+  try {
+    render(<Bar />);
+    act(() => onStateCb!("working"));
+    act(() => onControlCb!({ review, takenOver: false }));
+    expect(bitbot.setBarView).toHaveBeenLastCalledWith("expanded");
+    expect(document.getElementById("status")!.textContent).toBe("Needs your approval");
+    const card = document.getElementById("review")!;
+    expect(card.textContent).toContain("This sends something.");
+    expect(card.textContent).toContain("नमस्ते Asha");
+    const approve = screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    expect(document.activeElement).not.toBe(approve);
+    act(() => vi.advanceTimersByTime(500));
+    expect(approve.disabled).toBe(false);
+    fireEvent.click(approve);
+    expect(bitbot.answerReview).toHaveBeenCalledWith("r-1", "d-1", true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a new review starts with Approve off again, and one that closes is gone", () => {
+  vi.useFakeTimers();
+  try {
+    render(<Bar />);
+    act(() => onControlCb!({ review, takenOver: false }));
+    act(() => vi.advanceTimersByTime(600));
+    act(() => onControlCb!({ review: { ...review, id: "r-2" }, takenOver: false }));
+    const approve = screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    act(() => onControlCb!({ review: null, takenOver: false }));
+    expect(document.getElementById("review")).toBeNull();
+    expect(bitbot.answerReview).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("Cancel and Keep reading reach main; running out of time sends nothing", () => {
+  vi.useFakeTimers();
+  try {
+    render(<Bar />);
+    act(() => onControlCb!({ review, takenOver: false }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep reading" }));
+    expect(bitbot.holdReview).toHaveBeenCalledWith("r-1");
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(bitbot.answerReview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(bitbot.answerReview).toHaveBeenCalledWith("r-1", "d-1", false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("after a takeover only Resume control is offered, not Resume sharing", async () => {
+  render(<Bar />);
+  act(() => {
+    onStateCb!("working");
+    onScreenStatusCb!({ state: "paused", to: "local" });
+    onControlCb!({ review: null, takenOver: true });
+  });
+  expect(document.getElementById("status")!.textContent).toBe("Paused, you have control");
+  expect((document.getElementById("share") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Resume control" }));
+  expect(bitbot.resumeControl).toHaveBeenCalledTimes(1);
+});
+
+test("the action log opens on request, says how each action ended, and can be cleared", async () => {
+  bitbot.actionLog.mockResolvedValue([
+    {
+      at: "2026-01-02T03:04:05.000Z",
+      kind: "click_element",
+      app: "notepad",
+      element: "Save",
+      outcome: "verified",
+    },
+    { at: "2026-01-02T03:04:04.000Z", kind: "desktop_input", outcome: "paused", textLength: 5 },
+  ]);
+  render(<Bar />);
+  fireEvent.click(document.getElementById("bar-expand")!);
+  expect(bitbot.actionLog).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "What BitBot did" }));
+  const list = await screen.findByText('Click "Save" in notepad');
+  expect(list.parentElement!.textContent).toContain("Done");
+  expect(document.getElementById("action-log")!.textContent).toContain("5 characters");
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  await screen.findByText("The action log is empty.");
+  expect(document.getElementById("action-log")!.children).toHaveLength(0);
+});
+
+test("the saved pointer speed is shown, and a speed that could not be saved is not", async () => {
+  bitbot.setPointerSpeed.mockResolvedValue(false);
+  render(<Bar />);
+  const select = document.getElementById("pointer-speed") as HTMLSelectElement;
+  await act(async () => {});
+  expect(select.value).toBe("fast");
+  fireEvent.change(select, { target: { value: "deliberate" } });
+  await screen.findByText("The pointer speed could not be saved.");
+  expect(select.value).toBe("fast");
 });

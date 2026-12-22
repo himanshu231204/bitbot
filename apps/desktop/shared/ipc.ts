@@ -39,6 +39,14 @@ export const CHANNELS = {
   chooseWindow: "bitbot:choose-window",
   sessionChoice: "bitbot:session-choice",
   setSessionChoice: "bitbot:set-session-choice",
+  controlStatus: "bitbot:control-status",
+  answerReview: "bitbot:answer-review",
+  holdReview: "bitbot:hold-review",
+  resumeControl: "bitbot:resume-control",
+  actionLog: "bitbot:action-log",
+  clearActionLog: "bitbot:clear-action-log",
+  pointerSpeed: "bitbot:pointer-speed",
+  setPointerSpeed: "bitbot:set-pointer-speed",
 } as const;
 
 /** Main → renderer events. */
@@ -54,6 +62,7 @@ export const EVENTS = {
   mic: "bitbot:mic",
   speechAudio: "bitbot:speech-audio",
   connectors: "bitbot:connectors",
+  control: "bitbot:control",
 } as const;
 
 /** Longest typed request, in characters. Main and the bar both enforce it. */
@@ -238,6 +247,52 @@ export interface ConnectorStatus {
 }
 
 export type ConnectorResult = { ok: true } | { ok: false; reason: string };
+/** One labelled part of what an action will send or do. */
+export interface ReviewField {
+  label: string;
+  value: string;
+}
+
+/** An action that waits for the user's answer (#39). Text is shown whole, never cut. */
+export interface ReviewView {
+  /** Single use. An answer must carry it and the digest of what was shown. */
+  id: string;
+  digest: string;
+  kind: string;
+  destination: string;
+  summary: string;
+  content: ReviewField[];
+  /** Why it is reviewed: send, publish, delete, purchase and so on. */
+  risk: string;
+  warning?: string;
+  /** Time left when this was sent. When it runs out, nothing is done. */
+  closesInMs: number;
+  /** Main ignores Approve before this, so a stray click cannot approve. */
+  approveInMs: number;
+  /** The user is reading, so the short countdown no longer runs. */
+  held: boolean;
+}
+
+/** Who is acting: an open review, and whether the user took over (#38, #39). */
+export interface ControlStatus {
+  review: ReviewView | null;
+  /** The user has control. Nothing acts and no frame is sent until they press Resume. */
+  takenOver: boolean;
+}
+
+/** One line of the on-device action log (#99). Never typed text, content or full addresses. */
+export interface ActionLogEntry {
+  at: string;
+  kind: string;
+  operation?: string;
+  app?: string;
+  element?: string;
+  outcome: string;
+  textLength?: number;
+}
+
+export const POINTER_SPEEDS = ["deliberate", "balanced", "fast"] as const;
+export type PointerSpeedChoice = (typeof POINTER_SPEEDS)[number];
 
 export type Unsubscribe = () => void;
 
@@ -268,6 +323,19 @@ export interface BitBotApi {
   sessionChoice(): Promise<SessionChoiceStatus>;
   /** Applies to the next session. `ollamaModel` is checked by main. */
   setSessionChoice(kind: SessionKind, ollamaModel?: string): Promise<SetSessionResult>;
+  controlStatus(): Promise<ControlStatus>;
+  /** False if that review is closed, was changed, or appeared too recently to approve. */
+  answerReview(id: string, digest: string, approve: boolean): Promise<boolean>;
+  /** The user is still reading: stop the short countdown. */
+  holdReview(id: string): Promise<boolean>;
+  /** Give control back to BitBot after a takeover. */
+  resumeControl(): Promise<boolean>;
+  /** What BitBot did on this computer, newest first. */
+  actionLog(): Promise<ActionLogEntry[]>;
+  /** Resolves to false if the log could not be deleted. */
+  clearActionLog(): Promise<boolean>;
+  pointerSpeed(): Promise<PointerSpeedChoice>;
+  setPointerSpeed(speed: PointerSpeedChoice): Promise<boolean>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;
@@ -309,7 +377,8 @@ export interface BitBotApi {
     id: ConnectorStatus["id"],
     input?: Record<string, string>,
   ): Promise<ConnectorResult>;
-  /** Cancels pending work and deletes the saved credential. */
-  disconnectConnector(id: ConnectorStatus["id"]): Promise<void>;
+  /** Cancels pending work and deletes the saved credential. Says so if it could not be deleted. */
+  disconnectConnector(id: ConnectorStatus["id"]): Promise<ConnectorResult>;
   onConnectors(cb: (status: ConnectorStatus[]) => void): Unsubscribe;
+  onControl(cb: (status: ControlStatus) => void): Unsubscribe;
 }

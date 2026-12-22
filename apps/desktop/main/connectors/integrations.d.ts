@@ -37,7 +37,11 @@ declare module "@bitbot/integrations" {
   };
   export const BUFFER: ConnectorDefinition & { accountOf(reply: unknown): string | undefined };
 
+  /** The text without anything a reader could not see. For showing, never for sending. */
+  export function visibleText(value: string): string;
+
   export class HostError extends Error {
+    constructor(code: string, message?: string);
     code: string;
     retryAfterMs?: number;
   }

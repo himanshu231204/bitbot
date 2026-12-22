@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { UiaReader, readWindowsUia, uiaScriptPath } from "../dist/main/actions/ui-automation.js";
 
@@ -207,6 +207,7 @@ test("focused editor eligibility is public but focus identity is private and rev
     windowId: "22",
     processId: 123,
     runtimeId: "99.1",
+    windowBounds: snapshot.bounds,
   });
   for (const bad of [
     { focusedInput: { runtimeId: "99.2", eligible: true } },
@@ -238,4 +239,36 @@ test("semantic states are exposed only for supported control types; stale state 
   data = window([control("1.2", "Toggle", { type: "CheckBox", state: "checked" })]);
   assert.equal((await reader.resolveTarget(snapshot.id, "e1"))?.element.state, "checked");
   assert.equal(await reader.resolveTarget(snapshot.id, "e1", undefined, true), null);
+});
+
+test("a dialog's text reaches main's gate, and a damaged or cut one is never complete", async () => {
+  const read = async (dialog) => {
+    const reader = new UiaReader(async () => window([control("1.2", "Yes")], { dialog }));
+    const snapshot = await reader.capture();
+    const target = await reader.resolveTarget(snapshot.id, "e1");
+    assert.deepEqual(target.dialog, snapshot.dialog);
+    return snapshot.dialog;
+  };
+  const whole = { title: "Files", text: ["Delete 40 items?"], complete: true };
+  assert.deepEqual(await read(whole), whole);
+  assert.equal(await read(undefined), undefined);
+  assert.equal(await read(null), undefined);
+  for (const dialog of [
+    "text",
+    { ...whole, complete: "yes" },
+    { ...whole, text: "Saved." },
+    { ...whole, text: ["Saved.", 7] },
+    { ...whole, text: ["x".repeat(900)] },
+    { ...whole, text: Array(41).fill("Saved.") },
+  ]) {
+    const got = await read(dialog);
+    assert.equal(got.complete, false);
+    assert.ok(got.text.length <= 40 && got.text.every((part) => part.length <= 500));
+  }
+});
+
+test("the host reads dialog text only outside editors and controls", () => {
+  const host = readFileSync(new URL("../main/actions/uia-snapshot.ps1", import.meta.url), "utf8");
+  assert.match(host, /\$types -notcontains \$type$/m);
+  assert.match(host, /'Document'\) \{ \$dialogComplete = \$false; continue \}/);
 });

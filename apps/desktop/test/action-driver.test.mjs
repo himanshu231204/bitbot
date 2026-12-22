@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import {
   PowerShellActionDriver,
-  CLICK_MOVE,
+  CLICK_MOVES,
   clickHostArgs,
   clickScriptPath,
 } from "../dist/main/actions/action-driver.js";
@@ -46,7 +46,7 @@ test("the request goes on stdin as JSON, with the identity main resolved", async
     runtimeId: "42.7.1",
     name: "Turn on",
     type: "Button",
-    move: CLICK_MOVE,
+    move: CLICK_MOVES.balanced,
   });
 });
 
@@ -109,7 +109,7 @@ test("the host gets the abort signal so Stop can kill it", async () => {
 });
 
 test("the move speed matches the drawn cursor's balanced speed", () => {
-  assert.deepEqual(CLICK_MOVE, { minMs: 200, maxMs: 550, pxPerMs: 2 });
+  assert.deepEqual(CLICK_MOVES.balanced, { minMs: 200, maxMs: 550, pxPerMs: 2 });
 });
 
 test("the default host refuses to run off Windows", async () => {

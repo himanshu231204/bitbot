@@ -1264,6 +1264,59 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.code, "invalid_arguments")
 
 
+REVIEW = {
+    "call_id": "c-1",
+    "kind": "click_element",
+    "summary": 'Click "Send" in Mail',
+    "countdown_ms": 5000,
+}
+
+
+class DesktopControlMessageTests(unittest.IsolatedAsyncioTestCase):
+    """takeover, resume and review_required from Electron main (#35)."""
+
+    async def test_the_active_task_hears_every_control_message(self):
+        async with Harness() as h:
+            h.worker.active_task = "t-1"
+            await h.send(protocol.make("takeover", "t-1", {"source": "mouse"}))
+            await h.send(protocol.make("review_required", "t-1", REVIEW))
+            await h.send(protocol.make("resume", "t-1"))
+            h.worker.active_task = None
+            self.assertEqual(
+                h.session.notices,
+                [("takeover", {"source": "mouse"}), ("review_required", REVIEW), ("resume", {})],
+            )
+            self.assertEqual(h.of(None, "error"), [])
+
+    async def test_a_stopped_or_unknown_task_hears_nothing(self):
+        async with Harness() as h:
+            await h.send(request("t-1", "ignores stop"))
+            await h.send(protocol.make("cancel", "t-1", {"reason": "stop"}))
+            for task in ("t-1", "t-9"):
+                await h.send(protocol.make("takeover", task, {"source": "keyboard"}))
+                await h.send(protocol.make("review_required", task, REVIEW))
+                await h.send(protocol.make("resume", task))
+            self.assertEqual(h.session.notices, [])
+
+    async def test_a_write_still_waiting_after_its_turn_hears_its_review(self):
+        async with Harness() as h:
+            h.worker._completed_task = "t-1"
+            h.worker._open_writes["c-1"] = "t-1"
+            await h.send(protocol.make("review_required", "t-1", {**REVIEW, "kind": "edit_file"}))
+            await h.send(protocol.make("takeover", "t-1", {"source": "mouse"}))
+            self.assertEqual([k for k, _ in h.session.notices], ["review_required"])
+
+    async def test_a_session_without_the_hook_does_not_crash(self):
+        session = FakeLiveSession({"turns": []})
+        session.desktop_notice = None
+        async with Harness(session) as h:
+            h.worker.active_task = "t-1"
+            await h.send(protocol.make("takeover", "t-1", {"source": "mouse"}))
+            await h.send(protocol.make("resume", "t-1"))
+            h.worker.active_task = None
+            self.assertEqual(h.of(None, "error"), [])
+
+
 class RouteTimingTests(unittest.IsolatedAsyncioTestCase):
     """First audio and first tool call are timed for every route, once per task (#22)."""
 

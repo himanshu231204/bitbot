@@ -6,6 +6,18 @@ import { FrameLedger, virtualBounds, topologyKey, type FrameDisplay } from "../o
 import { unpackedScriptPath } from "./ui-automation";
 import { powershellArgs, powershellEnv, powershellExecutable } from "./powershell-host";
 import type { ScreenToolResult } from "./screen-tools";
+import { elementName } from "./action-log";
+import {
+  refusal,
+  refusalFor,
+  targetOf,
+  type DispatchGate,
+  type GateDecision,
+  type GateRequest,
+  type Label,
+  type RiskClass,
+} from "./dispatch-gate";
+import { controlType } from "./risk-rules";
 
 type Point = { x: number; y: number };
 type Bounds = Point & { width: number; height: number };
@@ -133,7 +145,31 @@ function same(a: Foreground, b: Foreground): boolean {
 const refused = (
   detail = "Desktop operation refused, stopped or unavailable. Do not retry automatically.",
 ): ScreenToolResult => ({ ok: false, detail });
+/** The controls under the action's points, from the host's proof. Untrusted names. */
+function hitsOf(proof: string): { type: string; name: string }[] {
+  try {
+    const hits: unknown = JSON.parse(proof);
+    return Array.isArray(hits)
+      ? hits
+          .filter((hit) => typeof hit?.type === "string" && typeof hit?.name === "string")
+          .map(({ type, name }) => ({ type: controlType(type), name }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+/** What the gate needs to know: names only where the action presses or drops on them. */
+function gateFacts(action: DesktopAction, proof: string): { labels?: Label[]; risk?: RiskClass } {
+  if (action.kind === "key" && action.key === "ctrl+s") return { risk: "overwrite" };
+  return ["click", "double_click", "drag"].includes(action.kind) ? { labels: hitsOf(proof) } : {};
+}
+/** Kept out of the answer's text; filled in for the action log as it becomes known. */
+interface LogTarget {
+  app?: string;
+  element?: string;
+}
 export class DesktopControl {
+  private readonly dispatchGate: DispatchGate;
   private readonly ledger = new FrameLedger();
   private observation: {
     id: string;
@@ -178,8 +214,12 @@ export class DesktopControl {
         stop: AbortSignal,
       ) => Promise<boolean>;
       now?: () => number;
+      /** The shared dispatch gate. */
+      gate: DispatchGate;
     },
-  ) {}
+  ) {
+    this.dispatchGate = deps.gate;
+  }
   get busy(): boolean {
     return this.working;
   }
@@ -202,6 +242,28 @@ export class DesktopControl {
     snapshotId: unknown,
     action: unknown,
     signal: AbortSignal,
+  ): Promise<ScreenToolResult> {
+    const target: LogTarget = {};
+    const result = await this.run(taskId, frameId, snapshotId, action, signal, target);
+    if (validDesktopAction(action) && action.kind !== "observe")
+      this.dispatchGate.record({
+        taskId,
+        kind: "desktop_action",
+        operation: action.kind,
+        ...target,
+        ...(action.kind === "type" ? { textLength: [...action.text].length } : {}),
+        outcome: result.outcome ?? (result.ok ? "not_verified" : "blocked"),
+        ...(result.reason ? { reason: result.reason } : {}),
+      });
+    return result;
+  }
+  private async run(
+    taskId: string,
+    frameId: unknown,
+    snapshotId: unknown,
+    action: unknown,
+    signal: AbortSignal,
+    logTarget: LogTarget,
   ): Promise<ScreenToolResult> {
     if (
       !this.deps.allowed() ||
@@ -264,14 +326,45 @@ export class DesktopControl {
         live() &&
         this.now() - observation.at <= maxAge &&
         observation.topology === topologyKey(this.deps.displays());
-      if (!fresh()) return refused();
       const target = observation.target;
+      logTarget.app = target.processName;
+      const request = (since: number, current: Foreground | null, proof?: string): GateRequest => ({
+        kind: "desktop_action",
+        taskId,
+        permitted: this.deps.allowed(),
+        observation: { ageMs: this.now() - since, maxAgeMs: maxAge },
+        window: { expected: target, current },
+        // The action and the exact controls under it: what the user is shown.
+        ...(proof === undefined
+          ? {}
+          : { targetId: JSON.stringify([action, proof]), ...gateFacts(action, proof) }),
+      });
+      const ask = (
+        since: number,
+        current: Foreground | null,
+        proof?: string,
+        approval?: Pick<GateRequest, "approvedRisk" | "approvedTarget">,
+      ): GateDecision =>
+        this.dispatchGate.check({ ...request(since, current, proof), ...approval }, scoped);
+      const early = ask(observation.at, target);
+      if (early.decision === "refuse") return refusalFor(early);
+      if (!fresh()) return refused();
       const points = pointsFor(action, observation.displays, target);
       if (!points || (action.kind === "type" && !target.textAllowed)) return refused();
       const current = await this.deps.context(scoped);
+      const unchanged = ask(observation.at, current);
+      if (unchanged.decision === "refuse") return refusalFor(unchanged);
       if (!fresh() || !current || !same(target, current)) return refused();
       const proof = await this.deps.check(target, action, points, scoped);
       if (!proof || !fresh()) return refused();
+      const hit = hitsOf(proof)[0];
+      if (hit) logTarget.element = elementName(hit.type, hit.name);
+      const proposed = ask(observation.at, current, proof);
+      if (proposed.decision === "refuse") return refusalFor(proposed);
+      const approval = {
+        approvedRisk: proposed.risk,
+        approvedTarget: targetOf(request(observation.at, current, proof)),
+      };
       const approved = await this.deps.confirm(target, action, points, scoped, proof);
       // The wait for the person does not use up the frame's budget: everything
       // after approval is checked afresh against the live window and target.
@@ -280,16 +373,29 @@ export class DesktopControl {
         live() &&
         this.now() - approvedAt <= maxAge &&
         observation.topology === topologyKey(this.deps.displays());
-      if (!approved || !settled()) return refused();
+      // Stop, a takeover or a newer task during the dialog is reported as that,
+      // whatever was answered. The dialog itself still has the foreground here.
+      const answered = ask(approvedAt, target, proof, approval);
+      if (answered.decision !== "allow") return refusalFor(answered);
+      if (!approved) return refusal("declined");
+      if (!settled()) return refused();
       // The approval dialog takes the foreground; hand it back to the same window.
-      if (!(await this.deps.restore(target, scoped)) || !settled()) return refused();
+      const restored = await this.deps.restore(target, scoped);
+      const back = ask(approvedAt, target, proof, approval);
+      if (back.decision !== "allow") return refusalFor(back);
+      if (!restored || !settled()) return refused();
       const after = await this.deps.context(scoped);
+      const returned = ask(approvedAt, after, proof, approval);
+      if (returned.decision !== "allow") return refusalFor(returned);
       if (!after || !same(target, after) || !settled()) return refused();
       const afterProof = await this.deps.check(target, action, points, scoped);
       if (afterProof !== proof || !settled()) return refused();
       const remaining = maxAge - (this.now() - approvedAt);
       if (remaining <= 0) return refused();
       const dispatchSignal = AbortSignal.any([scoped, AbortSignal.timeout(Math.ceil(remaining))]);
+      // The last word, in the same turn of the event loop as the dispatch.
+      const verdict = ask(approvedAt, after, afterProof, approval);
+      if (verdict.decision !== "allow") return refusalFor(verdict);
       const accepted = await this.deps.dispatch(
         target,
         action,
@@ -304,9 +410,12 @@ export class DesktopControl {
             detail:
               "Desktop operation dispatched; its effect is not independently verified. Look at a fresh screen frame before another action.",
           }
-        : refused(
-            "Desktop operation stopped, refused or timed out; it may already have taken effect. Look at a fresh screen frame. Do not retry automatically.",
-          );
+        : {
+            ...refused(
+              "Desktop operation stopped, refused or timed out; it may already have taken effect. Look at a fresh screen frame. Do not retry automatically.",
+            ),
+            outcome: scoped.aborted ? ("cancelled" as const) : ("failed" as const),
+          };
     } catch {
       return refused();
     } finally {
@@ -372,7 +481,7 @@ export async function windowsDesktopContext(signal: AbortSignal): Promise<Foregr
   return r;
 }
 export async function windowsDesktopFocus(
-  target: Foreground,
+  target: Pick<Foreground, "windowId" | "processId" | "processName"> & Partial<Foreground>,
   signal: AbortSignal,
 ): Promise<boolean> {
   const r = (await host({ kind: "focus", target }, signal)) as { ok?: boolean } | null;

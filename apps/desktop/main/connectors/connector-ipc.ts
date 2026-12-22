@@ -6,16 +6,34 @@
 
 import { CHANNELS, type ConnectorResult, type ConnectorStatus } from "../../shared/ipc";
 import type { ConfirmPrompt } from "../consent";
+import type { ConnectorHooks } from "../session/worker-bridge";
 import type { ConnectorService } from "./connector-service";
 
 const IDS = ["gmail", "buffer", "git"] as const;
 type Id = (typeof IDS)[number];
 const isId = (value: unknown): value is Id => IDS.includes(value as Id);
 
-/** `cloud`: a Gemini session is selected, so what is read leaves this computer. */
-export function connectorPrompt(id: Id, cloud: boolean): ConfirmPrompt {
+/**
+ * What the bridge may offer and call. Only a Gemini Live session uses
+ * connectors: the demo and offline sessions say that nothing leaves this computer.
+ */
+export function connectorHooks(
+  service: () => Pick<ConnectorService, "tools" | "call"> | null,
+  gemini: () => boolean,
+): ConnectorHooks {
+  return {
+    tools: () => (gemini() ? (service()?.tools() ?? []) : []),
+    call: async (proposal, signal) =>
+      (gemini() ? await service()?.call(proposal, signal) : undefined) ?? {
+        ok: false,
+        detail: "Connectors are not available in this session.",
+      },
+  };
+}
+
+export function connectorPrompt(id: Id): ConfirmPrompt {
   const goes = (what: string) =>
-    cloud ? `When BitBot uses it, ${what} it reads is sent to Google Gemini. ` : "";
+    `BitBot uses it only in a Gemini Live session, and ${what} it reads is sent to Google Gemini. `;
   if (id === "gmail")
     return {
       message: "Connect Gmail?",
@@ -59,7 +77,6 @@ export interface ConnectorIpcOptions<E> {
       "status" | "connectGmail" | "connectBuffer" | "disconnect" | "setGitFolder"
     >
   >;
-  cloud: boolean;
 }
 
 export function registerConnectorIpc<E>(options: ConnectorIpcOptions<E>): void {
@@ -73,8 +90,7 @@ export function registerConnectorIpc<E>(options: ConnectorIpcOptions<E>): void {
     async (event, id: unknown, input: unknown): Promise<ConnectorResult> => {
       if (!fromBar(event) || !isId(id)) return no("BitBot could not connect that.");
       const service = await options.service();
-      if (!(await options.confirm(connectorPrompt(id, options.cloud))))
-        return no("Nothing was connected.");
+      if (!(await options.confirm(connectorPrompt(id)))) return no("Nothing was connected.");
       if (id === "gmail") return service.connectGmail(input);
       if (id === "buffer") return service.connectBuffer(input);
       const folder = await options.pickFolder();
@@ -83,10 +99,14 @@ export function registerConnectorIpc<E>(options: ConnectorIpcOptions<E>): void {
       return { ok: true };
     },
   );
-  ipcMain.handle(CHANNELS.disconnectConnector, async (event, id: unknown): Promise<void> => {
-    if (!fromBar(event) || !isId(id)) return;
-    const service = await options.service();
-    if (id === "git") service.setGitFolder(null);
-    else await service.disconnect(id);
-  });
+  ipcMain.handle(
+    CHANNELS.disconnectConnector,
+    async (event, id: unknown): Promise<ConnectorResult> => {
+      if (!fromBar(event) || !isId(id)) return no("BitBot could not disconnect that.");
+      const service = await options.service();
+      if (id !== "git") return service.disconnect(id);
+      service.setGitFolder(null);
+      return { ok: true };
+    },
+  );
 }

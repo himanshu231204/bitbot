@@ -32,10 +32,12 @@ import { pathToFileURL } from "node:url";
 import {
   CHANNELS,
   EVENTS,
+  type ActionLogEntry,
   type ApiKeyStatus,
   type AppInfo,
   type BlockList,
   type BridgeState,
+  type ControlStatus,
   type CostStatus,
   type MediaNotice,
   type MemoryStatus,
@@ -71,12 +73,17 @@ import {
   type Consent,
 } from "./consent";
 import { askActions } from "./actions/actions-consent";
-import { registerConnectorIpc } from "./connectors/connector-ipc";
+import { connectorHooks, registerConnectorIpc } from "./connectors/connector-ipc";
+import { connectorReview } from "./connectors/connector-review";
 import { ConnectorService } from "./connectors/connector-service";
 import { ConnectorStore } from "./connectors/connector-store";
 import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./actions/app-launcher";
+import { ActionLog } from "./actions/action-log";
+import { ReviewDesk, type RequestReview } from "./actions/review";
+import { NOT_WATCHED, Takeover, watchedHooks, windowsTakeoverWatch } from "./actions/takeover";
+import { DispatchGate, refusalFor } from "./actions/dispatch-gate";
 import { FileEditor } from "./actions/file-editor";
-import { ScreenTools } from "./actions/screen-tools";
+import { ScreenTools, type ScreenToolResult } from "./actions/screen-tools";
 import { BrowserTools, launchBrowser } from "./actions/browser-tools";
 import { BlockListStore } from "./capture/block-list-store";
 import { captureDesktop, FRAME_SIZE } from "./capture/desktop-capture";
@@ -109,6 +116,7 @@ import {
   windowsDesktopDispatch,
 } from "./actions/desktop-control";
 import { PointerOverlay } from "./overlay/pointer-overlay";
+import { PointerSpeed } from "./overlay/pointer-speed";
 import { mapTarget } from "./overlay/pointer-geometry";
 import type { PointerDisplay } from "./overlay/pointer-types";
 import { StopKeys, windowsEscapeWatch } from "./actions/stop-keys";
@@ -135,6 +143,8 @@ import {
   SessionSettings,
 } from "./session/session-settings";
 import { workerCommand, workerEnv } from "./session/worker-config";
+import { FastPath } from "./voice/fast-path";
+import { VoiceControl } from "./voice/voice-control";
 import {
   allowsPermission,
   CONTENT_SECURITY_POLICY,
@@ -489,6 +499,12 @@ let pointerOverlay: PointerOverlay | null = null;
 let pointerGeneration = 0;
 let pointerLayout = "";
 
+let savedPointerSpeed: PointerSpeed | null = null;
+const pointerSpeed = () =>
+  (savedPointerSpeed ??= new PointerSpeed(
+    path.join(app.getPath("userData"), "pointer-speed.json"),
+  ));
+
 function desktopPointer(): PointerTarget {
   const layoutKey = (ds: readonly PointerDisplay[]) =>
     ds
@@ -534,7 +550,7 @@ function desktopPointer(): PointerTarget {
           generation: pointerGeneration,
           placement,
           label,
-          speed: "balanced",
+          speed: pointerSpeed().value,
         },
         signal,
       );
@@ -586,6 +602,13 @@ const DESKTOP_ACTIONS = process.env.BITBOT_DESKTOP_ACTIONS === "1" && process.pl
  * The demo and offline sessions ask nothing otherwise, so they have no grant.
  */
 const asksForActions = (kind: SessionKind) => kind === "gemini_live" || DESKTOP_ACTIONS;
+
+/**
+ * Opening an app straight from the user's words, before the model answers
+ * (#96), is off by default. It uses the same open_app path, so it opens nothing
+ * without the actions grant above.
+ */
+const FAST_PATH = process.env.BITBOT_FAST_PATH === "1";
 
 // Fixed, trusted targets. Without an absolute SystemRoot none of the Windows
 // ones is listed, so a relative path can never resolve against cwd.
@@ -655,6 +678,8 @@ async function confirmEditFile(
 }
 
 let desktopDrawing: DesktopDrawing | null = null;
+/** The bridge hands over a drawing at once, so only the active task and a pause can refuse it. */
+const NOT_STOPPED = new AbortController().signal;
 
 function getDesktopDrawing(): DesktopDrawing {
   if (desktopDrawing) return desktopDrawing;
@@ -721,10 +746,16 @@ function createTimingLog(): TimingLog {
 
 interface BridgeHandle {
   bridge: WorkerBridge;
+  /** The user took over: end work in flight and forget every screen read. */
+  cancelActions: () => void;
+  /** For the dispatch gate: whether this task may act now. */
+  mayAct: (taskId: string, kind: string) => boolean;
   share: ScreenShare;
   setScreenPaused(paused: boolean): void;
   clearAudioQueue(): void;
   sendMediaState(): void;
+  /** Remove the drawing and the pointer: what they were drawn over has changed. */
+  clearOverlays(): void;
   cost: CostMeter;
   playbackPending(): boolean;
   acknowledgePlaybackFlush(): void;
@@ -748,6 +779,10 @@ function createBridge(
   screenTools: ScreenToolsHandler,
   closeBrowser: () => void,
   connectors: () => ConnectorService | null,
+  gate: DispatchGate,
+  resolveApp: (app: string) => Promise<string | null>,
+  takeover: Takeover,
+  review: RequestReview,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -769,14 +804,41 @@ function createBridge(
     log: (line) => console.error(`[bitbot] ${line}`),
   });
 
+  // Barge-in and spoken Stop are decided here, not by the model or the network (#97).
+  const voice = new VoiceControl({
+    silence: () => bridge.silenceSpeech(),
+    stop: () => bridge.stopTask(),
+    spoken: (speech) => fastPath?.spoken(speech),
+    record: (event) => timingLog.record(event),
+  });
+  const fastPath = FAST_PATH
+    ? new FastPath({
+        openApp: ({ app: name, ...request }) =>
+          screenTools({ ...request, type: "open_app", payload: { app: name } }),
+        currentTask: () => bridge.activeTask,
+        resolveApp,
+        onBusy: (busy) => {
+          fastOpening = busy;
+          stopKeys.setActive(busy || lastState === "working");
+          sendState();
+        },
+        micLive: () => mic.state === "live",
+        speechEndMs: () => voice.speechEndMs,
+        record: (event) => timingLog.record(event),
+      })
+    : null;
+
   let playbackPending = false;
   const sendSpeechAudio = (event: SpeechAudioEvent) => {
     if (event.kind === "chunk") {
       playbackPending = true;
       // 16-bit mono PCM: keep Stop reachable until this chunk has played.
-      stopKeys.speaking((event.pcm.byteLength / 2 / SPEECH_SAMPLE_RATE) * 1000);
+      const durationMs = (event.pcm.byteLength / 2 / SPEECH_SAMPLE_RATE) * 1000;
+      stopKeys.speaking(durationMs);
+      voice.playing(durationMs);
     } else {
       stopKeys.speechFlushed();
+      voice.playbackFlushed();
     }
     send(EVENTS.speechAudio, event);
   };
@@ -785,6 +847,11 @@ function createBridge(
   // The media channel for the current session. Its port and token stay in main.
   let media: MediaClient | null = null;
   let lastState: BridgeState = "idle";
+  // Opening an app from the user's words is work too, before any task has it:
+  // the bar offers Stop, and the Stop keys are armed.
+  let fastOpening = false;
+  const sendState = () =>
+    send(EVENTS.state, fastOpening && lastState === "listening" ? "working" : lastState);
 
   const sendMediaState = () => {
     bridge.sendMediaState({
@@ -918,6 +985,7 @@ function createBridge(
         if (media !== client) return;
         mic.connect((pcm) => {
           if (smokeMicOn()) measureSmokeChunk(pcm);
+          voice.micChunk(pcm);
           return client.sendAudio(pcm);
         });
         // Windows says up front when its privacy setting blocks the mic. The smoke
@@ -973,10 +1041,14 @@ function createBridge(
   const screenActions: ScreenActions | null = DESKTOP_ACTIONS
     ? new ScreenActions({
         reader: new UiaReader(),
-        driver: new PowerShellActionDriver(),
+        driver: new PowerShellActionDriver(undefined, undefined, () => pointerSpeed().value),
         pointer: desktopPointer(),
         enabled: () => share.clear && !isScreenPaused(),
         canClick: () => canClick() && !desktopControl?.busy,
+        gate,
+        review,
+        // Answering in the bar put it in front of the app the click is for.
+        refocus: windowsDesktopFocus,
         timing: timingLog,
       })
     : null;
@@ -984,6 +1056,7 @@ function createBridge(
     DESKTOP_ACTIONS && process.env.BITBOT_GENERAL_DESKTOP === "1"
       ? new DesktopControl({
           allowed: () => share.clear && !isScreenPaused() && canClick() && !screenActions?.isBusy,
+          gate,
           displays: frameDisplays,
           context: windowsDesktopContext,
           restore: windowsDesktopFocus,
@@ -1001,15 +1074,17 @@ function createBridge(
               }),
             );
             const closeOn = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-            const { response } = await dialog.showMessageBox({
-              type: "question",
-              message: "Allow this desktop action?",
-              detail: `Foreground application: ${JSON.stringify(target.processName)}\nOperation: ${JSON.stringify(action)}\nScreen points: ${JSON.stringify(points)}\nResolved controls: ${JSON.stringify(hits)}\nApprove only if you expect this action.`,
-              buttons: ["Refuse", "Allow once"],
-              defaultId: 0,
-              cancelId: 0,
-              signal: closeOn,
-            });
+            const { response } = await takeover.answering(() =>
+              dialog.showMessageBox({
+                type: "question",
+                message: "Allow this desktop action?",
+                detail: `Foreground application: ${JSON.stringify(target.processName)}\nOperation: ${JSON.stringify(action)}\nScreen points: ${JSON.stringify(points)}\nResolved controls: ${JSON.stringify(hits)}\nApprove only if you expect this action.`,
+                buttons: ["Refuse", "Allow once"],
+                defaultId: 0,
+                cancelId: 0,
+                signal: closeOn,
+              }),
+            );
             return !closeOn.aborted && response === 1;
           },
         })
@@ -1052,18 +1127,27 @@ function createBridge(
     },
     canAcceptVoiceTurn: () => mic.state === "live",
     timing: timingLog,
-    ...(screenActions ? { screen: guardScreenHooks(screenActions, share) } : {}),
+    ...(screenActions
+      ? { screen: watchedHooks(guardScreenHooks(screenActions, share), takeover) }
+      : {}),
     screenTools: async (req) => {
+      if (req.type === "open_app" && fastPath)
+        return fastPath.modelOpenApp(String(req.payload.app), () => screenTools(req));
       if (req.type !== "desktop_action") return screenTools(req);
-      if (!desktopControl) return { ok: false, detail: "Visual desktop control is disabled." };
+      const control = desktopControl;
+      if (!control) return { ok: false, detail: "Visual desktop control is disabled." };
       const detail = share.positionRefusal() ?? (await share.refusal());
       if (detail) return { ok: false, detail };
-      return desktopControl.invoke(
-        req.taskId,
-        req.payload.based_on_frame_id,
-        req.payload.snapshot_id,
-        req.payload.action,
-        req.signal,
+      return takeover.during<ScreenToolResult>(
+        () =>
+          control.invoke(
+            req.taskId,
+            req.payload.based_on_frame_id,
+            req.payload.snapshot_id,
+            req.payload.action,
+            req.signal,
+          ),
+        NOT_WATCHED,
       );
     },
     memory: {
@@ -1071,26 +1155,25 @@ function createBridge(
       recall: (query) => memory.recall(query),
       saveRecap: (proposal) => memory.saveRecap(proposal),
     },
-    connectors: {
-      tools: () => connectors()?.tools() ?? [],
-      call: async (proposal, signal) =>
-        (await connectors()?.call(proposal, signal)) ?? {
-          ok: false,
-          detail: "Connectors are not ready yet.",
-        },
-    },
+    connectors: connectorHooks(connectors, isGemini),
     events: {
       state: (state) => {
         const wasStarting = lastState === "starting";
         lastState = state;
-        stopKeys.setActive(state === "working");
+        takeover.setWorking(state === "working");
+        stopKeys.setActive(state === "working" || fastOpening);
         // The media channel lives only as long as the session.
         if (state === "idle" || state === "error") {
           endMedia();
           sessionEnded();
         }
-        send(EVENTS.state, state);
+        sendState();
         if (state === "listening" && wasStarting) sendMediaState();
+      },
+      heard: (speech) => voice.heard(speech),
+      taskChanged: (change, taskId) => {
+        voice.taskChanged(change);
+        fastPath?.taskChanged(change, taskId);
       },
       transcript: (event) => send(EVENTS.transcript, event),
       speech: (event) => send(EVENTS.speech, event),
@@ -1100,13 +1183,28 @@ function createBridge(
         const barDisplay = bar.isDestroyed()
           ? undefined
           : String(screen.getDisplayMatching(bar.getBounds()).id);
-        const onDesktop =
-          !share.guarded && getDesktopDrawing().showDiagram(event.diagram, barDisplay);
+        const allowed =
+          gate.check(
+            {
+              kind: "diagram_proposal",
+              taskId: event.taskId,
+              permitted: getDesktopDrawing().enabled && !share.guarded,
+            },
+            NOT_STOPPED,
+          ).decision === "allow";
+        const onDesktop = allowed && getDesktopDrawing().showDiagram(event.diagram, barDisplay);
         send(EVENTS.diagram, { ...event, onDesktop });
       },
       draw: (request) => {
         const detail = share.positionRefusal();
-        return detail ? { ok: false, detail } : getDesktopDrawing().draw(request);
+        if (detail) return { ok: false, detail };
+        const verdict = gate.check(
+          { kind: "draw_on_screen", taskId: request.taskId, permitted: true },
+          NOT_STOPPED,
+        );
+        return verdict.decision === "allow"
+          ? getDesktopDrawing().draw(request)
+          : { ok: false, detail: refusalFor(verdict).detail };
       },
       clearDrawing: () => {
         desktopDrawing?.clear();
@@ -1135,12 +1233,28 @@ function createBridge(
   });
   return {
     bridge,
+    // An app the user asked for by voice can open before any task runs.
+    mayAct: (taskId, kind) =>
+      bridge.mayAct(taskId, kind) || (kind === "open_app" && !!fastPath?.owns(taskId)),
     share,
     setScreenPaused,
     clearAudioQueue: () => {
+      // Called when the mic is muted or fails.
+      voice.micStopped();
+      fastPath?.micStopped();
       media?.clearAudioQueue();
     },
     sendMediaState,
+    cancelActions: () => {
+      fastPath?.micStopped();
+      screenActions?.cancel();
+      desktopControl?.clear();
+      desktopDrawing?.clear();
+    },
+    clearOverlays: () => {
+      desktopDrawing?.clear();
+      screenActions?.clearPointer();
+    },
     cost,
     playbackPending: () => playbackPending,
     acknowledgePlaybackFlush: () => {
@@ -1158,6 +1272,8 @@ function registerIpc(
 ): { bridge: () => WorkerBridge | null; canHide: () => boolean } {
   let handle: BridgeHandle | null = null;
   let starting: Promise<void> | null = null;
+  let startCancel: AbortController | null = null;
+  let keepForeground = false;
   let consent: Consent = { screen: false, mic: false };
   // The actions grant (#31) lasts for one session and is never saved.
   let actionsConsent = false;
@@ -1185,9 +1301,67 @@ function registerIpc(
     bar.webContents.send(EVENTS.mic, { state: mic.state, to: destination() });
   };
   const sessionEnded = () => {
+    reviews.invalidate();
+    takeover.reset();
     sessions.end();
     publishDestinations();
   };
+  // Every action passes this gate right before it is dispatched, and its result
+  // goes to the on-device action log (#36, #99).
+  const actionLog = new ActionLog({
+    file: path.join(app.getPath("userData"), "action-log.ndjson"),
+    log: (line) => console.error(`[bitbot] ${line}`),
+  });
+  const gate = new DispatchGate({
+    isActive: (taskId, kind) => handle?.mayAct(taskId, kind) ?? false,
+    targetChanged: () => handle?.clearOverlays(),
+    log: actionLog,
+  });
+  // Risky actions wait for the user's answer in the bar (#39), and the user's
+  // own mouse or keyboard stops BitBot until they press Resume (#38).
+  const sendControl = () => {
+    if (!bar.isDestroyed()) bar.webContents.send(EVENTS.control, controlStatus());
+  };
+  const controlStatus = (): ControlStatus => ({
+    review: reviews.view,
+    takenOver: takeover.active,
+  });
+  const reviews: ReviewDesk = new ReviewDesk({
+    show: (view) => {
+      // Nobody could read a review in a closed bar, so it does not open.
+      if (bar.isDestroyed()) throw new Error("The bar is closed");
+      if (view) {
+        if (bar.isMinimized()) bar.restore();
+        bar.showInactive();
+      }
+      sendControl();
+    },
+    notify: (taskId, review) => handle?.bridge.sendReviewRequired(taskId, review) ?? false,
+  });
+  let pausedBefore = false;
+  const takeover: Takeover = new Takeover({
+    pause: () => gate.pause(),
+    cancel: () => {
+      reviews.invalidate();
+      handle?.cancelActions();
+      void browserTools.close();
+    },
+    stopFrames: () => {
+      pausedBefore = screenPaused;
+      handle?.setScreenPaused(true);
+    },
+    startFrames: () => {
+      if (!pausedBefore) handle?.setScreenPaused(false);
+    },
+    unpause: () => gate.resume(),
+    notify: (source) =>
+      void (source ? handle?.bridge.sendTakeover(source) : handle?.bridge.sendResume()),
+    changed: sendControl,
+    watch: process.platform === "win32" ? windowsTakeoverWatch() : undefined,
+    log: (line) => console.error(`[bitbot] ${line}`),
+  });
+  const askReview: RequestReview = (request, signal) =>
+    takeover.answering(() => reviews.request(request, signal));
   const windowPicker = new WindowPicker({
     sources: () =>
       desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } }),
@@ -1201,7 +1375,7 @@ function registerIpc(
   });
   const editor = new FileEditor({
     workspaceRoot: () => workspaceRoot,
-    confirm: (summary, signal) => confirmEditFile(bar, summary, signal),
+    confirm: (summary, signal) => takeover.answering(() => confirmEditFile(bar, summary, signal)),
     timing: timingLog,
     now: () => performance.now(),
   });
@@ -1211,35 +1385,47 @@ function registerIpc(
     canActions: () => actionsConsent,
     launcher,
     editor,
+    gate,
+    review: askReview,
   });
   const browserTools = new BrowserTools({
     allowed: () => browserConsent && screenShare.state === "active" && !screenPaused,
     launch: launchBrowser,
+    gate,
     confirm: async (action, signal, description) => {
       const closeOn = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
-      const { response } = await dialog.showMessageBox(bar, {
-        type: "question",
-        message: "Allow this browser action?",
-        detail: description + "\n" + JSON.stringify(action),
-        buttons: ["Cancel", "Allow once"],
-        defaultId: 0,
-        cancelId: 0,
-        signal: closeOn,
-      });
+      const { response } = await takeover.answering(() =>
+        dialog.showMessageBox(bar, {
+          type: "question",
+          message: "Allow this browser action?",
+          detail: description + "\n" + JSON.stringify(action),
+          buttons: ["Cancel", "Allow once"],
+          defaultId: 0,
+          cancelId: 0,
+          signal: closeOn,
+        }),
+      );
       return response === 1 && !closeOn.aborted && !bar.isDestroyed();
     },
   });
   const screenToolsHandler: ScreenToolsHandler = (req) => {
     const p = req.payload;
-    if (req.type === "browser_navigate") return browserTools.navigate(p.url, req.signal);
+    if (req.type === "browser_navigate")
+      return browserTools.navigate(p.url, req.signal, req.taskId);
     if (req.type === "browser_read_page") return browserTools.read(req.signal);
     if (req.type === "browser_action")
-      return browserTools.action(p.action, req.signal, p.snapshot_id);
+      return takeover.during<ScreenToolResult>(
+        () => browserTools.action(p.action, req.signal, p.snapshot_id, req.taskId),
+        NOT_WATCHED,
+      );
     if (req.type === "open_app") {
+      // Opening an app does not use the mouse or keyboard, so the user may keep using them.
       return screenTools.openApp(
         typeof p.app === "string" ? p.app : "",
         req.isCurrentTask,
         req.signal,
+        req.taskId,
+        typeof p.call_id === "string" ? p.call_id : null,
       );
     }
     return screenTools.editFile(
@@ -1247,6 +1433,7 @@ function registerIpc(
       typeof p.content === "string" ? p.content : "",
       req.isCurrentTask,
       req.signal,
+      req.taskId,
     );
   };
   // Only the bar's own page may call these.
@@ -1277,8 +1464,12 @@ function registerIpc(
             path.join(app.getPath("userData"), "connectors.bin"),
             safeStorageCipher(safeStorage),
           ),
-          // No `review` yet: until the review UI is joined here, every draft,
-          // send and post is refused.
+          review: connectorReview({
+            gate,
+            request: askReview,
+            account: (id) =>
+              connectors?.status().find((c) => c.id === id) ?? { title: id, account: null },
+          }),
           openExternal: (url) => shell.openExternal(url),
           changed: () => {
             handle?.bridge.sendConnectorTools();
@@ -1303,7 +1494,6 @@ function registerIpc(
       return canceled || bar.isDestroyed() ? null : (filePaths[0] ?? null);
     },
     service: loadConnectors,
-    cloud: isGemini(),
   });
 
   ipcMain.handle(CHANNELS.setBarView, (event, view: unknown) => {
@@ -1320,7 +1510,9 @@ function registerIpc(
     electron: process.versions.electron ?? "",
     platform: process.platform,
   }));
-  const startSession = async () => {
+  const reportStart = (message: string) =>
+    bar.webContents.send(EVENTS.error, { code: "session_failed", message, recoverable: true });
+  const startSession = async (signal: AbortSignal) => {
     if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
     // What the user is asked about is what runs, whatever changes meanwhile.
     const chosen = sessions.selected;
@@ -1353,13 +1545,17 @@ function registerIpc(
       return;
     }
     const offline = chosen.kind === "ollama";
+    const target = screenShareTarget(chosen.kind);
+    // Looking the window up can take seconds. Say so, and let End cancel it.
+    if (target && windowPicker.chosen) bar.webContents.send(EVENTS.state, "starting");
     const asked = await askToShare({
-      target: screenShareTarget(chosen.kind),
+      target,
       picked: windowPicker.chosen,
       gemini,
       offline,
       memory: memory.enabled,
       silent: { screen: false, mic: !gemini && !offline && smokeMicOn() },
+      signal,
       identify: (id) => identifyWindow(id, (windowId) => foreground.observe(windowId)),
       ask: async (prompt) => {
         if (bar.isDestroyed()) return 0;
@@ -1377,12 +1573,16 @@ function registerIpc(
     if (bar.isDestroyed()) return;
     if (!asked.ok) {
       if (asked.reason === "window_gone")
-        bar.webContents.send(EVENTS.error, {
-          code: "session_failed",
-          message:
-            "The window you chose to share is closed or could not be checked, so no session was started. Choose what to share again.",
-          recoverable: true,
-        });
+        reportStart(
+          "The window you chose to share is closed or could not be checked, so no session was started. Choose what to share again.",
+        );
+      if (asked.reason === "lookup_timeout") {
+        // The host keeps starting, so the next try is quicker.
+        keepForeground = true;
+        reportStart(
+          "Windows took too long to check the window you chose, so no session was started. Try again in a minute, or choose what to share again.",
+        );
+      }
       return;
     }
     let answer = asked.consent;
@@ -1412,6 +1612,14 @@ function registerIpc(
           void browserTools.close();
         },
         () => connectors,
+        gate,
+        async (name) => {
+          if (!actionsConsent) return null;
+          const found = await launcher.resolve(name);
+          return found.kind === "one" ? found.app.targetPath.toLowerCase() : null;
+        },
+        takeover,
+        askReview,
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
@@ -1459,12 +1667,15 @@ function registerIpc(
           "BitBot may navigate to web pages, read visible page content and propose clicks, text entry, scrolling and tab actions in a new isolated browser. Each interactive action requires approval. Your personal browser profile is not connected.",
         buttons: ["Keep browser tools off", "Allow isolated browser"],
       }));
-    if (bar.isDestroyed()) return;
+    if (bar.isDestroyed() || signal.aborted) return;
     actionsConsent = grant.actionsConsent;
     workspaceRoot = grant.workspaceRoot;
     screenTools.resetLaunchCount();
     consent = answer;
     screenPaused = false;
+    reviews.invalidate();
+    takeover.reset();
+    gate.resume();
     sessions.begin(chosen);
     timingLog.setProvider(timingProvider());
     publishDestinations();
@@ -1532,11 +1743,17 @@ function registerIpc(
   });
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
-    starting ??= startSession().finally(() => {
-      starting = null;
-      // Asking about the chosen window started it; no session needs it now.
-      if (!sessionOpen()) foreground.close();
-    });
+    if (!starting) {
+      startCancel = new AbortController();
+      keepForeground = false;
+      starting = startSession(startCancel.signal).finally(() => {
+        starting = null;
+        if (sessionOpen()) return;
+        // Asking about the chosen window started it; no session needs it now.
+        if (!keepForeground) foreground.close();
+        if (!bar.isDestroyed()) bar.webContents.send(EVENTS.state, handle?.bridge.state ?? "idle");
+      });
+    }
     await starting;
   });
   ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
@@ -1549,8 +1766,34 @@ function registerIpc(
     fromBar(event) ? screenStatus() : { state: "off", to: destination() },
   );
   ipcMain.handle(CHANNELS.setScreenPaused, (event, paused: unknown) => {
-    if (fromBar(event) && typeof paused === "boolean") handle?.setScreenPaused(paused);
+    if (!fromBar(event) || typeof paused !== "boolean") return;
+    // During a takeover sharing is already off, and only Resume brings it back.
+    if (takeover.active) return;
+    handle?.setScreenPaused(paused);
   });
+  ipcMain.handle(CHANNELS.controlStatus, (event): ControlStatus =>
+    fromBar(event) ? controlStatus() : { review: null, takenOver: false },
+  );
+  // The desk compares the arguments with the open review; nothing in them is trusted.
+  ipcMain.handle(
+    CHANNELS.answerReview,
+    (event, id: unknown, digest: unknown, approve: unknown): boolean =>
+      fromBar(event) && reviews.answer(id, digest, approve),
+  );
+  ipcMain.handle(
+    CHANNELS.holdReview,
+    (event, id: unknown): boolean => fromBar(event) && reviews.hold(id),
+  );
+  ipcMain.handle(CHANNELS.resumeControl, (event): boolean => fromBar(event) && takeover.resume());
+  ipcMain.handle(CHANNELS.actionLog, (event): ActionLogEntry[] =>
+    fromBar(event) ? actionLog.list() : [],
+  );
+  ipcMain.handle(CHANNELS.clearActionLog, (event): boolean => fromBar(event) && actionLog.clear());
+  ipcMain.handle(CHANNELS.pointerSpeed, () => pointerSpeed().value);
+  ipcMain.handle(
+    CHANNELS.setPointerSpeed,
+    (event, speed: unknown): boolean => fromBar(event) && pointerSpeed().set(speed),
+  );
   ipcMain.on(CHANNELS.playbackFlushed, (event) => {
     if (!bar.isDestroyed() && event.sender === bar.webContents) {
       handle?.bridge.recordPlaybackFlushed();
@@ -1559,6 +1802,7 @@ function registerIpc(
   });
   ipcMain.handle(CHANNELS.endSession, async (event) => {
     if (!fromBar(event)) return;
+    startCancel?.abort();
     consent = { screen: false, mic: false };
     actionsConsent = false;
     clickConsent = false;

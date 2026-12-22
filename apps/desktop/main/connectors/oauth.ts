@@ -41,6 +41,7 @@ async function tokenRequest(
   client: OAuthClient,
   params: Record<string, string>,
   signal: AbortSignal,
+  onGrant?: (token: string) => void,
 ): Promise<AccessGrant> {
   const body = new URLSearchParams({
     client_id: client.clientId,
@@ -54,16 +55,22 @@ async function tokenRequest(
       method: "POST",
       body,
       redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+      // A new grant is waited for even after a cancel, so it can be revoked.
+      signal: AbortSignal.any([
+        ...(onGrant ? [] : [signal]),
+        AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      ]),
     });
     ok = res.ok;
     reply = (await res.json()) as Record<string, unknown>;
   } catch {
     throw new OAuthError(signal.aborted ? "cancelled" : "unavailable");
   }
+  const { access_token, expires_in, refresh_token, scope } = reply ?? {};
+  const issued = [refresh_token, access_token].find((t) => typeof t === "string" && t);
+  if (ok && issued) onGrant?.(issued as string);
   if (signal.aborted) throw new OAuthError("cancelled");
   if (!ok) throw new OAuthError(errorCode(reply?.error));
-  const { access_token, expires_in, refresh_token, scope } = reply ?? {};
   if (typeof access_token !== "string" || !access_token || !(Number(expires_in) > 0))
     throw new OAuthError("unavailable");
   return {
@@ -148,6 +155,8 @@ export async function signIn(
     openExternal: (url: string) => Promise<unknown>;
     signal: AbortSignal;
     timeoutMs?: number;
+    /** A token the provider issued, also when signIn then fails: revoke it if it is not kept. */
+    onGrant?: (token: string) => void;
   },
 ): Promise<AccessGrant> {
   const { signal } = options;
@@ -182,6 +191,7 @@ export async function signIn(
         redirect_uri: loopback.redirectUri,
       },
       signal,
+      options.onGrant ?? (() => {}),
     );
   } finally {
     loopback.close();

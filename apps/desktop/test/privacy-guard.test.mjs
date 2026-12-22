@@ -89,7 +89,7 @@ test("clicking BitBot's bar does not uncover the password window behind it", asy
   // Another window behind the bar has not been in front yet, so it is not known.
   state.now = { ...plain, windowId: "2", own: true };
   assert.equal(await guard.check(), null);
-  assert.equal(guard.reason, "window_unseen");
+  assert.equal(guard.reason, "password");
   // Window 1 is known clean only once it has itself been in front.
   state.now = { ...plain, own: true };
   assert.equal(await guard.check(), null);
@@ -190,4 +190,22 @@ test("every always-on-top window over the one behind the bar is checked", async 
   state.now = over({ title: "Clock" });
   assert.equal(await guard.check(), null);
   assert.equal(guard.reason, "password");
+});
+
+test("a password popup stays private behind the bar even when the host cannot list it", async () => {
+  const { guard, state } = setup();
+  guard.start();
+  assert.ok(await guard.check());
+  // Untitled, so with the bar in front the host describes the clean window below it.
+  state.now = { ...password, windowId: "5", title: "" };
+  await guard.check();
+  state.now = { ...plain, own: true, above: [] };
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await guard.check(), null);
+    assert.equal(guard.reason, "password");
+  }
+  state.now = plain;
+  assert.ok(await guard.check());
+  state.now = { ...plain, own: true, above: [] };
+  assert.ok(await guard.check());
 });

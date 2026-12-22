@@ -25,7 +25,7 @@ from typing import Any
 
 from google.adk.agents import LiveRequestQueue
 
-from ...live import LiveEvent
+from ...live import NOTICE_TEXT, LiveEvent
 from .desktop_tools import _DesktopToolsMixin
 from .events import _EventsMixin
 from .media import LatestFrame, _FrameAudioMixin
@@ -108,6 +108,10 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         self._interrupted_turn: int | None = None
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._pending_turn_seq: dict[str, int] = {}
+        # When each pending call gives up; a review moves its own call's deadline.
+        self._deadlines: dict[str, float] = {}
+        # Said with the next tool answer; see desktop_notice.
+        self._notice: str | None = None
         self._in_text = ""
         self._out_text = ""
         self.model_frame_id: str | None = None
@@ -416,6 +420,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
                     future.set_result({"ok": False, "detail": "the voice turn was cancelled"})
 
     async def start_turn(self, turn: int, text: str | None) -> None:
+        self._notice = None  # about an earlier turn
         if text is None and self._adopted_voice_seq is not None:
             seq = self._adopted_voice_seq
             self._adopted_voice_seq = None
@@ -457,6 +462,28 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         if text is not None:
             types = self._types
             self._queue.send_content(types.Content(role="user", parts=[types.Part(text=text)]))
+
+    async def desktop_notice(self, kind: str, payload: dict[str, Any]) -> None:
+        """Tell the model about a takeover, a resume or a review.
+
+        New user content would cut off what the model is saying, so a takeover
+        or a review goes with the next tool answer. A resume is sent at once:
+        the model is waiting for it.
+        """
+        if kind == "review_required":
+            deadline = self._deadlines.get(payload["call_id"])
+            if deadline is not None:
+                self._deadlines[payload["call_id"]] = deadline + payload["countdown_ms"] / 1000
+            return
+        if kind == "takeover":
+            self._notice = NOTICE_TEXT[kind]
+            return
+        self._notice = None
+        if self._queue is not None and self._turn is not None and not self._closed:
+            types = self._types
+            self._queue.send_content(
+                types.Content(role="user", parts=[types.Part(text=NOTICE_TEXT[kind])])
+            )
 
     async def interrupt(self, turn: int) -> None:
         if turn != self._turn and turn != self._completed_turn:

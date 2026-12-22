@@ -13,6 +13,7 @@ const base = {
   offline: false,
   memory: false,
   silent: { screen: false, mic: false },
+  signal: new AbortController().signal,
   identify: () => assert.fail("nothing to look up"),
   ask: () => assert.fail("nothing to ask"),
 };
@@ -51,4 +52,39 @@ test("with no screen to share the picked window is ignored; a demo session asks 
   assert.deepEqual(mic, { ok: true, consent: { screen: false, mic: true }, window: null });
   const demo = await askToShare({ ...base, target: null, picked, gemini: false });
   assert.deepEqual(demo, { ok: true, consent: base.silent, window: null });
+});
+
+test("a lookup that takes too long is given up with its own reason", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const answer = askToShare({
+    ...base,
+    picked: { id: "22", title: "Notes" },
+    identify: () => new Promise(() => {}),
+  });
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(await answer, { ok: false, reason: "lookup_timeout" });
+});
+
+test("ending the session cancels the lookup, and a late answer asks nothing", async () => {
+  const end = new AbortController();
+  let found;
+  const answer = askToShare({
+    ...base,
+    signal: end.signal,
+    picked: { id: "22", title: "Notes" },
+    identify: () => new Promise((resolve) => (found = resolve)),
+  });
+  end.abort();
+  found(window);
+  assert.deepEqual(await answer, { ok: false, reason: "cancelled" });
+});
+
+test("ending the session while the question is open starts nothing", async () => {
+  const end = new AbortController();
+  const answer = await askToShare({
+    ...base,
+    signal: end.signal,
+    ask: async () => (end.abort(), 2),
+  });
+  assert.deepEqual(answer, { ok: false, reason: "cancelled" });
 });
