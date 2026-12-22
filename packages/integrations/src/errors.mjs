@@ -2,6 +2,7 @@
 export const CODES = [
   "manifest_invalid",
   "tool_disabled",
+  "invalid_arguments",
   "permission_denied",
   "auth_missing",
   "auth_revoked",
