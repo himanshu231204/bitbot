@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import protocol
+from .asr import LocalRecognition, Recognizer
 from .live import LiveEvent, LiveSession
 from .task_notes import _TaskNotes
 from .tool_args import _TOOLS, _BadArguments
@@ -89,6 +90,7 @@ class Worker:
         *,
         max_frame_meta: int = MAX_FRAME_META,
         max_pending_voice_events: int = MAX_PENDING_VOICE_EVENTS,
+        recognizer: Recognizer | None = None,
     ):
         self.session = session
         self._emit = emit
@@ -125,6 +127,9 @@ class Worker:
         self._memory_enabled = False
         self._notes: dict[str, _TaskNotes] = {}
         self._no_recap: set[str] = set()
+        # Optional local speech recognition, for stop words and simple commands.
+        self._recognizer = recognizer
+        self._recognition: LocalRecognition | None = None
 
     def emit(self, type_: str, task_id: str | None, payload: dict[str, Any] | None = None) -> None:
         self._emit(protocol.make(type_, task_id, payload))
@@ -158,6 +163,9 @@ class Worker:
         if self._media:
             ready["media"] = self._media
         self.emit("ready", None, ready)
+        if self._recognizer is not None:
+            self._recognition = LocalRecognition(self._recognizer, self._on_local_words)
+            self._recognition.start()
         try:
             async for line in lines:
                 if not line.strip():
@@ -169,6 +177,8 @@ class Worker:
                 await self._cancel(self.active_task, "shutdown")
             self._drop_pending_voice_turns()
             self._clear_frame_cache()
+            if self._recognition is not None:
+                await self._recognition.close()
             await self.session.close()
             try:
                 await asyncio.wait_for(pump, timeout=2)
@@ -232,7 +242,21 @@ class Worker:
             self._clear_frame_cache()
         if mic != "live":
             self._drop_pending_voice_turns()
+            self._forget_local_words()
         await self.session.set_media_state(mic, screen, timing)
+
+    def _on_local_words(self, text: str, final: bool) -> None:
+        """Words recognised on this machine. Main decides whether they still count."""
+        self.emit(
+            "transcript",
+            self.active_task or self._completed_task,
+            {"role": "user", "text": text, "final": final, "source": "local"},
+        )
+
+    def _forget_local_words(self) -> None:
+        # Words said to an earlier request must not be reported under a newer one.
+        if self._recognition is not None:
+            self._recognition.reset()
 
     async def _on_memory_context(self, payload: dict[str, Any]) -> None:
         self._memory_enabled = payload["enabled"]
@@ -374,6 +398,7 @@ class Worker:
             return
 
         self._drop_pending_voice_turns()
+        self._forget_local_words()
         self._active_voice_seq = None
         text = source["text"] if source["kind"] == "text" else None
         if text is not None:
@@ -411,6 +436,8 @@ class Worker:
     async def _cancel(self, task_id: str, reason: str) -> None:
         # Deactivate first, so nothing the session produces from here on can
         # be emitted for this task, then ask the session to stop.
+        if reason != "barge_in":
+            self._forget_local_words()
         owns_stream = task_id == (self.active_task or self._completed_task)
         if task_id == self.active_task:
             self.active_task = None
@@ -674,6 +701,8 @@ class Worker:
         """Mic audio from the media channel. The session listens continuously."""
         if self._media_state_set and self._mic_state != "live":
             return
+        if self._recognition is not None:
+            self._recognition.feed(pcm)
         await self.session.send_audio(pcm)
 
     async def on_frame_image(self, frame_id: str, jpeg: bytes) -> None:
