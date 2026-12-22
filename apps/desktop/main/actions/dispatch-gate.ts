@@ -252,15 +252,7 @@ const STRONG: [RiskClass, RegExp][] = [
     "run_command",
     words(
       ...["run as administrator", "run as admin", "run command*", "run script*"],
-      ...[
-        "रन करें",
-        "रन करो",
-        "कमांड चला*",
-        "इंस्टॉल*",
-        "run kar*",
-        "command chala*",
-        "install kar*",
-      ],
+      ...["रन करें", "रन करो", "कमांड चला*", "इंस्टॉल*", "run kar*", "command chala*", "install kar*"],
     ),
   ],
   [

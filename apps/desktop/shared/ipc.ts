@@ -81,8 +81,7 @@ export interface SessionChoiceStatus {
 }
 
 export type SetSessionResult =
-  | { ok: true; status: SessionChoiceStatus }
-  | { ok: false; reason: string };
+  { ok: true; status: SessionChoiceStatus } | { ok: false; reason: string };
 
 /** Session state, as main sees it (docs/m1/architecture.md). */
 export type BridgeState = "idle" | "starting" | "listening" | "working" | "error";
@@ -98,20 +97,10 @@ export interface ScreenStatus {
 }
 
 export type MediaNoticeEvent =
-  | "audio_dropped"
-  | "frame_dropped"
-  | "discontinuity"
-  | "reconnecting"
-  | "reconnected";
+  "audio_dropped" | "frame_dropped" | "discontinuity" | "reconnecting" | "reconnected";
 
 export type MediaNoticeReason =
-  | "backpressure"
-  | "mute"
-  | "pause"
-  | "reconnect"
-  | "go_away"
-  | "stream_error"
-  | "timeout";
+  "backpressure" | "mute" | "pause" | "reconnect" | "go_away" | "stream_error" | "timeout";
 
 /** Fixed-enum diagnostic notice about media drops, discontinuities, or reconnects. */
 export interface MediaNotice {

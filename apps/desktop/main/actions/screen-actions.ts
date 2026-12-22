@@ -35,13 +35,7 @@ export const POINTER_MOVE_TOLERANCE_PX = 4;
 
 /** tool_result.outcome in the message schema. */
 export type ClickOutcome =
-  | "verified"
-  | "not_verified"
-  | "blocked"
-  | "cancelled"
-  | "failed"
-  | "declined"
-  | "paused";
+  "verified" | "not_verified" | "blocked" | "cancelled" | "failed" | "declined" | "paused";
 export type DriverResult = { ok: true; method: "invoke" | "mouse" } | { ok: false };
 
 export type SemanticInput = { kind: "control"; ref: string; state: DesiredControlState };
