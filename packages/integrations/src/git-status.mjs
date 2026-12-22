@@ -2,10 +2,14 @@
 // executable, an argument array, no shell, no elevation. The repository is
 // untrusted: nothing it configures may run a program.
 import { execFile } from "node:child_process";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, realpathSync as realpathJs, statSync } from "node:fs";
 import { devNull } from "node:os";
 import path from "node:path";
 import { HostError } from "./errors.mjs";
+
+// The native call also expands Windows short names such as RUNNER~1, which the
+// JavaScript one keeps. Git reports the long name, and the two are compared.
+const realpathSync = realpathJs.native;
 
 const MAX_PATH = 260;
 const MAX_ENTRIES = 200;
