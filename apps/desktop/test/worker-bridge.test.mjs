@@ -784,6 +784,8 @@ test("voice_turn is authorized when listening and canAcceptVoiceTurn returns tru
   assert.equal(seen.diagrams.length, 1);
   assert.equal(seen.diagrams[0].taskId, "t-1");
   assert.deepEqual(seen.speech[0], { taskId: "t-1", text: "Voice answer." });
+  // The worker's echo travels on stderr, so it can arrive after its stdout.
+  await until(() => seen.sent.some((m) => m.type === "request"));
   const req = seen.sent.find((m) => m.type === "request");
   assert.deepEqual(req, {
     protocol_version: 0,
