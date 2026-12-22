@@ -11,7 +11,7 @@
 import type { TimingLog } from "../timing-log";
 import type { AppLauncherLike } from "./app-launcher";
 import type { ActionEntry } from "./action-log";
-import { DispatchGate, refusalFor, type GateReason, type GateRequest } from "./dispatch-gate";
+import { refusalFor, type DispatchGate, type GateReason, type GateRequest } from "./dispatch-gate";
 import type { FileEditor } from "./file-editor";
 import type { ClickOutcome } from "./screen-actions";
 
@@ -56,11 +56,11 @@ export class ScreenTools {
       canActions?: () => boolean;
       launcher?: AppLauncherLike;
       editor?: FileEditor;
-      /** The shared dispatch gate. Without it only this class's own state is checked. */
-      gate?: DispatchGate;
+      /** The shared dispatch gate. */
+      gate: DispatchGate;
     },
   ) {
-    this.gate = deps.gate ?? new DispatchGate();
+    this.gate = deps.gate;
   }
 
   /** The gate's word now. The caller's own task check counts as Stop. */

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BrowserTools, browserUrl, localRequestUrl } from "../dist/main/actions/browser-tools.js";
 import { DispatchGate } from "../dist/main/actions/dispatch-gate.js";
+import { openGate } from "./fixtures/gate.mjs";
 
 const live = () => new AbortController().signal;
 function setup(options = {}) {
@@ -16,6 +17,7 @@ function setup(options = {}) {
     close: async () => calls.push("close"),
   };
   const tools = new BrowserTools({
+    gate: openGate(),
     allowed: () => allowed,
     launch: async () => {
       calls.push("launch");
@@ -71,6 +73,7 @@ test("closing during launch disposes of the late browser without navigation", as
   let release;
   const calls = [];
   const tools = new BrowserTools({
+    gate: openGate(),
     allowed: () => true,
     launch: () => new Promise((r) => (release = r)),
   });
@@ -85,6 +88,7 @@ test("browser action requires matching fresh snapshot and confirmation", async (
   const calls = [];
   let allowed = false;
   const tools = new BrowserTools({
+    gate: openGate(),
     allowed: () => true,
     launch: async () => ({
       navigate: async () => "loaded",

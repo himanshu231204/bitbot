@@ -13,11 +13,13 @@ import {
   type UiaReader,
 } from "./ui-automation";
 import {
-  DispatchGate,
   refusalFor,
   type ActionKind,
+  type DialogText,
+  type DispatchGate,
   type GateDecision,
   type GateReason,
+  type Label,
 } from "./dispatch-gate";
 import { elementName, type ActionEntry } from "./action-log";
 import type { TimingRecordInput } from "../timing-log";
@@ -157,8 +159,8 @@ export interface ScreenActionsOptions {
   /** Fail closed: Windows, the opt-in flag and screen consent. */
   enabled: () => boolean;
   canClick: () => boolean;
-  /** The shared dispatch gate. Without it only this class's own state is checked. */
-  gate?: DispatchGate;
+  /** The shared dispatch gate. */
+  gate: DispatchGate;
   pointerTtlMs?: number;
   pointerCheckIntervalMs?: number;
   now?: () => number;
@@ -174,8 +176,11 @@ interface Snapshot {
   taskId: string;
   atMs: number;
   names: Set<string>;
-  /** Where the window was, to refuse a target whose window has moved since. */
+  /** Which window was read and where it was, to refuse one that has changed or moved since. */
+  windowId: string;
+  processId: number;
   bounds: UiaBounds;
+  dialog?: DialogText;
   app?: string;
   controls: Map<string, { name: string; type: string }>;
 }
@@ -185,6 +190,7 @@ interface FreshTarget {
   windowId: string;
   processId: number;
   windowBounds: UiaBounds;
+  runtimeId?: string;
 }
 /** What the action log says about a target; filled in as it becomes known. */
 type LogTarget = Pick<ActionEntry, "app" | "element" | "operation" | "textLength">;
@@ -234,7 +240,7 @@ export class ScreenActions {
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(private readonly options: ScreenActionsOptions) {
-    this.dispatchGate = options.gate ?? new DispatchGate();
+    this.dispatchGate = options.gate;
     this.now = options.now ?? (() => performance.now());
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
@@ -286,11 +292,10 @@ export class ScreenActions {
     snapshot: Snapshot,
     target: FreshTarget | null | undefined,
     signal: AbortSignal,
-    names: { labels?: string[]; context?: string[] } = {},
+    names: { labels?: Label[]; dialog?: DialogText } = {},
   ): GateDecision {
-    const { windowId = "", processId = 0 } = target ?? {};
-    // resolveTarget has already refused another window; the bounds are compared here.
-    const expected = { windowId, processId, bounds: snapshot.bounds };
+    const { windowId, processId, bounds } = snapshot;
+    const expected = { windowId, processId, bounds };
     return this.dispatchGate.check(
       {
         kind,
@@ -306,8 +311,13 @@ export class ScreenActions {
           current:
             target === undefined
               ? expected
-              : target && { windowId, processId, bounds: target.windowBounds },
+              : target && {
+                  windowId: target.windowId,
+                  processId: target.processId,
+                  bounds: target.windowBounds,
+                },
         },
+        ...(target?.runtimeId ? { targetId: target.runtimeId } : {}),
         ...names,
       },
       signal,
@@ -465,7 +475,10 @@ export class ScreenActions {
       taskId,
       atMs: this.now(),
       names: new Set(snapshot.elements.map((e) => e.name)),
+      windowId: snapshot.windowId,
+      processId: snapshot.processId,
       bounds: snapshot.bounds,
+      dialog: snapshot.dialog,
       app: snapshot.processName,
       controls: new Map(snapshot.elements.map((e) => [e.ref, { name: e.name, type: e.type }])),
     };
@@ -529,10 +542,10 @@ export class ScreenActions {
     const signal = this.guard(callerSignal);
     if (signal.aborted) return cancelled;
     // Refuse before the next read what cannot run anyway: a pause, an old task, a risky name.
-    const label = snapshot.controls.get(proposal.target.ref)?.name;
+    const label = snapshot.controls.get(proposal.target.ref);
     const early = this.check("click_element", snapshot, undefined, signal, {
       labels: label === undefined ? [] : [label],
-      context: [...snapshot.names],
+      dialog: snapshot.dialog,
     });
     if (label !== undefined && early.decision !== "allow") return refusalFor(early);
     this.busy = true;
@@ -548,8 +561,8 @@ export class ScreenActions {
         return blocked("Clicking was not allowed for this session.", "not_permitted");
       // The last word, in the same turn of the event loop as the dispatch.
       const verdict = this.check("click_element", snapshot, target, signal, {
-        labels: [target.element.name],
-        context: target.visibleNames,
+        labels: [target.element],
+        dialog: target.dialog,
       });
       if (verdict.decision !== "allow") return refusalFor(verdict);
       const result = await this.options.driver.click(target, signal);
@@ -651,8 +664,8 @@ export class ScreenActions {
         if (remaining <= 0)
           return blocked("That screen read expired. Read the screen again first.", "stale_frame");
         const verdict = this.check("desktop_input", snapshot, target, signal, {
-          labels: [target.element.name],
-          context: target.visibleNames,
+          labels: [target.element],
+          dialog: target.dialog,
         });
         if (verdict.decision !== "allow") return refusalFor(verdict);
         dispatchStarted = true;

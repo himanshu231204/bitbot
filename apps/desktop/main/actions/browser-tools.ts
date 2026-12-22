@@ -6,9 +6,9 @@ import type { Browser, Page } from "playwright-core";
 import type { ScreenToolResult } from "./screen-tools";
 import { siteOf } from "./action-log";
 import {
-  DispatchGate,
   refusal,
   refusalFor,
+  type DispatchGate,
   type GateDecision,
   type GateRequest,
   type Refusal,
@@ -182,11 +182,11 @@ export class BrowserTools {
         signal: AbortSignal,
         description: string,
       ) => Promise<boolean>;
-      /** The shared dispatch gate. Without it only this class's own state is checked. */
-      gate?: DispatchGate;
+      /** The shared dispatch gate. */
+      gate: DispatchGate;
     },
   ) {
-    this.gate = deps.gate ?? new DispatchGate();
+    this.gate = deps.gate;
   }
 
   private check(

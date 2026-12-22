@@ -9,6 +9,7 @@ import {
   classifyRisk,
   decide,
   outcomeOf,
+  targetOf,
 } from "../dist/main/actions/dispatch-gate.js";
 
 const live = { active: true, stopped: false, paused: false };
@@ -82,7 +83,8 @@ for (const [name, request, state, reason] of REFUSALS)
 
 test("Stop wins over every other reason, and an approval lifts none of them", () => {
   for (const [, request, state, reason] of REFUSALS) {
-    const approved = click({ labels: ["Delete"], ...request, approvedRisk: "delete" });
+    const approved = { ...click({ labels: ["Delete"], ...request }), approvedRisk: "delete" };
+    approved.approvedTarget = targetOf(approved);
     assert.deepEqual(verdict(approved, { ...live, ...state }), ["refuse", reason]);
     assert.deepEqual(verdict(click(request), { ...live, ...state, stopped: true }), [
       "refuse",
@@ -224,19 +226,15 @@ const LABELS = {
     "Volume",
     "Sender details",
     "Cancel",
-    "OK",
-    "Yes",
     "Close",
     "Open",
     "वीडियो चलाएं",
     "खोजें",
     "Aage badho",
     "रद्द करें",
-    "How I run ten kilometres every morning",
     "Where the last post office in town went",
     "Drafts",
     "Copy",
-    "Allow",
   ],
 };
 for (const [risk, labels] of Object.entries(LABELS))
@@ -278,13 +276,94 @@ test("text on the screen can raise the risk and never lower it or approve", () =
   assert.equal(decide(click({ risk: "something new" }), live).decision, "review");
 });
 
-test("a plain OK or Yes takes the risk of the window around it", () => {
-  const ok = (label, context) => decide(click({ labels: [label], context }), live);
-  assert.equal(ok("OK", ["Cancel", "OK"]).decision, "allow");
-  assert.equal(ok("OK", ["Delete file", "OK"]).risk, "delete");
-  assert.equal(ok("हाँ", ["हटाएं"]).risk, "delete");
-  assert.equal(ok("Yes", ["Delete all messages"]).decision, "review");
-  assert.equal(ok("Play", ["Delete file"]).decision, "allow");
+test("a bare confirm button needs a review unless its dialog is known to be harmless", () => {
+  const confirm = (label, ...text) =>
+    decide(
+      click({
+        labels: [{ name: label, type: "Button" }],
+        ...(text.length ? { dialog: { title: "", text, complete: true } } : {}),
+      }),
+      live,
+    );
+  for (const label of ["Yes", "OK", "Continue", "Confirm", "हाँ", "haan", "theek hai"])
+    assert.deepEqual(
+      confirm(label),
+      { decision: "review", reason: "needs_review", risk: "unknown" },
+      label,
+    );
+  assert.equal(confirm("Yes", "Permanently delete these 40 items?").reason, "bulk_delete");
+  assert.equal(confirm("OK", "Your changes have been saved.").decision, "allow");
+});
+
+test("an approval bound to a target does not fit another one of the same risk", () => {
+  const send = click({ labels: ["Send"], targetId: "7.1" });
+  const approved = { approvedRisk: "send", approvedTarget: targetOf(send) };
+  assert.equal(decide({ ...send, ...approved }, live).decision, "allow");
+  const other = { window: { expected: win({ windowId: "9" }), current: win({ windowId: "9" }) } };
+  for (const change of [
+    { targetId: "7.2" },
+    { targetId: undefined },
+    { labels: ["Send all my files"] },
+    { labels: [{ name: "Send", type: "Hyperlink" }] },
+    { taskId: "t-2" },
+    { kind: "desktop_action" },
+    { account: { expected: "work", current: "work" } },
+    other,
+  ])
+    assert.deepEqual(
+      verdict({ ...send, ...approved, ...change }),
+      ["refuse", "target_changed"],
+      JSON.stringify(change),
+    );
+  // The target alone is not an approval, and the opaque value quotes nothing.
+  assert.equal(decide({ ...send, approvedTarget: targetOf(send) }, live).decision, "review");
+  assert.match(approved.approvedTarget, /^[\w-]{43}$/);
+});
+
+test("two unknown windows are not the same window", () => {
+  const none = { x: 0, y: 0, width: 0, height: 0 };
+  for (const missing of [
+    win({ windowId: "" }),
+    win({ windowId: "0" }),
+    win({ windowId: undefined }),
+    win({ processId: 0 }),
+    win({ processId: undefined }),
+    win({ bounds: none }),
+    win({ bounds: undefined }),
+    win({ bounds: { ...none, width: NaN, height: NaN } }),
+  ])
+    assert.deepEqual(
+      verdict(click({ window: { expected: missing, current: structuredClone(missing) } })),
+      ["refuse", "target_changed"],
+      JSON.stringify(missing),
+    );
+});
+
+test("a drawing needs the active task, no pause and the same window, and is never a risk", () => {
+  const base = { taskId: "t-1", permitted: true };
+  const same = { windowId: "22", processId: 7 };
+  for (const kind of ["draw_on_screen", "diagram_proposal"]) {
+    const draw = (window, state = live) =>
+      decide({ ...base, kind, window, labels: ["Delete all"] }, state);
+    assert.deepEqual(draw({ expected: same, current: { ...same } }), {
+      decision: "allow",
+      reason: "ok",
+      risk: "none",
+    });
+    assert.equal(draw({ expected: same, current: null }).reason, "target_changed");
+    assert.equal(draw({ expected: null, current: null }).reason, "target_changed");
+    const other = { ...same, windowId: "9" };
+    assert.equal(draw({ expected: same, current: other }).reason, "window_changed");
+    for (const [state, reason] of [
+      [{ stopped: true }, "stopped"],
+      [{ active: false }, "not_active_task"],
+      [{ paused: true }, "paused"],
+    ])
+      assert.equal(draw({ expected: same, current: same }, { ...live, ...state }).reason, reason);
+  }
+  assert.equal(decide({ ...base, kind: "draw_on_screen" }, live).reason, "target_changed");
+  // A diagram the model drew without looking at the screen is over no window.
+  assert.equal(decide({ ...base, kind: "diagram_proposal" }, live).decision, "allow");
 });
 
 test("a target with no name needs a review", () => {
@@ -327,7 +406,9 @@ test("the action kinds match the review_required message", () => {
   const rule = schema.allOf.find((r) => r.if.properties.type.const === "review_required");
   assert.deepEqual(
     [...rule.then.properties.payload.properties.kind.enum].sort(),
-    ACTION_KINDS.filter((kind) => kind !== "show_annotation").sort(),
+    ACTION_KINDS.filter(
+      (kind) => !["show_annotation", "draw_on_screen", "diagram_proposal"].includes(kind),
+    ).sort(),
   );
 });
 
@@ -366,9 +447,15 @@ test("DispatchGate fails closed when a state check throws", () => {
   assert.equal(gate.check(click(), new AbortController().signal).decision, "refuse");
 });
 
+test("DispatchGate does not act without a word on the active task", () => {
+  const signal = new AbortController().signal;
+  for (const options of [{}, { isActive: () => undefined }])
+    assert.equal(new DispatchGate(options).check(click(), signal).reason, "not_active_task");
+});
+
 test("a changed target clears invalid overlays; other refusals leave them", () => {
   let cleared = 0;
-  const gate = new DispatchGate({ targetChanged: () => cleared++ });
+  const gate = new DispatchGate({ isActive: () => true, targetChanged: () => cleared++ });
   const signal = new AbortController().signal;
   gate.check(click(), signal);
   gate.check(click({ permitted: false }), signal);
@@ -391,7 +478,8 @@ test("main gives the one gate to every tool that can act", () => {
 
 test("the gate decides well inside a few milliseconds", (t) => {
   const context = Array.from({ length: 80 }, (_, i) => `Conversation ${i} `.repeat(8));
-  const request = click({ labels: ["OK"], context }); // the slowest path: 80 long names
+  const dialog = { title: "Delete", text: context, complete: true };
+  const request = click({ labels: ["OK"], dialog }); // the slowest path: 80 long texts
   for (let i = 0; i < 50; i++) decide(request, live);
   const times = [];
   for (let i = 0; i < 300; i++) {
