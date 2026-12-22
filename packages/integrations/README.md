@@ -26,11 +26,11 @@ await host.shutdown();
 
 ## Cancellation and cleanup
 
-| Case | Behavior |
-| --- | --- |
-| `AbortSignal` aborted | Before dispatch or on a read, the call rejects with `cancelled`. If an already-dispatched non-read is aborted, the outcome is uncertain (`outcome_unknown`); it is never automatically resent. |
-| No answer within `timeoutMs` | A transport attempt rejects with `timeout`, including HTTP response-body reads. |
-| `shutdown()` | Pending reads and retry backoffs reject with `cancelled`; writes already in flight reject with `outcome_unknown`. stdio children get SIGTERM, then SIGKILL after 1 s. HTTP requests are aborted. Later calls fail. |
+| Case                         | Behavior                                                                                                                                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AbortSignal` aborted        | Before dispatch or on a read, the call rejects with `cancelled`. If an already-dispatched non-read is aborted, the outcome is uncertain (`outcome_unknown`); it is never automatically resent.                     |
+| No answer within `timeoutMs` | A transport attempt rejects with `timeout`, including HTTP response-body reads.                                                                                                                                    |
+| `shutdown()`                 | Pending reads and retry backoffs reject with `cancelled`; writes already in flight reject with `outcome_unknown`. stdio children get SIGTERM, then SIGKILL after 1 s. HTTP requests are aborted. Later calls fail. |
 
 ## Errors and retries
 

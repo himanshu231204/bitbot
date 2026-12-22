@@ -11,7 +11,8 @@
     "src"
   ],
   "dependencies": {
-    "@bitbot/contracts": "0.4.0"
+    "@bitbot/contracts": "0.4.0",
+    "ajv": "8.20.0"
   },
   "type": "module"
 }

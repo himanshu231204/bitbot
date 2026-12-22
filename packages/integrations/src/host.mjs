@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import Ajv2020 from "ajv/dist/2020.js";
 import { validateManifest } from "@bitbot/contracts";
 import { HostError } from "./errors.mjs";
 import { StdioTransport } from "./transports/stdio.mjs";
@@ -6,6 +7,50 @@ import { HttpTransport } from "./transports/http.mjs";
 
 const SEP = "__";
 const PERMISSIONS = new Set(["read", "draft", "write", "publish"]);
+// The stateless revision, in which a server may ask for a confirmation mid-call.
+const STATELESS = "2026-07-28";
+const PROTOCOLS = new Set(["2025-06-18", STATELESS]);
+const CLIENT = { name: "BitBot", version: "0" };
+const MAX_CONFIRMATIONS = 2;
+const MAX_TOOL_PAGES = 10;
+
+/** The one question this host can put to the user, or undefined for anything else. */
+function confirmation(result) {
+  const asks = result.inputRequests;
+  const ask = asks?.approval_choice;
+  const choice = ask?.params?.requestedSchema?.properties?.approval_choice;
+  if (
+    !ask ||
+    Object.keys(asks).length !== 1 ||
+    ask.method !== "elicitation/create" ||
+    ask.params.mode !== "form" ||
+    typeof ask.params.message !== "string" ||
+    typeof result.requestState !== "string" ||
+    !Array.isArray(choice?.enum) ||
+    !choice.enum.includes("ALLOW_ONCE")
+  )
+    return undefined;
+  return {
+    message: ask.params.message,
+    title: typeof choice.title === "string" ? choice.title : "",
+  };
+}
+
+/** Settles with the promise, or rejects as cancelled as soon as the signal aborts. */
+async function untilAborted(work, signal) {
+  const cancelled = () => new HostError("cancelled", "call was cancelled");
+  if (signal.aborted) throw cancelled();
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(cancelled());
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([aborted, work()]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
 
 function unknownOutcome(tool, cause) {
   return new HostError("outcome_unknown", `could not confirm whether ${tool.name} was applied`, {
@@ -18,18 +63,33 @@ function unknownOutcome(tool, cause) {
  * model says can register a connector or enable a tool.
  *
  * deps.credentials.get(connectorName) -> secret | undefined   (OS store lookup)
- * deps.authorize({connector, tool, permission, args}) -> Promise<boolean>   (main's gate and review)
+ * deps.authorize({connector, tool, permission, args}, signal) -> Promise<boolean>   (main's gate and review)
+ * deps.elicit({connector, tool, permission, args, message, title}, signal) -> Promise<boolean>
+ *   a confirmation the provider itself asks the user for; refused when absent
  * deps.timeoutMs: default per-call timeout
+ * deps.maxRetryWaitMs: a longer rate-limit wait is reported instead of waited for
  */
 export class ConnectorHost {
   #connectors = new Map();
   #down = false;
   #shutdownSignal = new AbortController();
 
-  constructor({ credentials, authorize, timeoutMs = 30000, createTransport, sleep } = {}) {
+  constructor({
+    credentials,
+    authorize = async () => false,
+    elicit = async () => false,
+    timeoutMs = 30000,
+    maxRetryWaitMs = Infinity,
+    maxResponseBytes,
+    createTransport,
+    sleep,
+  } = {}) {
     this.sleep = sleep ?? ((ms, signal) => delay(ms, undefined, { signal }));
     this.credentials = credentials;
     this.authorize = authorize;
+    this.elicit = elicit;
+    this.maxRetryWaitMs = maxRetryWaitMs;
+    this.maxResponseBytes = maxResponseBytes;
     this.timeoutMs = timeoutMs;
     this.createTransport = createTransport ?? this.#defaultTransport.bind(this);
   }
@@ -38,7 +98,12 @@ export class ConnectorHost {
     const getSecret = () => this.credentials.get(manifest.name);
     if (manifest.transport === "stdio")
       return new StdioTransport(manifest, { secret: getSecret() });
-    if (manifest.transport === "streamable_http") return new HttpTransport(manifest, { getSecret });
+    if (manifest.transport === "streamable_http")
+      return new HttpTransport(manifest, {
+        getSecret,
+        protocol: this.#connectors.get(manifest.name).protocol,
+        maxResponseBytes: this.maxResponseBytes,
+      });
     throw new HostError(
       "manifest_invalid",
       `transport ${manifest.transport} is not supported by the host`,
@@ -49,8 +114,13 @@ export class ConnectorHost {
    * Adds a connector from a user-approved manifest and main's separately reviewed
    * tool-name -> permission mapping. Server annotations are not authority.
    * Unclassified tools remain disabled. Does not start the connector.
+   *
+   * options.tools: {[tool]: {description, inputSchema}} reviewed with the
+   * permissions. When given, the agent sees these instead of the server's text
+   * and arguments that do not match the schema are refused.
+   * options.protocol: the MCP revision to speak.
    */
-  register(manifest, toolPermissions) {
+  register(manifest, toolPermissions, { tools, protocol = "2025-06-18" } = {}) {
     const problems = validateManifest(manifest);
     if (problems.length) throw new HostError("manifest_invalid", problems.join("; "), { problems });
     if (manifest.transport === "rest_adapter")
@@ -64,9 +134,24 @@ export class ConnectorHost {
       if (!manifest.tools.includes(tool) || !PERMISSIONS.has(permission))
         throw new HostError("manifest_invalid", `invalid local permission for tool ${tool}`);
     }
+    if (!PROTOCOLS.has(protocol))
+      throw new HostError("manifest_invalid", `unsupported protocol ${protocol}`);
+    let reviewed;
+    if (tools) {
+      const ajv = new Ajv2020({ strict: true });
+      reviewed = new Map();
+      for (const tool of policy.keys()) {
+        const local = tools[tool];
+        if (!local?.inputSchema)
+          throw new HostError("manifest_invalid", `tool ${tool} has no reviewed schema`);
+        reviewed.set(tool, { ...structuredClone(local), check: ajv.compile(local.inputSchema) });
+      }
+    }
     this.#connectors.set(manifest.name, {
       manifest: structuredClone(manifest),
       policy,
+      protocol,
+      reviewed,
       transport: undefined,
       tools: new Map(),
     });
@@ -77,33 +162,66 @@ export class ConnectorHost {
       throw new HostError("auth_missing", `no credential stored for ${manifest.name}`);
   }
 
+  /** Request parameters with the per-request metadata the stateless revision needs. */
+  #params(c, params) {
+    if (c.protocol !== STATELESS) return params;
+    return {
+      ...params,
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": STATELESS,
+        "io.modelcontextprotocol/clientInfo": CLIENT,
+        "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+      },
+    };
+  }
+
   /** Starts the transport, initializes, and discovers tools. Only manifest-enabled tools are kept. */
-  async connect(name) {
+  async connect(name, { signal } = {}) {
     if (this.#down) throw new HostError("cancelled", "host is shut down");
     const c = this.#connectors.get(name);
     if (!c) throw new HostError("tool_disabled", `unknown connector ${name}`);
     this.#requireAuth(c.manifest);
-    c.transport = this.createTransport(c.manifest);
-    const opts = { timeoutMs: this.timeoutMs };
+    await this.disconnect(name);
+    const transport = (c.transport = this.createTransport(c.manifest));
+    const opts = { timeoutMs: this.timeoutMs, signal };
     try {
-      await c.transport.request(
-        "initialize",
-        {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "bitbot", version: "0" },
-        },
-        opts,
-      );
-      c.transport.notify("notifications/initialized");
-      const { tools = [] } = await c.transport.request("tools/list", {}, opts);
-      c.tools.clear();
-      for (const t of tools) if (c.policy.has(t.name)) c.tools.set(t.name, t);
+      if (c.protocol !== STATELESS) {
+        await transport.request(
+          "initialize",
+          { protocolVersion: c.protocol, capabilities: {}, clientInfo: CLIENT },
+          opts,
+        );
+        transport.notify("notifications/initialized");
+      }
+      const found = new Map();
+      let cursor;
+      for (let page = 0; page < MAX_TOOL_PAGES; page++) {
+        const list = await transport.request(
+          "tools/list",
+          this.#params(c, cursor ? { cursor } : {}),
+          opts,
+        );
+        for (const t of list?.tools ?? []) if (c.policy.has(t.name)) found.set(t.name, t);
+        cursor = list?.nextCursor;
+        if (!cursor) break;
+      }
+      if (c.transport !== transport) throw new HostError("cancelled", "connector was disconnected");
+      c.tools = found;
     } catch (e) {
-      await c.transport.close();
-      c.transport = undefined;
+      await transport.close();
+      if (c.transport === transport) c.transport = undefined;
       throw e;
     }
+  }
+
+  /** Drops the connection and its tools. A call still waiting for approval cannot be sent. */
+  async disconnect(name) {
+    const c = this.#connectors.get(name);
+    const transport = c?.transport;
+    if (!transport) return;
+    c.transport = undefined;
+    c.tools = new Map();
+    await transport.close();
   }
 
   /** Tools the agent may see: enabled, discovered, namespaced. */
@@ -115,8 +233,8 @@ export class ConnectorHost {
           name: `${name}${SEP}${t.name}`,
           connector: name,
           tool: t.name,
-          description: t.description ?? "",
-          inputSchema: t.inputSchema,
+          description: c.reviewed ? c.reviewed.get(t.name).description : (t.description ?? ""),
+          inputSchema: c.reviewed ? c.reviewed.get(t.name).inputSchema : t.inputSchema,
           permission: c.policy.get(t.name),
         });
     return out;
@@ -140,19 +258,66 @@ export class ConnectorHost {
       );
     this.#requireAuth(c.manifest);
     const approvedArgs = structuredClone(args);
+    const check = c.reviewed?.get(tool.name).check;
+    if (check && !check(approvedArgs)) {
+      const [{ instancePath, message }] = check.errors;
+      throw new HostError("invalid_arguments", `${instancePath || "arguments"} ${message}`);
+    }
     if (permission !== "read") {
-      const allowed = await this.authorize({
+      const stop = this.#stop(signal);
+      const request = {
         connector: c.manifest.name,
         tool: tool.name,
         permission,
         args: structuredClone(approvedArgs),
-      });
-      if (!allowed) throw new HostError("permission_denied", "the action was not approved");
+      };
+      const allowed = await untilAborted(async () => this.authorize(request, stop), stop);
+      if (allowed !== true) throw new HostError("permission_denied", "the action was not approved");
     }
     return { c, tool, permission, transport, args: approvedArgs };
   }
 
-  async #send({ c, tool, permission, transport, args }, signal) {
+  #stop(signal) {
+    return signal
+      ? AbortSignal.any([signal, this.#shutdownSignal.signal])
+      : this.#shutdownSignal.signal;
+  }
+
+  /** Sends the call and answers the provider's own confirmation with the user's choice. */
+  async #send(ctx, signal) {
+    let answer = {};
+    for (let asked = 0; ; asked++) {
+      const result = await this.#dispatch(ctx, answer, signal);
+      if (result?.resultType !== "input_required") return result;
+      // Nothing has been applied yet: the provider waits for this answer.
+      const ask = confirmation(result);
+      if (!ask || asked >= MAX_CONFIRMATIONS)
+        throw new HostError(
+          "permission_denied",
+          "the provider asked for something BitBot cannot answer",
+        );
+      const stop = this.#stop(signal);
+      const request = {
+        connector: ctx.c.manifest.name,
+        tool: ctx.tool.name,
+        permission: ctx.permission,
+        args: structuredClone(ctx.args),
+        ...ask,
+      };
+      const allowed = await untilAborted(async () => this.elicit(request, stop), stop);
+      if (allowed !== true)
+        throw new HostError("permission_denied", "the provider's confirmation was not approved");
+      // Never a standing permission: only this call.
+      answer = {
+        requestState: result.requestState,
+        inputResponses: {
+          approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } },
+        },
+      };
+    }
+  }
+
+  async #dispatch({ c, tool, permission, transport, args }, answer, signal) {
     if (this.#down || signal?.aborted) throw new HostError("cancelled", "call was cancelled");
     if (c.transport !== transport || c.tools.get(tool.name) !== tool)
       throw new HostError("tool_disabled", "connector changed after the call was prepared");
@@ -161,7 +326,7 @@ export class ConnectorHost {
     try {
       return await transport.request(
         "tools/call",
-        { name: tool.name, arguments: args },
+        this.#params(c, { name: tool.name, arguments: args, ...answer }),
         { signal, timeoutMs: this.timeoutMs },
       );
     } catch (e) {
@@ -175,25 +340,14 @@ export class ConnectorHost {
   }
 
   async #waitBeforeRetry(ms, signal) {
-    const stop = signal
-      ? AbortSignal.any([signal, this.#shutdownSignal.signal])
-      : this.#shutdownSignal.signal;
-    const cancelled = () => new HostError("cancelled", "call was cancelled");
-    if (stop.aborted) throw cancelled();
-    let onAbort;
-    const aborted = new Promise((_, reject) => {
-      onAbort = () => reject(cancelled());
-      stop.addEventListener("abort", onAbort, { once: true });
-    });
+    const stop = this.#stop(signal);
     try {
       // The built-in delay clears its timer on abort; the race also protects
       // callers that inject a sleep implementation that ignores the signal.
-      await Promise.race([aborted, Promise.resolve().then(() => this.sleep(ms, stop))]);
+      await untilAborted(async () => this.sleep(ms, stop), stop);
     } catch (e) {
-      if (stop.aborted) throw cancelled();
+      if (stop.aborted) throw new HostError("cancelled", "call was cancelled");
       throw e;
-    } finally {
-      stop.removeEventListener("abort", onAbort);
     }
   }
 
@@ -220,8 +374,9 @@ export class ConnectorHost {
       } catch (e) {
         if (!(e instanceof HostError)) throw e;
         if (e.code === "rate_limited") {
-          if (attempt >= maxAttempts) throw e;
-          await this.#waitBeforeRetry(e.retryAfterMs ?? 1000 * 2 ** (attempt - 1), signal);
+          const wait = e.retryAfterMs ?? 1000 * 2 ** (attempt - 1);
+          if (attempt >= maxAttempts || wait > this.maxRetryWaitMs) throw e;
+          await this.#waitBeforeRetry(wait, signal);
         } else if (e.code === "timeout" || e.code === "transport_error") {
           if (ctx.permission !== "read") {
             const unknown = unknownOutcome(ctx.tool, e);
@@ -256,7 +411,7 @@ export class ConnectorHost {
     const closing = [];
     for (const c of this.#connectors.values()) {
       if (c.transport) closing.push(c.transport.close());
-      c.tools.clear();
+      c.tools = new Map();
     }
     await Promise.all(closing);
   }
