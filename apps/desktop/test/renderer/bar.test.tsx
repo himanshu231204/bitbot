@@ -29,7 +29,13 @@ type BitBot = {
   playbackFlushed: ReturnType<typeof vi.fn>;
   apiKeyStatus: ReturnType<typeof vi.fn>;
   setApiKey: ReturnType<typeof vi.fn>;
+  sessionChoice: ReturnType<typeof vi.fn>;
   removeApiKey: ReturnType<typeof vi.fn>;
+  blockList: ReturnType<typeof vi.fn>;
+  setBlockList: ReturnType<typeof vi.fn>;
+  windowShare: ReturnType<typeof vi.fn>;
+  shareableWindows: ReturnType<typeof vi.fn>;
+  chooseWindow: ReturnType<typeof vi.fn>;
   startSession: ReturnType<typeof vi.fn>;
   endSession: ReturnType<typeof vi.fn>;
   stopTask: ReturnType<typeof vi.fn>;
@@ -61,7 +67,7 @@ type BitBot = {
 let bitbot: BitBot;
 let onStateCb: ((s: string) => void) | null;
 let onMicStatusCb: ((s: { state: string; to: string }) => void) | null;
-let onScreenStatusCb: ((s: { state: string; to: string }) => void) | null;
+let onScreenStatusCb: ((s: { state: string; to: string; reason?: string }) => void) | null;
 let onMediaNoticeCb: ((n: { event: string; count: number; reason?: string }) => void) | null;
 let onCostCb: ((c: any) => void) | null;
 let onTranscriptCb: ((e: any) => void) | null;
@@ -78,8 +84,16 @@ function makeBitbot(): BitBot {
     setScreenPaused: vi.fn().mockResolvedValue(undefined),
     playbackFlushed: vi.fn(),
     apiKeyStatus: vi.fn().mockResolvedValue({ required: false, configured: false }),
+    sessionChoice: vi
+      .fn()
+      .mockResolvedValue({ selected: "fake", ollamaModel: "gemma3:4b", locked: false }),
     setApiKey: vi.fn().mockResolvedValue({ ok: true }),
     removeApiKey: vi.fn().mockResolvedValue(undefined),
+    blockList: vi.fn().mockResolvedValue([]),
+    setBlockList: vi.fn().mockImplementation(async (entries: string[]) => ({ ok: true, entries })),
+    windowShare: vi.fn().mockResolvedValue({ available: false, chosen: null }),
+    shareableWindows: vi.fn().mockResolvedValue([]),
+    chooseWindow: vi.fn().mockResolvedValue({ available: true, chosen: null }),
     startSession: vi.fn().mockResolvedValue(undefined),
     endSession: vi.fn().mockResolvedValue(undefined),
     stopTask: vi.fn().mockResolvedValue(undefined),
@@ -140,7 +154,8 @@ function makeBitbot(): BitBot {
 
 const actState = (s: string) => act(() => onStateCb!(s));
 const actMic = (s: { state: string; to: string }) => act(() => onMicStatusCb!(s));
-const actScreen = (s: { state: string; to: string }) => act(() => onScreenStatusCb!(s));
+const actScreen = (s: { state: string; to: string; reason?: string }) =>
+  act(() => onScreenStatusCb!(s));
 const actMediaNotice = (n: { event: string; count: number; reason?: string }) =>
   act(() => onMediaNoticeCb!(n));
 const actCost = (c: any) => act(() => onCostCb!(c));
@@ -786,4 +801,128 @@ test("a saved key can be replaced or removed from the bar", async () => {
     fireEvent.click(screen.getByRole("button", { name: /remove saved key/i }));
   });
   expect(bitbot.removeApiKey).toHaveBeenCalled();
+});
+
+test("a privacy pause is shown as its own state and cannot be resumed by hand", () => {
+  render(<Bar />);
+  actState("listening");
+  actMic({ state: "live", to: "gemini" });
+  actScreen({ state: "paused", to: "gemini", reason: "password" });
+  expect(document.getElementById("screen-status")).toHaveTextContent(
+    "Paused for privacy: a password field is in front",
+  );
+  expect(document.getElementById("mic-status")).toHaveTextContent("Mic live");
+  const share = document.getElementById("share")!;
+  expect(share).toHaveTextContent("Pause sharing");
+  fireEvent.click(share);
+  expect(bitbot.setScreenPaused).toHaveBeenCalledWith(true);
+});
+
+const openBlockList = async () => {
+  render(<Bar />);
+  fireEvent.click(document.getElementById("bar-expand")!);
+  await act(async () => {});
+  fireEvent.click(document.getElementById("block-list-toggle")!);
+  return document.getElementById("block-list-text") as HTMLTextAreaElement;
+};
+
+test("the block list is edited in the bar, one entry per line", async () => {
+  bitbot.blockList.mockResolvedValue(["Signal"]);
+  const field = await openBlockList();
+  expect(field.value).toBe("Signal");
+  fireEvent.change(field, { target: { value: "Signal\nMy diary\n" } });
+  await act(async () => {
+    fireEvent.submit(field.closest("form")!);
+  });
+  expect(bitbot.setBlockList).toHaveBeenCalledWith(["Signal", "My diary"]);
+  expect(document.getElementById("block-list-status")).toHaveTextContent("2 entries");
+});
+
+test("a refused block list keeps the text and shows the reason", async () => {
+  bitbot.setBlockList.mockResolvedValue({ ok: false, reason: "Each entry needs more." });
+  const field = await openBlockList();
+  fireEvent.change(field, { target: { value: "x" } });
+  await act(async () => {
+    fireEvent.submit(field.closest("form")!);
+  });
+  expect(field.value).toBe("x");
+  expect(document.getElementById("block-list-status")).toHaveTextContent("Each entry needs more.");
+});
+
+test("a block list that could not be read says so", async () => {
+  bitbot.blockList.mockResolvedValue(null);
+  await openBlockList();
+  expect(document.getElementById("block-list-status")).toHaveTextContent("could not be read");
+});
+
+test("the window picker is hidden when this computer cannot share its screen", async () => {
+  render(<Bar />);
+  await act(async () => {});
+  expect(document.getElementById("share-target")).toBeNull();
+});
+
+test("one window can be chosen before a session, and the whole desktop again", async () => {
+  const notes = { id: "22", title: "Notes" };
+  bitbot.windowShare.mockResolvedValue({ available: true, chosen: null });
+  bitbot.shareableWindows.mockResolvedValue([notes, { id: "33", title: "Mail" }]);
+  bitbot.chooseWindow.mockImplementation(async (id: string | null) => ({
+    available: true,
+    chosen: id ? notes : null,
+  }));
+  render(<Bar />);
+  await act(async () => {});
+  const select = document.getElementById("share-target") as HTMLSelectElement;
+  expect(select.value).toBe("");
+  await act(async () => {
+    fireEvent.focus(select);
+  });
+  expect([...select.options].map((o) => o.text)).toEqual(["Whole desktop", "Notes", "Mail"]);
+  await act(async () => {
+    fireEvent.change(select, { target: { value: "22" } });
+  });
+  expect(bitbot.chooseWindow).toHaveBeenLastCalledWith("22");
+  expect(select.value).toBe("22");
+  await act(async () => {
+    fireEvent.change(select, { target: { value: "" } });
+  });
+  expect(bitbot.chooseWindow).toHaveBeenLastCalledWith(null);
+  expect(select.value).toBe("");
+});
+
+test("a chosen window that is no longer listed stays chosen", async () => {
+  const gone = { id: "22", title: "Notes" };
+  bitbot.windowShare.mockResolvedValue({ available: true, chosen: gone });
+  render(<Bar />);
+  await act(async () => {});
+  const select = document.getElementById("share-target") as HTMLSelectElement;
+  await act(async () => {
+    fireEvent.focus(select);
+  });
+  expect(select.value).toBe("22");
+});
+
+test("the choice is locked during a session", async () => {
+  bitbot.windowShare.mockResolvedValue({ available: true, chosen: null });
+  render(<Bar />);
+  await act(async () => {});
+  actState("listening");
+  expect(document.getElementById("share-target")).toBeDisabled();
+});
+
+test("choosing a session that can share the screen shows the window picker", async () => {
+  bitbot.windowShare.mockResolvedValueOnce({ available: false, chosen: null });
+  bitbot.windowShare.mockResolvedValue({ available: true, chosen: null });
+  (bitbot as any).setSessionChoice = vi.fn().mockResolvedValue({
+    ok: true,
+    status: { selected: "ollama", ollamaModel: "gemma3:4b", locked: false },
+  });
+  render(<Bar />);
+  await act(async () => {});
+  expect(document.getElementById("share-target")).toBeNull();
+  await act(async () => {
+    fireEvent.change(document.querySelector("#session-picker select")!, {
+      target: { value: "ollama" },
+    });
+  });
+  expect(document.getElementById("share-target")).not.toBeNull();
 });

@@ -11,6 +11,7 @@ import type {
   ApiKeyStatus,
   AppInfo,
   BitBotApi,
+  BlockList,
   BridgeState,
   ConnectorResult,
   ConnectorStatus,
@@ -20,9 +21,14 @@ import type {
   MicFailure,
   MicStatus,
   ScreenStatus,
+  SessionChoiceStatus,
   SetApiKeyResult,
+  SetBlockListResult,
+  ShareableWindow,
+  SetSessionResult,
   SpeechAudioEvent,
   Unsubscribe,
+  WindowShareStatus,
 } from "../shared/ipc";
 
 const SET_BAR_VIEW = "bitbot:set-bar-view";
@@ -49,6 +55,13 @@ const REMOVE_API_KEY = "bitbot:remove-api-key";
 const CONNECTOR_STATUS = "bitbot:connector-status";
 const CONNECT_CONNECTOR = "bitbot:connect-connector";
 const DISCONNECT_CONNECTOR = "bitbot:disconnect-connector";
+const BLOCK_LIST = "bitbot:block-list";
+const SET_BLOCK_LIST = "bitbot:set-block-list";
+const WINDOW_SHARE = "bitbot:window-share";
+const SHAREABLE_WINDOWS = "bitbot:shareable-windows";
+const CHOOSE_WINDOW = "bitbot:choose-window";
+const SESSION_CHOICE = "bitbot:session-choice";
+const SET_SESSION_CHOICE = "bitbot:set-session-choice";
 
 const STATE = "bitbot:state";
 const SCREEN = "bitbot:screen";
@@ -81,6 +94,15 @@ const api: BitBotApi = {
   apiKeyStatus: () => ipcRenderer.invoke(API_KEY_STATUS) as Promise<ApiKeyStatus>,
   setApiKey: (key) => ipcRenderer.invoke(SET_API_KEY, key) as Promise<SetApiKeyResult>,
   removeApiKey: () => ipcRenderer.invoke(REMOVE_API_KEY) as Promise<void>,
+  blockList: () => ipcRenderer.invoke(BLOCK_LIST) as Promise<BlockList>,
+  setBlockList: (entries) =>
+    ipcRenderer.invoke(SET_BLOCK_LIST, entries) as Promise<SetBlockListResult>,
+  windowShare: () => ipcRenderer.invoke(WINDOW_SHARE) as Promise<WindowShareStatus>,
+  shareableWindows: () => ipcRenderer.invoke(SHAREABLE_WINDOWS) as Promise<ShareableWindow[]>,
+  chooseWindow: (id) => ipcRenderer.invoke(CHOOSE_WINDOW, id) as Promise<WindowShareStatus>,
+  sessionChoice: () => ipcRenderer.invoke(SESSION_CHOICE) as Promise<SessionChoiceStatus>,
+  setSessionChoice: (kind, ollamaModel) =>
+    ipcRenderer.invoke(SET_SESSION_CHOICE, kind, ollamaModel) as Promise<SetSessionResult>,
   startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,

@@ -183,3 +183,14 @@ test("formatUsd shows cents, and says so when the spend is below a cent", () => 
   assert.equal(formatUsd(0.01), "$0.01");
   assert.equal(formatUsd(1.234), "$1.23");
 });
+
+test("a new session can bring a new limit", () => {
+  let fired = 0;
+  const m = new CostMeter({ pricing: PRICING, limitUsd: null, onLimit: () => fired++ });
+  m.reset(0.000001);
+  assert.equal(m.status.limitUsd, 0.000001);
+  m.addUsage(1000, 1000);
+  assert.equal(fired, 1);
+  m.reset(null);
+  assert.equal(m.status.limitUsd, null);
+});

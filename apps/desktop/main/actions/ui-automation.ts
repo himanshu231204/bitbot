@@ -86,6 +86,8 @@ export interface FocusedInputTarget {
 export interface UiaSnapshot {
   inputAvailable: boolean;
   id: string;
+  /** The window that was read, so the privacy guard can tell it is the one it checked. */
+  windowId: string;
   /** Target-window DPI awareness value, not a monitor-coordinate scale. */
   dpi: number;
   bounds: UiaBounds;
@@ -319,6 +321,7 @@ export class UiaReader {
     this.latest = { id, observation, refs };
     return {
       id,
+      windowId: observation.windowId,
       inputAvailable: observation.focusedInput !== null,
       dpi: observation.dpi,
       bounds: { ...observation.bounds },
