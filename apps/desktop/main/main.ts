@@ -1807,7 +1807,9 @@ function registerIpc(
   ipcMain.handle(CHANNELS.finishWelcome, (event) => {
     if (fromBar(event)) preferences.set("welcomed", true);
   });
-  ipcMain.handle(CHANNELS.pointerSpeed, () => pointerSpeed().value);
+  ipcMain.handle(CHANNELS.pointerSpeed, (event) =>
+    fromBar(event) ? pointerSpeed().value : "balanced",
+  );
   ipcMain.handle(
     CHANNELS.setPointerSpeed,
     (event, speed: unknown): boolean => fromBar(event) && pointerSpeed().set(speed),
