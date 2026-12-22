@@ -1,0 +1,191 @@
+/**
+ * Asks Windows which window is in front and whether a password field has focus
+ * (#44). A one-shot PowerShell takes about a second to start and this is asked
+ * twice per frame, so one fixed host stays up while the screen is shared.
+ *
+ * Every failure (no host, a timeout, an odd answer) is null, which the privacy
+ * guard treats as "do not share". Titles stay in main and are never logged.
+ */
+import { spawn } from "node:child_process";
+import path from "node:path";
+
+import { powershellArgs, powershellEnv, powershellExecutable } from "../actions/powershell-host";
+import { unpackedScriptPath } from "../actions/ui-automation";
+
+export interface WindowDetails {
+  processId: number;
+  processName: string;
+  title: string;
+}
+
+export interface ForegroundObservation extends WindowDetails {
+  windowId: string;
+  /** The focused control is a password field. Always false when `own` is true. */
+  password: boolean;
+  /** BitBot's own window is in front, so this describes the window behind it. */
+  own: boolean;
+}
+
+/** PowerShell hosts are built into dist/main/actions and unpacked from the ASAR there. */
+const ACTIONS_DIR = path.join(__dirname, "..", "actions");
+/** A capture tick is 1 s, so a check that takes longer than this is not useful. */
+const TIMEOUT_MS = 1500;
+/** Loading UI Automation is slow the first time, above all on a busy machine. */
+const START_TIMEOUT_MS = 15_000;
+const MAX_TITLE = 4096;
+const MAX_LINE = 64 * 1024;
+
+interface HostChild {
+  stdin: {
+    write(line: string): unknown;
+    end(): void;
+    on(event: "error", cb: () => void): void;
+  } | null;
+  stdout: {
+    setEncoding(encoding: "utf8"): void;
+    on(event: "data", cb: (chunk: string) => void): void;
+  } | null;
+  on(event: "error" | "exit", cb: () => void): void;
+  kill(): void;
+}
+type Spawn = (
+  command: string,
+  args: string[],
+  options: {
+    env: Record<string, string>;
+    windowsHide: boolean;
+    stdio: ["pipe", "pipe", "ignore"];
+  },
+) => HostChild;
+
+export interface ForegroundWatchOptions {
+  /** Electron main's process, which owns every BitBot window. */
+  ownProcessId?: number;
+  env?: Record<string, string | undefined>;
+  script?: string;
+  spawn?: Spawn;
+  timeoutMs?: number;
+  startTimeoutMs?: number;
+}
+
+interface Host {
+  child: HostChild;
+  answered: boolean;
+  buffered: string;
+}
+
+function details(value: unknown): WindowDetails | null {
+  if (!value || typeof value !== "object") return null;
+  const { processId, processName, title } = value as Record<string, unknown>;
+  if (!Number.isSafeInteger(processId) || (processId as number) <= 0) return null;
+  if (typeof processName !== "string" || !processName || processName.length > 260) return null;
+  if (typeof title !== "string" || title.length > MAX_TITLE) return null;
+  return { processId: processId as number, processName, title };
+}
+
+function parse(value: Record<string, unknown>): ForegroundObservation | null {
+  const window = details(value);
+  const { windowId, password, own } = value;
+  if (!window || value.ok !== true) return null;
+  if (typeof windowId !== "string" || !/^[1-9]\d{0,19}$/.test(windowId)) return null;
+  if (typeof password !== "boolean" || typeof own !== "boolean") return null;
+  return { windowId, ...window, password, own };
+}
+
+export class ForegroundWatch {
+  private host: Host | null = null;
+  private sequence = 0;
+  private readonly pending = new Map<
+    number,
+    { resolve(value: ForegroundObservation | null): void; timer: NodeJS.Timeout }
+  >();
+
+  constructor(private readonly options: ForegroundWatchOptions = {}) {}
+
+  observe(): Promise<ForegroundObservation | null> {
+    const host = this.host ?? this.launch();
+    if (!host) return Promise.resolve(null);
+    const seq = ++this.sequence;
+    return new Promise((resolve) => {
+      const limit = host.answered
+        ? (this.options.timeoutMs ?? TIMEOUT_MS)
+        : (this.options.startTimeoutMs ?? START_TIMEOUT_MS);
+      // A stuck host answers nothing, so replace it instead of queueing behind it.
+      const timer = setTimeout(() => this.close(), limit);
+      this.pending.set(seq, { resolve, timer });
+      host.child.stdin?.write(`check ${seq} ${this.options.ownProcessId ?? process.pid} 0\n`);
+    });
+  }
+
+  /** Stop the host and answer everything outstanding with null. The next observe starts another. */
+  close(): void {
+    const host = this.host;
+    this.host = null;
+    for (const { resolve, timer } of this.pending.values()) {
+      clearTimeout(timer);
+      resolve(null);
+    }
+    this.pending.clear();
+    if (!host) return;
+    try {
+      host.child.stdin?.end();
+    } catch {
+      // The host already exited.
+    }
+    host.child.kill();
+  }
+
+  private launch(): Host | null {
+    const source = this.options.env ?? process.env;
+    const executable = powershellExecutable(source);
+    const env = powershellEnv(source);
+    if (!executable || !env) return null;
+    const run = this.options.spawn ?? (spawn as unknown as Spawn);
+    const script = this.options.script ?? unpackedScriptPath("foreground-guard.ps1", ACTIONS_DIR);
+    let child: HostChild;
+    try {
+      child = run(executable, powershellArgs(script), {
+        env,
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+    } catch {
+      return null;
+    }
+    const host: Host = { child, answered: false, buffered: "" };
+    const lost = () => {
+      if (this.host === host) this.close();
+    };
+    child.on("error", lost);
+    child.on("exit", lost);
+    child.stdin?.on("error", lost);
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => this.onData(host, chunk));
+    this.host = host;
+    return host;
+  }
+
+  private onData(host: Host, chunk: string): void {
+    if (this.host !== host) return;
+    host.buffered += chunk;
+    const lines = host.buffered.split(/\r?\n/);
+    host.buffered = lines.pop() ?? "";
+    if (host.buffered.length > MAX_LINE) return this.close();
+    for (const line of lines) {
+      let value: unknown;
+      try {
+        value = JSON.parse(line);
+      } catch {
+        return this.close();
+      }
+      if (!value || typeof value !== "object") return this.close();
+      const answer = value as Record<string, unknown>;
+      const waiting = this.pending.get(answer.seq as number);
+      if (!waiting) continue;
+      this.pending.delete(answer.seq as number);
+      clearTimeout(waiting.timer);
+      host.answered = true;
+      waiting.resolve(parse(answer));
+    }
+  }
+}

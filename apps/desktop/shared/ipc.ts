@@ -29,6 +29,8 @@ export const CHANNELS = {
   apiKeyStatus: "bitbot:api-key-status",
   setApiKey: "bitbot:set-api-key",
   removeApiKey: "bitbot:remove-api-key",
+  blockList: "bitbot:block-list",
+  setBlockList: "bitbot:set-block-list",
 } as const;
 
 /** Main → renderer events. */
@@ -74,11 +76,28 @@ export type ScreenSharing = "local" | "gemini" | null;
 
 export type ScreenDestination = "gemini" | "local";
 export type ScreenState = "off" | "active" | "paused";
+/** Why the privacy guard is holding sharing back (docs/privacy.md). */
+export type PrivacyReason =
+  | "checking"
+  | "check_failed"
+  | "password"
+  | "sensitive_window"
+  | "blocked_window"
+  | "list_unreadable";
 /** Screen sharing state and where frames go. */
 export interface ScreenStatus {
   state: ScreenState;
   to: ScreenDestination;
+  /** Set only when the privacy guard paused sharing; absent when the user did. */
+  reason?: PrivacyReason;
 }
+
+/**
+ * The user's own list of windows that pause sharing. Null means the saved list
+ * could not be read, so sharing stays paused until it is saved again.
+ */
+export type BlockList = string[] | null;
+export type SetBlockListResult = { ok: true; entries: string[] } | { ok: false; reason: string };
 
 export type MediaNoticeEvent =
   "audio_dropped" | "frame_dropped" | "discontinuity" | "reconnecting" | "reconnected";
@@ -186,6 +205,9 @@ export interface BitBotApi {
   /** Save the key in the OS key store. There is no way to read it back. */
   setApiKey(key: string): Promise<SetApiKeyResult>;
   removeApiKey(): Promise<void>;
+  /** Windows that pause sharing, by part of a title or program name. */
+  blockList(): Promise<BlockList>;
+  setBlockList(entries: string[]): Promise<SetBlockListResult>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;

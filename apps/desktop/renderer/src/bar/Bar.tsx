@@ -11,6 +11,7 @@ import type {
   ScreenStatus,
   TranscriptEvent,
 } from "../../../shared/ipc";
+import { pausedByUser } from "../../../shared/sharing";
 import { addTranscriptEvent, Transcript } from "../transcript";
 import { DiagramCanvas } from "../canvas/DiagramCanvas";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ import { BarHeader } from "./BarHeader";
 import { formatCost, formatMediaNotice, STATUS } from "./format";
 import { useDoubleEscapeStop, useMicCapture, useMuteShortcut, useSpeechPlayback } from "./hooks";
 import { MemoryControls } from "./MemoryControls";
+import { PrivacyControls } from "./PrivacyControls";
 import { SessionControls } from "./SessionControls";
 
 declare global {
@@ -176,7 +178,7 @@ export function Bar() {
   const screenOff = screenStatus.state === "off";
   const toggleScreenPause = () => {
     if (screenOff) return;
-    const nextPaused = screenStatus.state === "active";
+    const nextPaused = !pausedByUser(screenStatus);
     window.bitbot
       .setScreenPaused(nextPaused)
       .catch(() =>
@@ -324,6 +326,8 @@ export function Bar() {
         {diagram && <DiagramCanvas key={diagram.version} diagram={diagram.event.diagram} />}
 
         <MemoryControls memory={memory} onToggle={toggleMemory} onForget={forgetMemory} />
+
+        <PrivacyControls />
 
         <footer
           id="about"

@@ -30,6 +30,8 @@ type BitBot = {
   apiKeyStatus: ReturnType<typeof vi.fn>;
   setApiKey: ReturnType<typeof vi.fn>;
   removeApiKey: ReturnType<typeof vi.fn>;
+  blockList: ReturnType<typeof vi.fn>;
+  setBlockList: ReturnType<typeof vi.fn>;
   startSession: ReturnType<typeof vi.fn>;
   endSession: ReturnType<typeof vi.fn>;
   stopTask: ReturnType<typeof vi.fn>;
@@ -57,7 +59,7 @@ type BitBot = {
 let bitbot: BitBot;
 let onStateCb: ((s: string) => void) | null;
 let onMicStatusCb: ((s: { state: string; to: string }) => void) | null;
-let onScreenStatusCb: ((s: { state: string; to: string }) => void) | null;
+let onScreenStatusCb: ((s: { state: string; to: string; reason?: string }) => void) | null;
 let onMediaNoticeCb: ((n: { event: string; count: number; reason?: string }) => void) | null;
 let onCostCb: ((c: any) => void) | null;
 let onTranscriptCb: ((e: any) => void) | null;
@@ -76,6 +78,8 @@ function makeBitbot(): BitBot {
     apiKeyStatus: vi.fn().mockResolvedValue({ required: false, configured: false }),
     setApiKey: vi.fn().mockResolvedValue({ ok: true }),
     removeApiKey: vi.fn().mockResolvedValue(undefined),
+    blockList: vi.fn().mockResolvedValue([]),
+    setBlockList: vi.fn().mockImplementation(async (entries: string[]) => ({ ok: true, entries })),
     startSession: vi.fn().mockResolvedValue(undefined),
     endSession: vi.fn().mockResolvedValue(undefined),
     stopTask: vi.fn().mockResolvedValue(undefined),
@@ -132,7 +136,8 @@ function makeBitbot(): BitBot {
 
 const actState = (s: string) => act(() => onStateCb!(s));
 const actMic = (s: { state: string; to: string }) => act(() => onMicStatusCb!(s));
-const actScreen = (s: { state: string; to: string }) => act(() => onScreenStatusCb!(s));
+const actScreen = (s: { state: string; to: string; reason?: string }) =>
+  act(() => onScreenStatusCb!(s));
 const actMediaNotice = (n: { event: string; count: number; reason?: string }) =>
   act(() => onMediaNoticeCb!(n));
 const actCost = (c: any) => act(() => onCostCb!(c));
@@ -778,4 +783,56 @@ test("a saved key can be replaced or removed from the bar", async () => {
     fireEvent.click(screen.getByRole("button", { name: /remove saved key/i }));
   });
   expect(bitbot.removeApiKey).toHaveBeenCalled();
+});
+
+test("a privacy pause is shown as its own state and cannot be resumed by hand", () => {
+  render(<Bar />);
+  actState("listening");
+  actMic({ state: "live", to: "gemini" });
+  actScreen({ state: "paused", to: "gemini", reason: "password" });
+  expect(document.getElementById("screen-status")).toHaveTextContent(
+    "Paused for privacy: a password field is in front",
+  );
+  expect(document.getElementById("mic-status")).toHaveTextContent("Mic live");
+  const share = document.getElementById("share")!;
+  expect(share).toHaveTextContent("Pause sharing");
+  fireEvent.click(share);
+  expect(bitbot.setScreenPaused).toHaveBeenCalledWith(true);
+});
+
+const openBlockList = async () => {
+  render(<Bar />);
+  fireEvent.click(document.getElementById("bar-expand")!);
+  await act(async () => {});
+  fireEvent.click(document.getElementById("block-list-toggle")!);
+  return document.getElementById("block-list-text") as HTMLTextAreaElement;
+};
+
+test("the block list is edited in the bar, one entry per line", async () => {
+  bitbot.blockList.mockResolvedValue(["Signal"]);
+  const field = await openBlockList();
+  expect(field.value).toBe("Signal");
+  fireEvent.change(field, { target: { value: "Signal\nMy diary\n" } });
+  await act(async () => {
+    fireEvent.submit(field.closest("form")!);
+  });
+  expect(bitbot.setBlockList).toHaveBeenCalledWith(["Signal", "My diary"]);
+  expect(document.getElementById("block-list-status")).toHaveTextContent("2 entries");
+});
+
+test("a refused block list keeps the text and shows the reason", async () => {
+  bitbot.setBlockList.mockResolvedValue({ ok: false, reason: "Each entry needs more." });
+  const field = await openBlockList();
+  fireEvent.change(field, { target: { value: "x" } });
+  await act(async () => {
+    fireEvent.submit(field.closest("form")!);
+  });
+  expect(field.value).toBe("x");
+  expect(document.getElementById("block-list-status")).toHaveTextContent("Each entry needs more.");
+});
+
+test("a block list that could not be read says so", async () => {
+  bitbot.blockList.mockResolvedValue(null);
+  await openBlockList();
+  expect(document.getElementById("block-list-status")).toHaveTextContent("could not be read");
 });

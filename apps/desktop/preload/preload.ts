@@ -11,6 +11,7 @@ import type {
   ApiKeyStatus,
   AppInfo,
   BitBotApi,
+  BlockList,
   BridgeState,
   CostStatus,
   MediaNotice,
@@ -19,6 +20,7 @@ import type {
   MicStatus,
   ScreenStatus,
   SetApiKeyResult,
+  SetBlockListResult,
   SpeechAudioEvent,
   Unsubscribe,
 } from "../shared/ipc";
@@ -44,6 +46,8 @@ const FORGET_MEMORY = "bitbot:forget-memory";
 const API_KEY_STATUS = "bitbot:api-key-status";
 const SET_API_KEY = "bitbot:set-api-key";
 const REMOVE_API_KEY = "bitbot:remove-api-key";
+const BLOCK_LIST = "bitbot:block-list";
+const SET_BLOCK_LIST = "bitbot:set-block-list";
 
 const STATE = "bitbot:state";
 const SCREEN = "bitbot:screen";
@@ -75,6 +79,9 @@ const api: BitBotApi = {
   apiKeyStatus: () => ipcRenderer.invoke(API_KEY_STATUS) as Promise<ApiKeyStatus>,
   setApiKey: (key) => ipcRenderer.invoke(SET_API_KEY, key) as Promise<SetApiKeyResult>,
   removeApiKey: () => ipcRenderer.invoke(REMOVE_API_KEY) as Promise<void>,
+  blockList: () => ipcRenderer.invoke(BLOCK_LIST) as Promise<BlockList>,
+  setBlockList: (entries) =>
+    ipcRenderer.invoke(SET_BLOCK_LIST, entries) as Promise<SetBlockListResult>,
   startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,
