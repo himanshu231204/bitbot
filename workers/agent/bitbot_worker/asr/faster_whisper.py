@@ -5,7 +5,9 @@ converted model. The folder must be complete, because the library downloads
 what is missing; BitBot never fetches a model by itself.
 
 Whisper is not a streaming model. This transcribes the utterance so far every
-half second and once more after a pause, so partial text can change.
+half second and once more after a pause, so partial text can change. It starts
+listening only after a pause, so it never reports the end of a sentence whose
+beginning it missed.
 """
 
 from __future__ import annotations
@@ -66,6 +68,7 @@ class FasterWhisperRecognizer:
         self._new_ms = 0
         self._quiet_ms = 0
         self._speaking = False
+        self._after_pause = False
         self._lead_in.clear()
 
     def close(self) -> None:
@@ -76,13 +79,18 @@ class FasterWhisperRecognizer:
         ms = len(pcm) // BYTES_PER_MS
         level = _level(pcm)
         loud = level >= max(MIN_LEVEL, self._floor * OVER_FLOOR)
-        if not loud:
-            self._floor += (level - self._floor) * 0.1
+        # Follow quiet quickly, and lasting noise slowly so it cannot pass for speech.
+        self._floor += (level - self._floor) * (0.001 if loud else 0.1)
         if not self._speaking:
             if not loud:
+                self._quiet_ms += ms
+                self._after_pause = self._after_pause or self._quiet_ms >= END_AFTER_MS
                 self._lead_in.append(pcm)
                 while sum(map(len, self._lead_in)) > LEAD_IN_MS * BYTES_PER_MS:
                     self._lead_in.popleft()
+                return []
+            self._quiet_ms = 0
+            if not self._after_pause:
                 return []
             self._speaking = True
             for earlier in self._lead_in:
@@ -92,13 +100,15 @@ class FasterWhisperRecognizer:
         self._quiet_ms = 0 if loud else self._quiet_ms + ms
         if loud:
             self._new_ms += ms
-        if (
-            self._quiet_ms >= END_AFTER_MS
-            or len(self._utterance) >= MAX_UTTERANCE_MS * BYTES_PER_MS
-        ):
+        if self._quiet_ms >= END_AFTER_MS:
             text = self._transcribe()
             self.reset()
+            self._after_pause = True
             return [Hypothesis(text, True)]
+        if len(self._utterance) >= MAX_UTTERANCE_MS * BYTES_PER_MS:
+            # Its end would be cut off, and with it perhaps a "no".
+            self.reset()
+            return [Hypothesis("", True)]
         if self._new_ms >= PARTIAL_EVERY_MS:
             self._new_ms = 0
             return [Hypothesis(self._transcribe(), False)]
