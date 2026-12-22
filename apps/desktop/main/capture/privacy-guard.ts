@@ -40,6 +40,12 @@ export class PrivacyGuard {
    * Kept while the user has paused, because they resume from that bar.
    */
   private readonly known = new Map<string, "clean" | "password">();
+  /**
+   * The last window in front that was not BitBot's had a password field. It may
+   * be an untitled popup, which is not reported once the bar is in front, so
+   * nothing is allowed until some other window has been in front.
+   */
+  private passwordInFront = false;
   private answeredAt = 0;
 
   constructor(private readonly options: PrivacyGuardOptions) {}
@@ -66,6 +72,7 @@ export class PrivacyGuard {
     this.run = null;
     this.blocked = "checking";
     this.known.clear();
+    this.passwordInFront = false;
   }
 
   /** Look again. Returns what was in front if sharing is allowed, otherwise null. */
@@ -97,7 +104,10 @@ export class PrivacyGuard {
       for (const [id, state] of this.known) if (state === "clean") this.known.delete(id);
     }
     this.answeredAt = now;
-    if (!seen.own) this.known.set(key(seen.windowId, seen), seen.password ? "password" : "clean");
+    if (!seen.own) {
+      this.known.set(key(seen.windowId, seen), seen.password ? "password" : "clean");
+      this.passwordInFront = seen.password;
+    }
     const { target } = this;
     const windows: (WindowDetails & { windowId: string })[] = [seen, ...(seen.above ?? [])];
     if (target) {
@@ -112,7 +122,8 @@ export class PrivacyGuard {
     }
     const state = (window: WindowDetails & { windowId: string }) =>
       this.known.get(key(window.windowId, window));
-    if (windows.some((window) => state(window) === "password")) return "password";
+    if (this.passwordInFront || windows.some((window) => state(window) === "password"))
+      return "password";
     if (windows.some(isBuiltInSensitive)) return "sensitive_window";
     const list = this.options.blockList();
     if (!list) return "list_unreadable";
