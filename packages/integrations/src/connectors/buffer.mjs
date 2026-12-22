@@ -89,10 +89,13 @@ function* objects(value, depth = 0) {
   for (const item of Object.values(value)) yield* objects(item, depth + 1);
 }
 
+/** The signed-in email in a get_account reply, or undefined. */
+const accountOf = (reply) => [...objects(reply)].map((o) => text(o.email)).find(Boolean);
+
 /** Names behind the opaque channel ID, read from Buffer itself. Refuses when unsure. */
 async function resolveChannel(channelId, read) {
   const account = await read("get_account", {});
-  const email = [...objects(account)].map((o) => text(o.email)).find(Boolean);
+  const email = accountOf(account);
   const orgs = [];
   for (const o of objects(account))
     if (Array.isArray(o.organizations))
@@ -130,6 +133,7 @@ export const BUFFER = Object.freeze({
   },
   toolPermissions: Object.fromEntries(Object.entries(TOOLS).map(([n, t]) => [n, t.permission])),
   tools: TOOLS,
+  accountOf,
 
   /** What the user has to see before a post is saved. `read` calls a read tool and parses it. */
   async describe({ tool, args, read }) {

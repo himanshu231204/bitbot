@@ -29,6 +29,9 @@ export const CHANNELS = {
   apiKeyStatus: "bitbot:api-key-status",
   setApiKey: "bitbot:set-api-key",
   removeApiKey: "bitbot:remove-api-key",
+  connectorStatus: "bitbot:connector-status",
+  connectConnector: "bitbot:connect-connector",
+  disconnectConnector: "bitbot:disconnect-connector",
 } as const;
 
 /** Main → renderer events. */
@@ -43,6 +46,7 @@ export const EVENTS = {
   error: "bitbot:error",
   mic: "bitbot:mic",
   speechAudio: "bitbot:speech-audio",
+  connectors: "bitbot:connectors",
 } as const;
 
 /** Longest typed request, in characters. Main and the bar both enforce it. */
@@ -81,10 +85,20 @@ export interface ScreenStatus {
 }
 
 export type MediaNoticeEvent =
-  "audio_dropped" | "frame_dropped" | "discontinuity" | "reconnecting" | "reconnected";
+  | "audio_dropped"
+  | "frame_dropped"
+  | "discontinuity"
+  | "reconnecting"
+  | "reconnected";
 
 export type MediaNoticeReason =
-  "backpressure" | "mute" | "pause" | "reconnect" | "go_away" | "stream_error" | "timeout";
+  | "backpressure"
+  | "mute"
+  | "pause"
+  | "reconnect"
+  | "go_away"
+  | "stream_error"
+  | "timeout";
 
 /** Fixed-enum diagnostic notice about media drops, discontinuities, or reconnects. */
 export interface MediaNotice {
@@ -168,6 +182,18 @@ export interface MemoryStatus {
   count: number;
 }
 
+/** One connector row in the bar (#41, #49, #50). Never contains a credential. */
+export interface ConnectorStatus {
+  id: "gmail" | "buffer" | "git";
+  title: string;
+  /** expired: the provider no longer accepts the sign-in; connect again. */
+  state: "off" | "connecting" | "on" | "expired";
+  /** The connected account, or the folder for Git status. */
+  account: string | null;
+}
+
+export type ConnectorResult = { ok: true } | { ok: false; reason: string };
+
 export type Unsubscribe = () => void;
 
 /** What the preload exposes on `window.bitbot`. */
@@ -218,4 +244,16 @@ export interface BitBotApi {
   onSpeechAudio(cb: (event: SpeechAudioEvent) => void): Unsubscribe;
   onDiagram(cb: (event: DiagramEvent) => void): Unsubscribe;
   onError(cb: (error: BridgeError) => void): Unsubscribe;
+  connectorStatus(): Promise<ConnectorStatus[]>;
+  /**
+   * Connect one connector. Main asks the user to confirm in its own dialog.
+   * Credentials go to main once and cannot be read back.
+   */
+  connectConnector(
+    id: ConnectorStatus["id"],
+    input?: Record<string, string>,
+  ): Promise<ConnectorResult>;
+  /** Cancels pending work and deletes the saved credential. */
+  disconnectConnector(id: ConnectorStatus["id"]): Promise<void>;
+  onConnectors(cb: (status: ConnectorStatus[]) => void): Unsubscribe;
 }

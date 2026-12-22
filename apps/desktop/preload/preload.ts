@@ -12,6 +12,8 @@ import type {
   AppInfo,
   BitBotApi,
   BridgeState,
+  ConnectorResult,
+  ConnectorStatus,
   CostStatus,
   MediaNotice,
   MemoryStatus,
@@ -44,6 +46,9 @@ const FORGET_MEMORY = "bitbot:forget-memory";
 const API_KEY_STATUS = "bitbot:api-key-status";
 const SET_API_KEY = "bitbot:set-api-key";
 const REMOVE_API_KEY = "bitbot:remove-api-key";
+const CONNECTOR_STATUS = "bitbot:connector-status";
+const CONNECT_CONNECTOR = "bitbot:connect-connector";
+const DISCONNECT_CONNECTOR = "bitbot:disconnect-connector";
 
 const STATE = "bitbot:state";
 const SCREEN = "bitbot:screen";
@@ -55,6 +60,7 @@ const DIAGRAM = "bitbot:diagram";
 const ERROR = "bitbot:error";
 const MIC = "bitbot:mic";
 const SPEECH_AUDIO = "bitbot:speech-audio";
+const CONNECTORS = "bitbot:connectors";
 
 /** Subscribe to one main → renderer event; the callback never sees the IPC event object. */
 function on<T>(channel: string, cb: (value: T) => void): Unsubscribe {
@@ -98,6 +104,11 @@ const api: BitBotApi = {
   onSpeechAudio: (cb) => on<SpeechAudioEvent>(SPEECH_AUDIO, cb),
   onDiagram: (cb) => on(DIAGRAM, cb),
   onError: (cb) => on(ERROR, cb),
+  connectorStatus: () => ipcRenderer.invoke(CONNECTOR_STATUS) as Promise<ConnectorStatus[]>,
+  connectConnector: (id, input) =>
+    ipcRenderer.invoke(CONNECT_CONNECTOR, id, input) as Promise<ConnectorResult>,
+  disconnectConnector: (id) => ipcRenderer.invoke(DISCONNECT_CONNECTOR, id) as Promise<void>,
+  onConnectors: (cb) => on<ConnectorStatus[]>(CONNECTORS, cb),
 };
 
 contextBridge.exposeInMainWorld("bitbot", api);

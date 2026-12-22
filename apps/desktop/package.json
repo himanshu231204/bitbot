@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@bitbot/contracts": "0.4.0",
+    "@bitbot/integrations": "0.4.0",
     "@xyflow/react": "13.1.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
