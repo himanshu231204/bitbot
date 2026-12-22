@@ -119,6 +119,10 @@ class Worker:
         self._latest_pending_voice_seq: int | None = None
         self._active_voice_seq: int | None = None
         self._active_turn_start_sent = False
+        # First-output stages already timed for the active task, and whether
+        # the worker may time them itself (typed turns only).
+        self._stamped: set[str] = set()
+        self._stamp_outputs = False
         self._retired_voice_seqs: OrderedDict[int, None] = OrderedDict()
         # Long-term memory belongs to Electron main. This only records whether
         # the user turned it on, and what each task said, to propose a recap.
@@ -343,6 +347,7 @@ class Worker:
         self._task_turn[task_id] = self._turn
         self.active_task = task_id
         self._active_turn_start_sent = False
+        self._stamped.clear()
 
         if source["kind"] == "voice" and "turn_seq" in source:
             turn_seq = source["turn_seq"]
@@ -376,6 +381,7 @@ class Worker:
         self._drop_pending_voice_turns()
         self._active_voice_seq = None
         text = source["text"] if source["kind"] == "text" else None
+        self._stamp_outputs = text is not None
         if text is not None:
             self._note(task_id, "user", text, True)
             self.emit("transcript", task_id, {"role": "user", "text": text, "final": True})
@@ -576,11 +582,13 @@ class Worker:
             if event.text:
                 self.emit("speech", task_id, {"text": event.text})
         elif event.kind == "audio":
+            self._stamp_first(task_id, "first_audio", "audio")
             if event.data and self._audio_out:
                 self._audio_out(task_id, event.data)
         elif event.kind == "interrupted":
             self.emit("interrupted", task_id)
         elif event.kind == "tool_call":
+            self._stamp_first(task_id, "first_tool_call")
             self._on_tool_call(task_id, event)
         elif event.kind == "timing":
             if self._timing_enabled:
@@ -596,6 +604,15 @@ class Worker:
             self._completed_task = task_id
             self.emit("complete", task_id)
             self._propose_recap(task_id)
+
+    def _stamp_first(self, task_id: str, stage: str, media: str | None = None) -> None:
+        """Time a first output for sessions that do not stamp it themselves (#22).
+
+        Not for voice turns: their output can be held until main authorizes the
+        turn, so the time here would not be when it arrived.
+        """
+        if self._timing_enabled and self._stamp_outputs:
+            self._emit_timing(task_id, stage=stage, at_ms=time.monotonic() * 1000.0, media=media)
 
     def _emit_timing_event(self, task_id: str | None, event: LiveEvent) -> None:
         if event.stage not in _TIMING_STAGES or event.at_ms < 0:
@@ -627,6 +644,10 @@ class Worker:
         dropped_audio: int | None = None,
         dropped_frames: int | None = None,
     ) -> None:
+        if task_id is not None and stage in ("first_audio", "first_tool_call"):
+            if stage in self._stamped:
+                return
+            self._stamped.add(stage)
         payload: dict[str, Any] = {"stage": stage, "at_ms": max(0.0, float(at_ms))}
         if media is not None:
             payload["media"] = media
