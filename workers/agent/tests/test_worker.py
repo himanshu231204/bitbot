@@ -1264,5 +1264,52 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.code, "invalid_arguments")
 
 
+class RouteTimingTests(unittest.IsolatedAsyncioTestCase):
+    """First audio and first tool call are timed for every route, once per task (#22)."""
+
+    async def _stages(self, harness, task_id):
+        await harness.wait_for(lambda m: m["type"] == "complete" and m["task_id"] == task_id)
+        return [m["payload"]["stage"] for m in harness.of(task_id, "timing")]
+
+    async def test_a_session_without_its_own_timing_is_timed_by_the_worker(self):
+        async with Harness() as h:
+            await h.send(
+                protocol.make("media_state", None, {"mic": "off", "screen": "off", "timing": True})
+            )
+            await h.send(request("t-1", "say hello"))
+            self.assertEqual(await self._stages(h, "t-1"), ["turn_start", "first_audio"])
+            await h.send(request("t-2", "release pipeline"))
+            self.assertEqual(await self._stages(h, "t-2"), ["turn_start", "first_tool_call"])
+            for message in h.out:
+                if message["type"] == "timing":
+                    self.assertLessEqual(set(message["payload"]), {"stage", "at_ms", "media"})
+
+    async def test_nothing_is_timed_unless_timing_is_on(self):
+        async with Harness() as h:
+            await h.send(request("t-1", "say hello"))
+            self.assertEqual(await self._stages(h, "t-1"), [])
+
+    async def test_the_sessions_own_stamp_is_not_repeated(self):
+        class Stamping(FakeLiveSession):
+            async def events(self):
+                async for event in super().events():
+                    if event.kind == "audio":
+                        yield LiveEvent(event.turn, "timing", stage="first_audio", at_ms=7.0)
+                    yield event
+
+        async with Harness(Stamping.from_file(FIXTURES / "live" / "diagram-flow.json")) as h:
+            await h.send(
+                protocol.make("media_state", None, {"mic": "off", "screen": "off", "timing": True})
+            )
+            await h.send(request("t-1", "say hello"))
+            await self._stages(h, "t-1")
+            stamps = [
+                m["payload"]
+                for m in h.of("t-1", "timing")
+                if m["payload"]["stage"] == "first_audio"
+            ]
+            self.assertEqual(stamps, [{"stage": "first_audio", "at_ms": 7.0}])
+
+
 if __name__ == "__main__":
     unittest.main()

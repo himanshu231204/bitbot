@@ -1,7 +1,7 @@
 /**
  * How main starts the Python worker, from environment settings.
  *
- * BITBOT_SESSION       fake (default) or gemini_live
+ * BITBOT_SESSION       fake, gemini_live or ollama; wins over the choice in the bar
  * BITBOT_FAKE_SCRIPT   script for the fake session (default: the M1 diagram flow fixture)
  * BITBOT_PYTHON        Python executable (default: python on Windows, python3 elsewhere)
  * BITBOT_WORKER_DIR    folder that holds bitbot_worker (default: workers/agent in this checkout)
@@ -11,6 +11,9 @@
  */
 
 import path from "node:path";
+
+import type { SessionKind } from "../../shared/ipc";
+import { sessionFromEnv, type SessionChoice } from "./session-settings";
 
 export interface WorkerCommand {
   command: string;
@@ -23,17 +26,20 @@ export function workerCommand(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   resourcesPath?: string,
+  choice?: SessionChoice,
 ): WorkerCommand {
-  const session = env.BITBOT_SESSION === "gemini_live" ? "gemini_live" : "fake";
+  const session = choice?.kind ?? sessionFromEnv(env) ?? "fake";
+  // The host is never passed: the worker's default is loopback.
+  const model = session === "ollama" && choice ? ["--model", choice.model] : [];
   if (platform === "win32" && resourcesPath) {
     const cwd = path.join(resourcesPath, "bitbot-worker");
-    const args = ["--session", session];
+    const args = ["--session", session, ...model];
     if (session === "fake") args.push("--script", path.join(cwd, "diagram-flow.json"));
     return { command: path.join(cwd, "bitbot-worker.exe"), cwd, args };
   }
   const cwd = env.BITBOT_WORKER_DIR || path.join(repoRoot, "workers", "agent");
   const command = env.BITBOT_PYTHON || (platform === "win32" ? "python" : "python3");
-  const args = ["-m", "bitbot_worker", "--session", session];
+  const args = ["-m", "bitbot_worker", "--session", session, ...model];
   if (session === "fake") {
     args.push(
       "--script",
@@ -64,9 +70,10 @@ export function workerApiKeys(env: NodeJS.ProcessEnv): (string | undefined)[] {
 export function workerEnv(
   env: NodeJS.ProcessEnv = process.env,
   apiKey: string | null = null,
+  session: SessionKind = sessionFromEnv(env) ?? "fake",
 ): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" };
-  const live = env.BITBOT_SESSION === "gemini_live";
+  const live = session === "gemini_live";
   if (!live || apiKey) {
     for (const name of Object.keys(out)) {
       if (isApiKeyVariable(name)) delete out[name];

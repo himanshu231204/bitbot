@@ -4,8 +4,9 @@
 //   node scripts/timing-summary.mjs path/to/timing.jsonl
 //
 // Computes per-stage n, p50, and p95 strictly within each monotonic clock
-// domain (desktop vs worker), omits incomplete spans rather than counting them
-// as 0, and reports local capture FPS vs provider send FPS plus queue drops.
+// domain (desktop vs worker) and within one meta line's run (a restart reuses
+// task IDs and resets the clocks), omits incomplete spans rather than counting
+// them as 0, and reports local capture FPS vs provider send FPS plus queue drops.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -113,7 +114,7 @@ function round3(value) {
   return Math.round(value * 1000) / 1000;
 }
 
-function percentile(sorted, p) {
+export function percentile(sorted, p) {
   if (sorted.length === 0) return null;
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
   return round3(sorted[idx]);
@@ -135,7 +136,10 @@ function computeSpanStats(events, span) {
 
   if (span.keyField === null) {
     let pendingStart = null;
+    let run = null;
     for (const e of domainEvents) {
+      if (e.run !== run) pendingStart = null;
+      run = e.run;
       if (e.stage === span.startStage) {
         pendingStart = e.ts_ms;
       } else if (e.stage === span.endStage && pendingStart !== null) {
@@ -150,8 +154,9 @@ function computeSpanStats(events, span) {
   const starts = new Map();
   const completed = new Set();
   for (const e of domainEvents) {
-    const key = e[span.keyField];
-    if (typeof key !== "string" || key.length === 0) continue;
+    const id = e[span.keyField];
+    if (typeof id !== "string" || id.length === 0) continue;
+    const key = `${e.run} ${id}`;
     if (e.stage === span.startStage) {
       if (!starts.has(key)) starts.set(key, e.ts_ms);
     } else if (e.stage === span.endStage) {
@@ -167,17 +172,22 @@ function computeSpanStats(events, span) {
   return summarizeDeltas(deltas);
 }
 
-function computeFps(timestamps) {
-  if (timestamps.length < 2) return null;
-  let minTs = timestamps[0];
-  let maxTs = timestamps[0];
-  for (let i = 1; i < timestamps.length; i += 1) {
-    if (timestamps[i] < minTs) minTs = timestamps[i];
-    if (timestamps[i] > maxTs) maxTs = timestamps[i];
+/** Frames per second over each run's own span; clocks are not comparable across runs. */
+function computeFps(frames) {
+  const runs = new Map();
+  for (const { run, ts_ms: ts } of frames) {
+    const seen = runs.get(run) ?? { min: ts, max: ts, n: 0 };
+    runs.set(run, { min: Math.min(seen.min, ts), max: Math.max(seen.max, ts), n: seen.n + 1 });
   }
-  const durationMs = maxTs - minTs;
+  let intervals = 0;
+  let durationMs = 0;
+  for (const { min, max, n } of runs.values()) {
+    if (max <= min) continue;
+    intervals += n - 1;
+    durationMs += max - min;
+  }
   if (!Number.isFinite(durationMs) || durationMs <= 0) return null;
-  return round3((timestamps.length - 1) / (durationMs / 1000));
+  return round3(intervals / (durationMs / 1000));
 }
 
 function nonNegFinite(value) {
@@ -187,6 +197,8 @@ function nonNegFinite(value) {
 export function summarizeTimingLines(lines) {
   const input = Array.isArray(lines) ? lines : String(lines ?? "").split(/\r?\n/);
   let meta = null;
+  let run = 0;
+  const sessions = new Set();
   const events = [];
 
   for (const rawLine of input) {
@@ -200,6 +212,8 @@ export function summarizeTimingLines(lines) {
     }
     if (!parsed || typeof parsed !== "object") continue;
     if (parsed.kind === "meta") {
+      run += 1;
+      if (typeof parsed.provider?.session === "string") sessions.add(parsed.provider.session);
       meta = {
         machine: parsed.machine ?? null,
         network: parsed.network ?? null,
@@ -214,7 +228,7 @@ export function summarizeTimingLines(lines) {
       typeof parsed.stage === "string" &&
       nonNegFinite(parsed.ts_ms) !== null
     ) {
-      events.push(parsed);
+      events.push({ ...parsed, run });
     }
   }
 
@@ -236,14 +250,14 @@ export function summarizeTimingLines(lines) {
 
   for (const e of events) {
     if (e.domain === "desktop" && e.stage === "frame_capture") {
-      localCaptureTs.push(e.ts_ms);
+      localCaptureTs.push(e);
     }
     if (
       e.domain === "worker" &&
       e.stage === "provider_send" &&
       (e.media === "frame" || e.media === undefined)
     ) {
-      providerSendTs.push(e.ts_ms);
+      providerSendTs.push(e);
     }
 
     const qd = nonNegFinite(e.queue_depth);
@@ -262,6 +276,7 @@ export function summarizeTimingLines(lines) {
 
   return {
     meta,
+    sessions: [...sessions],
     desktop,
     worker,
     cadence: {
@@ -308,7 +323,12 @@ export function formatTimingSummary(summary) {
       `(${m.arch ?? "?"}, ${m.cpus ?? "?"} cpus, node ${m.node ?? "?"}${electronSuffix})`
     : "unknown";
   const networkLabel = summary.meta?.network ?? "unknown";
-  const providerLabel = p ? `${p.session ?? "?"}${p.model ? ` (${p.model})` : ""}` : "unknown";
+  const providerLabel =
+    summary.sessions.length > 1
+      ? `mixed (${summary.sessions.join(", ")}); use one log per route to compare them`
+      : p
+        ? `${p.session ?? "?"}${p.model ? ` (${p.model})` : ""}`
+        : "unknown";
 
   const { localCaptureFps, localCaptureFrames, providerSendFps, providerSendFrames } =
     summary.cadence;

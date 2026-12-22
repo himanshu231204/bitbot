@@ -17,15 +17,47 @@ export interface ConsentPrompt {
   choices: (Consent | null)[];
 }
 
+/** An offline session says so even when there is no screen to share. */
+function offlinePrompt(screen: ScreenSharing): ConsentPrompt {
+  const stays =
+    "Your requests go only to the Ollama model on this computer. Nothing is sent to the internet. " +
+    "Voice is not available offline yet, so the mic is not used.";
+  if (!screen) {
+    return {
+      message: "Start an offline session?",
+      detail: stays,
+      buttons: ["Cancel", "Start"],
+      choices: [null, { screen: false, mic: false }],
+    };
+  }
+  return {
+    message: "Share all displays with the offline model?",
+    detail: `${stays} If you share the screen, images of every display go to that model until you end the session.`,
+    buttons: ["Cancel", "Start without screen", "Share screen"],
+    choices: [null, { screen: false, mic: false }, { screen: true, mic: false }],
+  };
+}
+
 /** Null when nothing would be captured, so there is nothing to ask. */
-export function consentPrompt(screen: ScreenSharing, gemini: boolean): ConsentPrompt | null {
+export function consentPrompt(
+  screen: ScreenSharing,
+  gemini: boolean,
+  options: { offline?: boolean; memory?: boolean } = {},
+): ConsentPrompt | null {
+  if (options.offline) return offlinePrompt(screen);
+  // Memory can hold notes from offline sessions; a Gemini worker receives them too.
+  const notes =
+    gemini && options.memory
+      ? " Your saved memory notes, including ones from offline sessions, are shared with Google too."
+      : "";
   if (screen) {
     return {
       message: "Share all displays for this session?",
       detail:
-        screen === "gemini"
+        (screen === "gemini"
           ? "BitBot sends images of every display to Google Gemini Live until you end the session. If you share the mic, your microphone audio goes to Google too. Gemini Live usage, including listening time, may be billed while the session is open."
-          : "BitBot sends images of every display, and your microphone audio if you share the mic, to the local test worker on this computer until you end the session.",
+          : "BitBot sends images of every display, and your microphone audio if you share the mic, to the local test worker on this computer until you end the session.") +
+        notes,
       buttons: ["Cancel", "Share screen only", "Share screen and mic"],
       choices: [null, { screen: true, mic: false }, { screen: true, mic: true }],
     };
@@ -34,7 +66,8 @@ export function consentPrompt(screen: ScreenSharing, gemini: boolean): ConsentPr
   return {
     message: "Use the microphone for this session?",
     detail:
-      "BitBot sends your microphone audio to Google Gemini Live until you end the session. Gemini Live usage, including listening time, may be billed while the session is open.",
+      "BitBot sends your microphone audio to Google Gemini Live until you end the session. Gemini Live usage, including listening time, may be billed while the session is open." +
+      notes,
     buttons: ["Cancel", "No mic", "Use mic"],
     choices: [null, { screen: false, mic: false }, { screen: false, mic: true }],
   };
@@ -85,7 +118,7 @@ export function desktopClickPrompt(): ConfirmPrompt {
 export function memoryEnablePrompt(embeddings: boolean): ConfirmPrompt {
   const search = embeddings
     ? "To search them by meaning, BitBot sends each saved note's text to Google's Gemini embedding service. "
-    : "Search stays on this computer. ";
+    : "Search stays on this computer until you start a Gemini session, which tells you before anything is shared. ";
   return {
     message: "Remember your conversations on this computer?",
     detail:

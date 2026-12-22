@@ -266,3 +266,41 @@ test("the voice stages are recorded without any words", () => {
     ["speech_start", "barge_in", "fast_dispatch"],
   );
 });
+
+test("a change of session writes a new meta line, and ollama is not recorded as fake", () => {
+  const filePath = makeTempFile();
+  const log = new TimingLog(filePath, baseMeta);
+  log.setProvider({ session: "ollama", model: "gemma3:4b" });
+  log.setProvider({ session: "ollama", model: "gemma3:4b" });
+  log.close();
+  const metas = readFileSync(filePath, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    metas.map((m) => m.provider),
+    [baseMeta.provider, { session: "ollama", model: "gemma3:4b" }],
+  );
+});
+
+test("an id that could carry text is left out of the log", () => {
+  const filePath = makeTempFile();
+  const log = new TimingLog(filePath, baseMeta);
+  log.record({
+    domain: "worker",
+    tsMs: 1,
+    stage: "first_audio",
+    taskId: "open the file secret plan",
+    frameId: "C:\\Users\\alice",
+  });
+  log.record({
+    domain: "desktop",
+    tsMs: 2,
+    stage: "frame_capture",
+    frameId: "0a1b2c3d-0000-4000-8000-000000000000",
+  });
+  log.close();
+  const raw = readFileSync(filePath, "utf8");
+  assert.doesNotMatch(raw, /secret plan|alice/);
+  assert.match(raw, /0a1b2c3d-0000-4000-8000-000000000000/);
+});

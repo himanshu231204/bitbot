@@ -295,3 +295,25 @@ test("the local fast path is reported from speech end, leaving out early dispatc
   ]);
   assert.deepEqual(desktop["speech_end -> fast_dispatch"], { n: 1, p50Ms: 700, p95Ms: 700 });
 });
+
+test("a log with several runs never pairs stages across them, and names every route", () => {
+  const meta = (session) =>
+    JSON.stringify({ kind: "meta", network: "none", provider: { session } });
+  const summary = summarizeTimingLines([
+    meta("fake"),
+    ev({ domain: "desktop", ts_ms: 100, stage: "stop_detected", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 1000, stage: "frame_capture", frame_id: "a" }),
+    ev({ domain: "desktop", ts_ms: 2000, stage: "frame_capture", frame_id: "b" }),
+    // Restarted app: task IDs and the monotonic clock start again.
+    meta("ollama"),
+    ev({ domain: "desktop", ts_ms: 9000, stage: "playback_silenced", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 9100, stage: "request_sent", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 9150, stage: "proposal_shown", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 90000, stage: "frame_capture", frame_id: "c" }),
+    ev({ domain: "desktop", ts_ms: 91000, stage: "frame_capture", frame_id: "d" }),
+  ]);
+  assert.equal(summary.desktop["stop_detected -> playback_silenced"].n, 0);
+  assert.equal(summary.desktop["request_sent -> proposal_shown"].n, 1);
+  assert.equal(summary.cadence.localCaptureFps, 1);
+  assert.match(formatTimingSummary(summary), /Provider: mixed \(fake, ollama\)/);
+});

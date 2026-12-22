@@ -29,6 +29,7 @@ type BitBot = {
   playbackFlushed: ReturnType<typeof vi.fn>;
   apiKeyStatus: ReturnType<typeof vi.fn>;
   setApiKey: ReturnType<typeof vi.fn>;
+  sessionChoice: ReturnType<typeof vi.fn>;
   removeApiKey: ReturnType<typeof vi.fn>;
   startSession: ReturnType<typeof vi.fn>;
   endSession: ReturnType<typeof vi.fn>;
@@ -74,6 +75,9 @@ function makeBitbot(): BitBot {
     setScreenPaused: vi.fn().mockResolvedValue(undefined),
     playbackFlushed: vi.fn(),
     apiKeyStatus: vi.fn().mockResolvedValue({ required: false, configured: false }),
+    sessionChoice: vi
+      .fn()
+      .mockResolvedValue({ selected: "fake", ollamaModel: "gemma3:4b", locked: false }),
     setApiKey: vi.fn().mockResolvedValue({ ok: true }),
     removeApiKey: vi.fn().mockResolvedValue(undefined),
     startSession: vi.fn().mockResolvedValue(undefined),

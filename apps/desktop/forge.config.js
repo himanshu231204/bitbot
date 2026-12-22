@@ -5,6 +5,8 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { cpSync } = require("node:fs");
 
+const { windowsSignOptions } = require("./scripts/signing.cjs");
+
 const ROOT = path.resolve(__dirname, "../..");
 const worker = path.join(ROOT, "build", "bitbot-worker");
 
@@ -38,6 +40,11 @@ function copyDependencies(buildPath) {
 
 const ICON = path.join(__dirname, "..", "..", "assets", "icons", "bitbot");
 
+// Set only by a release build with signing configured (docs/signing.md).
+// Packager signs the app and the bundled worker before Squirrel packs them;
+// Squirrel signs what it adds (Update.exe, the launch stub) and Setup.exe.
+const windowsSign = windowsSignOptions(process.env);
+
 module.exports = {
   hooks: {
     prePackage: async (_config, platform, arch) => {
@@ -58,6 +65,7 @@ module.exports = {
     extraResource: process.platform === "win32" ? [worker] : [],
     name: "BitBot",
     executableName: "bitbot",
+    ...(windowsSign && { windowsSign }),
     icon: ICON, // Packager adds .ico on Windows
     // External Windows PowerShell cannot read a virtual ASAR path, and SQLite
     // can only load the sqlite-vec library (vec0.dll) from a real file.
@@ -84,6 +92,7 @@ module.exports = {
         // Squirrel writes this into the NuGet package; an empty value fails the build.
         authors: "BitBot contributors",
         setupIcon: `${ICON}.ico`,
+        ...(windowsSign && { windowsSign }),
       },
     },
     { name: "@electron-forge/maker-zip", platforms: ["win32", "darwin", "linux"] },
