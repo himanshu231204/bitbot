@@ -32,6 +32,10 @@ RECALL_TIMEOUT_S = 8.0
 # An edit waits for the user to answer main's Apply/Discard dialog, which main
 # closes after 120 s, so the worker waits longer than that.
 EDIT_FILE_TIMEOUT_S = 150.0
+# A connector call may wait for two answers from the user: main's review and the
+# provider's own confirmation. Main gives up first, after 240 s, so nothing is
+# sent once the model has been told that the call failed.
+CONNECTOR_TIMEOUT_S = 270.0
 
 
 class _DesktopToolsMixin:
@@ -224,6 +228,20 @@ class _DesktopToolsMixin:
         """
         return await self._ask_desktop(
             "remember_preference", {"preference": preference}, tool_context
+        )
+
+    async def connector_call(self, tool: str, arguments_json: str, tool_context) -> dict:
+        """Use one of the connector tools listed in your instructions.
+
+        Args:
+          tool: The listed name, for example "git__status".
+          arguments_json: A JSON object that matches that tool's input schema.
+        """
+        return await self._ask_desktop(
+            "connector_call",
+            {"tool": tool, "arguments_json": arguments_json},
+            tool_context,
+            CONNECTOR_TIMEOUT_S,
         )
 
     async def _ask_desktop(

@@ -102,10 +102,11 @@ class Worker:
         self._task_turn: dict[str, int] = {}
         self._finished: set[str] = set()
         self._completed_task: str | None = None
-        # Write proposals (open_app, edit_file) are non-blocking for the model,
+        # Proposals the user confirms (open_app, edit_file, connector_call) are non-blocking for the model,
         # so the turn often completes while the user is still confirming. Their
         # results are forwarded for the just-completed task too: call_id -> task_id.
         self._open_writes: dict[str, str] = {}
+        self._connector_tools: frozenset[str] = frozenset()
         self.latest_frame_id: str | None = None
         self.dropped_events = 0
         self._media_state_set = False
@@ -202,6 +203,8 @@ class Worker:
             await self.session.send_frame(payload)
         elif type_ == "memory_context":
             await self._on_memory_context(payload)
+        elif type_ == "connector_tools":
+            await self._on_connector_tools(payload["tools"])
         elif type_ == "memory_forget":
             await self._on_memory_forget()
         elif type_ == "request":
@@ -241,6 +244,12 @@ class Worker:
         apply = getattr(self.session, "set_memory_context", None)
         if callable(apply):
             await apply(self._memory_enabled, payload["items"])
+
+    async def _on_connector_tools(self, tools: list[dict[str, Any]]) -> None:
+        self._connector_tools = frozenset(tool["name"] for tool in tools)
+        apply = getattr(self.session, "set_connector_tools", None)
+        if callable(apply):
+            await apply(tools)
 
     async def _on_memory_forget(self) -> None:
         # The user chose Forget everything: drop notes, and do not recap a task
@@ -657,12 +666,14 @@ class Worker:
         frame_id = event.frame_id if event.frame_id is not None else self.latest_frame_id
         try:
             payload = build(event.args, frame_id)
+            if message_type == "connector_call" and payload["tool"] not in self._connector_tools:
+                raise _BadArguments("invalid_arguments", "that connector tool is not available")
         except _BadArguments as exc:
             self.error(task_id, exc.code, str(exc))
             self._reply(event.call_id, False, f"{exc.code.replace('_', ' ')}: {exc}")
             return
         self.emit(message_type, task_id, {"call_id": event.call_id, **payload})
-        if message_type in ("open_app", "edit_file"):
+        if message_type in ("open_app", "edit_file", "connector_call"):
             self._open_writes[event.call_id] = task_id
         if message_type == "diagram_proposal" and self._memory_enabled:
             self._notes.setdefault(task_id, _TaskNotes()).diagrams += 1

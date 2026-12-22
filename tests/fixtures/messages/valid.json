@@ -47,5 +47,8 @@
   {"protocol_version": 0, "type": "browser_navigate", "task_id": "t-1", "payload": {"call_id": "c", "url": "https://example.com/"}},
   {"protocol_version": 0, "type": "browser_read_page", "task_id": "t-1", "payload": {"call_id": "c"}},
   {"protocol_version": 0, "type": "browser_action", "task_id": "t-1", "payload": {"call_id": "c", "snapshot_id": "s-1", "action": {"kind": "click", "ref": "e1"}}},
-  {"protocol_version": 0, "type": "desktop_action", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "action": {"kind": "click", "x": 500, "y": 200}}}
+  {"protocol_version": 0, "type": "desktop_action", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "action": {"kind": "click", "x": 500, "y": 200}}},
+  {"protocol_version": 0, "type": "connector_tools", "task_id": null, "payload": {"tools": []}},
+  {"protocol_version": 0, "type": "connector_tools", "task_id": null, "payload": {"tools": [{"name": "git__status", "description": "Show changed files.", "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}, "additionalProperties": false}}]}},
+  {"protocol_version": 0, "type": "connector_call", "task_id": "t-1", "payload": {"call_id": "c", "tool": "gmail__search_threads", "arguments": {"query": "from:a@example.com"}}}
 ]

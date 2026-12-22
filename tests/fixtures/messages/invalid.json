@@ -86,5 +86,11 @@
   {"why": "invalid browser proposal", "message": {"protocol_version": 0, "type": "browser_navigate", "task_id": null, "payload": {"call_id": "c", "url": "https://example.com/"}}},
   {"why": "invalid browser proposal", "message": {"protocol_version": 0, "type": "browser_read_page", "task_id": "t-1", "payload": {"call_id": "c", "script": "x"}}},
   {"why": "invalid browser action", "message": {"protocol_version": 0, "type": "browser_action", "task_id": "t-1", "payload": {"call_id": "c", "action": {"kind": "script", "text": "x"}}}},
-  {"why": "desktop out-of-bounds coordinate", "message": {"protocol_version": 0, "type": "desktop_action", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "action": {"kind": "click", "x": 1000, "y": 200}}}}
+  {"why": "desktop out-of-bounds coordinate", "message": {"protocol_version": 0, "type": "desktop_action", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "action": {"kind": "click", "x": 1000, "y": 200}}}},
+  {"why": "connector_tools belongs to the session, not a task", "message": {"protocol_version": 0, "type": "connector_tools", "task_id": "t-1", "payload": {"tools": []}}},
+  {"why": "connector tool without a schema", "message": {"protocol_version": 0, "type": "connector_tools", "task_id": null, "payload": {"tools": [{"name": "git__status", "description": "x"}]}}},
+  {"why": "connector_call without a task", "message": {"protocol_version": 0, "type": "connector_call", "task_id": null, "payload": {"call_id": "c", "tool": "git__status", "arguments": {}}}},
+  {"why": "connector_call arguments must be typed fields, not a command string", "message": {"protocol_version": 0, "type": "connector_call", "task_id": "t-1", "payload": {"call_id": "c", "tool": "git__status", "arguments": "git push"}}},
+  {"why": "connector tool names are connector__tool", "message": {"protocol_version": 0, "type": "connector_call", "task_id": "t-1", "payload": {"call_id": "c", "tool": "git status", "arguments": {}}}},
+  {"why": "connector_call cannot approve itself", "message": {"protocol_version": 0, "type": "connector_call", "task_id": "t-1", "payload": {"call_id": "c", "tool": "git__status", "arguments": {}, "approved": true}}}
 ]

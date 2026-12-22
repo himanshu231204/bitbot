@@ -29,7 +29,7 @@ from ...live import LiveEvent
 from .desktop_tools import _DesktopToolsMixin
 from .events import _EventsMixin
 from .media import LatestFrame, _FrameAudioMixin
-from .prompt import build_instruction
+from .prompt import build_instruction, connector_instruction
 
 DEFAULT_MODEL = "gemini-3.8-live"
 APP_NAME = "bitbot"
@@ -152,6 +152,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         self._adk: tuple[Any, Any, str] | None = None  # runner, sessions, newest session id
         self._memory_enabled = False
         self._memory_items: list[dict[str, str]] = []
+        self._connector_tools: list[dict[str, Any]] = []
 
     @property
     def _mic_allowed(self) -> bool:
@@ -244,6 +245,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         user_id, session_id = "local-user", uuid.uuid4().hex
         if self._adk is not None:
             runner, sessions, previous_id = self._adk
+            self._offer_connectors(runner.agent)
             previous = await sessions.get_session(
                 app_name=APP_NAME, user_id=user_id, session_id=previous_id
             )
@@ -303,11 +305,13 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         agent = LlmAgent(
             name="bitbot",
             model=self.model,
-            instruction=lambda ctx: build_instruction(
-                self._memory_enabled, self._memory_items, ctx.state
+            instruction=lambda ctx: (
+                build_instruction(self._memory_enabled, self._memory_items, ctx.state)
+                + connector_instruction(self._connector_tools)
             ),
             tools=tools,
         )
+        self._offer_connectors(agent)
         sessions = InMemorySessionService()
         await sessions.create_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
         runner = Runner(app_name=APP_NAME, agent=agent, session_service=sessions)
@@ -484,6 +488,27 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         self._memory_items = items
         if changed and self._queue is not None and self._idle and not self._closed:
             await self._restart_stream("memory changed")
+
+    async def set_connector_tools(self, tools: list[dict[str, Any]]) -> None:
+        """Offer exactly these connector tools, from the next stream on.
+
+        An idle open stream is replaced at once. The worker refuses a call to a
+        tool that is no longer offered, whatever an older stream still shows.
+        """
+        changed = tools != self._connector_tools
+        self._connector_tools = [dict(tool) for tool in tools]
+        if changed and self._queue is not None and self._idle and not self._closed:
+            await self._restart_stream("connectors changed")
+
+    def _offer_connectors(self, agent) -> None:
+        from google.adk.tools import FunctionTool
+        from google.genai import types
+
+        agent.tools = [t for t in agent.tools if t.name != "connector_call"]
+        if self._connector_tools:
+            tool = FunctionTool(self.connector_call)
+            tool.behavior = types.Behavior.NON_BLOCKING
+            agent.tools.append(tool)
 
     async def forget_memory(self) -> None:
         """Drop the kept conversation. Takes effect on the next stream.

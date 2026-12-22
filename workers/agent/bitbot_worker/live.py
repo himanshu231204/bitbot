@@ -91,6 +91,13 @@ class LiveSession(Protocol):
         owns the data; this only changes what the model is told.
         """
 
+    async def set_connector_tools(self, tools: list[dict[str, Any]]) -> None:
+        """Offer the model exactly these connector tools; an empty list offers none.
+
+        Each has name, description and input_schema. A call is a tool_call
+        event named connector_call that only main can carry out.
+        """
+
     async def forget_memory(self) -> None:
         """Drop short-term memory: the conversation kept across Stop."""
 

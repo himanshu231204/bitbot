@@ -7,6 +7,7 @@ or audio content never goes to either.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from . import PROTOCOL_VERSION
@@ -20,6 +21,7 @@ DESKTOP_TYPES = {
     "media_state",
     "memory_context",
     "memory_forget",
+    "connector_tools",
 }
 SESSION_TYPES = {
     "frame",
@@ -30,10 +32,14 @@ SESSION_TYPES = {
     "media_status",
     "memory_context",
     "memory_forget",
+    "connector_tools",
 }
 MEMORY_KINDS = {"recap", "preference"}
 MAX_MEMORY_ITEMS = 8
 MAX_MEMORY_TEXT = 600
+MAX_CONNECTOR_TOOLS = 32
+MAX_CONNECTOR_DESCRIPTION = 400
+CONNECTOR_TOOL_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}__[A-Za-z0-9_-]{1,64}")
 
 
 class MalformedMessage(ValueError):
@@ -120,6 +126,23 @@ def decode(line: str) -> dict[str, Any]:
             text = item.get("text")
             if not isinstance(text, str) or not 1 <= len(text) <= MAX_MEMORY_TEXT:
                 raise MalformedMessage("memory_context items need text of 1 to 600 characters")
+    elif type_ == "connector_tools":
+        tools = payload.get("tools")
+        if not isinstance(tools, list) or len(tools) > MAX_CONNECTOR_TOOLS:
+            raise MalformedMessage(f"connector_tools needs tools, at most {MAX_CONNECTOR_TOOLS}")
+        for tool in tools:
+            if not isinstance(tool, dict) or set(tool) != {"name", "description", "input_schema"}:
+                raise MalformedMessage("connector tools need name, description and input_schema")
+            name, description = tool["name"], tool["description"]
+            if not isinstance(name, str) or not CONNECTOR_TOOL_NAME.fullmatch(name):
+                raise MalformedMessage("connector tool names look like connector__tool")
+            if (
+                not isinstance(description, str)
+                or not 1 <= len(description) <= MAX_CONNECTOR_DESCRIPTION
+            ):
+                raise MalformedMessage("connector tools need a short description")
+            if not isinstance(tool["input_schema"], dict):
+                raise MalformedMessage("connector tools need an input_schema object")
     elif type_ == "tool_result":
         if not isinstance(payload.get("call_id"), str) or not isinstance(payload.get("ok"), bool):
             raise MalformedMessage("tool_result needs call_id and ok")
