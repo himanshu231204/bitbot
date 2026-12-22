@@ -36,6 +36,25 @@ test("built-in patterns cover banks and UPI, in India and elsewhere", () => {
     "HSBC",
     "PayPal: Log in",
     "Some Local Bank - Login",
+    "Some Local Bank | Accounts",
+    "Your Local Bank: Account overview",
+    "Union Bank",
+    "TD Bank",
+    "Razorpay",
+    "Razorpay Dashboard",
+    "Pay with PhonePe",
+    "Citi",
+    "Citibank Online",
+    "DBS Login",
+    "DBS digibank",
+    "BHIM UPI",
+    "Enter UPI PIN",
+    "Enter your UPI ID",
+    "UPI",
+    "Kotak",
+    "SBI Card",
+    "(2) Paytm and 3 more pages",
+    "Net Banking",
   ])
     assert.equal(isBuiltInSensitive(browser(title)), true, title);
 });
@@ -48,14 +67,57 @@ test("built-in patterns leave ordinary windows alone", () => {
     "The river bank in spring",
     "Paper chase - Wikipedia",
     "Groupid settings",
+    "upi.ts - myapp - Visual Studio Code",
+    "● upi-payment.ts - myapp - Visual Studio Code",
+    "Razorpay Docs",
+    "PayPal Developer Docs",
+    "ANI UPI news",
+    "Citi Bike map",
+    "Bhim Rao - WhatsApp",
+    "dbs - File Explorer",
+    "bank account kata - LeetCode",
+    "Hashing passwords in Django",
+    "Keeper of the Lost Cities - Wikipedia",
+    "HashiCorp Vault tutorial",
+    "Obsidian Vault - Obsidian",
     "",
   ])
-    assert.equal(isBuiltInSensitive(browser(title)), false, title);
+    for (const window of [browser(title), { processName: "code.exe", title }])
+      assert.equal(isBuiltInSensitive(window), false, title);
 });
 
 test("password managers and Windows credential prompts are recognised by process", () => {
-  for (const processName of ["CredentialUIBroker.exe", "KeePassXC.exe", "1Password.exe"])
+  for (const processName of [
+    "CredentialUIBroker.exe",
+    "KeePassXC.exe",
+    "1Password.exe",
+    "ProtonPass.exe",
+    "NordPass.exe",
+    "keeperpasswordmanager.exe",
+    "robotaskbaricon.exe",
+    "robotaskbaricon-x64.exe",
+  ])
     assert.equal(isBuiltInSensitive({ processName, title: "x" }), true, processName);
+});
+
+test("password managers in a browser are recognised by title", () => {
+  for (const title of [
+    "Vaults | Bitwarden Web vault",
+    "LastPass - My Vault",
+    "1Password - Vault",
+    "My Vault - Proton Pass",
+    "NordPass",
+    "Keeper Vault",
+    "Keeper® Password Manager",
+    "Log in to RoboForm",
+    "Dashlane web app",
+    "Password Manager - Google Chrome",
+    "Google Password Manager",
+    "Passwords - Microsoft Edge",
+    "Passwords and 2 more pages - Personal - Microsoft\u200b Edge",
+    "Settings - Passwords",
+  ])
+    assert.equal(isBuiltInSensitive({ processName: "msedge.exe", title }), true, title);
 });
 
 test("invisible characters in a title cannot hide a match", () => {
