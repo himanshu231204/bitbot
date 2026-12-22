@@ -48,6 +48,11 @@ test("built-in patterns cover banks and UPI, in India and elsewhere", () => {
     "DBS Login",
     "DBS digibank",
     "BHIM UPI",
+    "BHIM",
+    "BHIM - Making India Cashless",
+    "Citi.com",
+    "Sign on to Citi.com",
+    "DBS",
     "Enter UPI PIN",
     "Enter your UPI ID",
     "UPI",
@@ -75,6 +80,8 @@ test("built-in patterns leave ordinary windows alone", () => {
     "Citi Bike map",
     "Bhim Rao - WhatsApp",
     "dbs - File Explorer",
+    "Bhim - WhatsApp",
+    "dbs - myapp - Visual Studio Code",
     "bank account kata - LeetCode",
     "Hashing passwords in Django",
     "Keeper of the Lost Cities - Wikipedia",
@@ -178,4 +185,21 @@ test("a list that cannot be written keeps the old one and says so", () => {
   writeFileSync(join(dir, "file"), "");
   const blocked = new BlockListStore(join(dir, "file", "list.json"));
   assert.equal(blocked.set(["Signal"]).ok, false);
+});
+
+test("a name that is only private as a whole page title is found with or without a browser suffix", () => {
+  for (const name of ["DBS", "BHIM"])
+    for (const suffix of [
+      "",
+      " - Google Chrome",
+      " - Personal - Microsoft\u200b Edge",
+      " and 2 more pages - Personal - Microsoft Edge",
+      " — Mozilla Firefox",
+      " - Brave",
+    ])
+      assert.equal(
+        isBuiltInSensitive({ processName: "chrome.exe", title: name + suffix }),
+        true,
+        name + suffix,
+      );
 });

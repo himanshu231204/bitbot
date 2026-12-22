@@ -14,7 +14,7 @@ To share one window, expand the bar and pick it under **Share** before you start
 
 - Click the window once. After that, only its image is captured and sent, even while another window is in front.
 - If the window is closed, sharing stays paused until you start a new session. If it is minimized, sharing waits until you restore it. BitBot never switches to the whole desktop.
-- If the window is already gone when you start, no session starts.
+- If the window is already gone when you start, or Windows takes more than 10 seconds to check it, no session starts and the bar says why. **End session** cancels the check.
 - BitBot reads, points, clicks and types only while the shared window is in front.
 - Drawing on the screen and visual desktop control are refused, because positions in the window's image are not positions on the desktop.
 - The choice is locked during a session, and a window that shows something private pauses sharing as described below.
@@ -43,7 +43,7 @@ While sharing is paused:
 
 Sharing resumes by itself once a new check comes back clean. You cannot override a privacy pause, but you can pause sharing yourself on top of it.
 
-When BitBot's own bar is in front, BitBot checks the window behind it and every always-on-top window with a title above that one. The window behind the bar must have been in front without a focused password field since the session started. If BitBot gets no answer for more than 1.5 seconds, that knowledge no longer counts and you click the window again.
+When BitBot's own bar is in front, BitBot checks the window behind it and every always-on-top window with a title above that one. The window behind the bar must have been in front without a focused password field since the session started. If the last window you used had one, sharing stays paused until you use another window, even if that one was a small popup without a title. If BitBot gets no answer for more than 1.5 seconds, that knowledge no longer counts and you click the window again.
 
 Reading the screen returns text only if the window that was read is the same one that was checked before and after.
 
@@ -67,6 +67,7 @@ Use **Pause sharing** yourself in these cases.
 - **Page addresses are not read.** A banking page is recognised by its title. A site whose title does not name the bank or say "banking" is missed unless you add it to your list.
 - **Only a focused password field counts.** A password that is shown on the page, a field you have not clicked yet, a card number or a one-time code does not pause sharing.
 - **A password field focused just before you click the bar.** BitBot looks four times a second. If you focus a field and click the bar within that moment, BitBot can miss it. It is noticed when you return to the window.
+- **A page that changes while the bar is in front.** If you leave the bar in front and the window behind it moves on to a password step by itself, BitBot still counts that window as clean until you click it.
 - **An always-on-top window that has never been in front.** Its title and program are checked while the bar is in front, but a password field in it is noticed only once it has been in front.
 - **Apps without UI Automation.** Some games, remote desktops, virtual machines and custom-drawn apps do not say that a field holds a password.
 - **A switch shorter than one frame.** If a private window appears and disappears again while a single frame is being taken, both checks can miss it.

@@ -104,13 +104,14 @@ public static class BitBotPrivacy {
         $result.password = $password
         $result.own = $own
         if ($own) {
-            $above = New-Object 'System.Collections.Generic.List[object]'
+            # A typed array, so 0 or 1 windows still print as a JSON array on 5.1.
+            [object[]]$above = @()
             for ($i = 0; $i -lt $visible.Count - 1; $i++) {
                 $window = Get-BitBotWindow $visible[$i]
                 $window.windowId = $visible[$i].ToInt64().ToString()
-                $above.Add($window)
+                $above += $window
             }
-            $result.above = $above.ToArray()
+            $result.above = $above
         }
         if ([BitBotPrivacy]::GetForegroundWindow() -ne $front) { return $null }
         return $result
