@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import os
 import unittest
+import urllib.request
+from unittest import mock
 
 from bitbot_worker.ollama_live import DEFAULT_MODEL, OllamaLiveSession, OllamaUnavailable
 
@@ -70,6 +73,43 @@ class StartupChecks(unittest.IsolatedAsyncioTestCase):
     async def test_remote_host_is_refused(self):
         with self.assertRaisesRegex(ValueError, "loopback"):
             OllamaLiveSession("gemma-test", host="http://example.com:11434")
+
+    async def test_cloud_model_names_are_refused(self):
+        for name in ("gpt-oss:120b-cloud", "qwen3:cloud", "Qwen3:CLOUD", "kimi-cloud"):
+            with self.assertRaisesRegex(ValueError, "cloud"):
+                OllamaLiveSession(name)
+
+    async def test_model_that_runs_remotely_is_refused(self):
+        for extra in ({"remote_host": "https://ollama.com"}, {"remote_model": "big"}):
+            with FakeOllama(show_extra=extra) as server:
+                with self.assertRaisesRegex(OllamaUnavailable, "runs on another computer"):
+                    await session_for(server).start()
+
+    async def test_proxy_settings_are_ignored(self):
+        # A proxy would carry the user's text and screen frames off this machine.
+        proxy = "http://127.0.0.1:9"
+        env = {"http_proxy": proxy, "HTTP_PROXY": proxy, "no_proxy": "", "NO_PROXY": ""}
+        # urllib builds its default opener once; make it read this environment.
+        with mock.patch.dict(os.environ, env), mock.patch.object(urllib.request, "_opener", None):
+            with FakeOllama(chat_script=[text_chunks("ok")]) as server:
+                session = session_for(server, timeout_s=2)
+                await session.start()
+                await session.start_turn(1, "hi")
+                await collect(session)
+                self.assertEqual(len(server.chat_requests), 1)
+                await session.close()
+
+    async def test_redirects_are_not_followed(self):
+        with FakeOllama(chat_script=[text_chunks("moved")]) as other:
+            with FakeOllama(redirect_to=other.host) as server:
+                session = session_for(server, timeout_s=2)
+                await session.start()
+                await session.start_turn(1, "hi")
+                events = await collect(session)
+                self.assertEqual(other.get_paths, [])
+                said = [e.text for e in events if e.kind == "speech"]
+                self.assertIn("Ollama stopped answering", said[0])
+                await session.close()
 
     def test_default_model_is_set(self):
         self.assertTrue(DEFAULT_MODEL)

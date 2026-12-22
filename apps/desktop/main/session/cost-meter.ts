@@ -29,11 +29,15 @@ export class CostMeter {
   private reportedSinceCompletion = false;
   private completedWithoutUsage = false;
   private limitFired = false;
+  private limitUsd: number | null;
 
-  constructor(private readonly options: CostMeterOptions) {}
+  constructor(private readonly options: CostMeterOptions) {
+    this.limitUsd = options.limitUsd;
+  }
 
   get status(): CostStatus {
-    const { pricing, limitUsd } = this.options;
+    const { pricing } = this.options;
+    const { limitUsd } = this;
     const usd = this.costUsd();
     const tracking = this.completedWithoutUsage
       ? "unavailable"
@@ -75,7 +79,8 @@ export class CostMeter {
   }
 
   /** A new session starts at zero and the limit is armed again. */
-  reset(): void {
+  reset(limitUsd: number | null = this.limitUsd): void {
+    this.limitUsd = limitUsd;
     this.input = 0;
     this.output = 0;
     this.reported = false;

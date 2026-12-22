@@ -2,7 +2,9 @@
 
 Implements the LiveSession interface with Ollama's /api/chat (streaming, tools,
 images) and the standard library only. Text and screen frames go to a server on
-this machine and nowhere else: the host must be a loopback address. Like every
+this machine and nowhere else: the host must be a loopback address, proxy
+settings are ignored, redirects are not followed and Ollama's cloud models
+(which the local server runs on another computer) are refused. Like every
 session, it only proposes. Tool calls become events the worker checks against
 the active task before Electron main decides anything.
 
@@ -17,6 +19,7 @@ import base64
 import contextlib
 import itertools
 import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import AsyncIterator
@@ -99,6 +102,19 @@ _TOOL_SPECS: list[dict[str, Any]] = [
 TOOLS = [{"type": "function", "function": spec} for spec in _TOOL_SPECS]
 
 
+# "gpt-oss:120b-cloud", "qwen3:cloud": the local server forwards these to ollama.com.
+_CLOUD_MODEL = re.compile(r"[:-]cloud(:latest)?$", re.IGNORECASE)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None  # urllib then raises HTTPError
+
+
+# urllib would otherwise send loopback requests through HTTP_PROXY.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
 class OllamaUnavailable(RuntimeError):
     """Ollama or the model cannot be used. The message says how to fix it."""
 
@@ -134,6 +150,10 @@ class OllamaLiveSession:
         parsed = urlparse(host)
         if parsed.scheme not in ("http", "https") or (parsed.hostname or "") not in LOOPBACK_HOSTS:
             raise ValueError(f"Ollama host must be a loopback address (localhost), got {host!r}")
+        if _CLOUD_MODEL.search(model):
+            raise ValueError(
+                f"Ollama cloud model {model!r} runs online; offline sessions need a local model"
+            )
         self.model = model
         self.host = host.rstrip("/")
         self.timeout_s = timeout_s
@@ -162,7 +182,7 @@ class OllamaLiveSession:
             headers={"Content-Type": "application/json"},
             method="GET" if body is None else "POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:  # noqa: S310
+        with _OPENER.open(req, timeout=self.timeout_s) as resp:
             return json.loads(resp.read() or b"{}")
 
     async def start(self) -> None:
@@ -182,6 +202,11 @@ class OllamaLiveSession:
             raise OllamaUnavailable(f"Ollama refused /api/show for {self.model!r}: {exc}") from None
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
             raise OllamaUnavailable(f"Ollama stopped answering at {self.host} ({exc}).") from None
+        if info.get("remote_host") or info.get("remote_model"):
+            raise OllamaUnavailable(
+                f"Model {self.model!r} runs on another computer, so it is not offline. "
+                "Pick a model that is downloaded to this computer."
+            )
         capabilities = set(info.get("capabilities") or [])
         if "tools" not in capabilities:
             raise OllamaUnavailable(
@@ -304,7 +329,7 @@ class OllamaLiveSession:
                     headers={"Content-Type": "application/json"},
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:  # noqa: S310
+                with _OPENER.open(req, timeout=self.timeout_s) as resp:
                     for line in resp:
                         if cancelled:
                             return

@@ -21,6 +21,7 @@ import { formatCost, formatMediaNotice, STATUS } from "./format";
 import { useDoubleEscapeStop, useMicCapture, useMuteShortcut, useSpeechPlayback } from "./hooks";
 import { MemoryControls } from "./MemoryControls";
 import { SessionControls } from "./SessionControls";
+import { SessionPicker } from "./SessionPicker";
 
 declare global {
   interface Window {
@@ -316,6 +317,8 @@ export function Bar() {
             onRemove={removeKey}
           />
         )}
+
+        <SessionPicker inSession={inSession} onChanged={() => void refreshKeyStatus()} />
 
         <AskForm text={text} onTextChange={setText} running={running} onSubmit={submit} />
 

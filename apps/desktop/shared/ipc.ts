@@ -29,6 +29,8 @@ export const CHANNELS = {
   apiKeyStatus: "bitbot:api-key-status",
   setApiKey: "bitbot:set-api-key",
   removeApiKey: "bitbot:remove-api-key",
+  sessionChoice: "bitbot:session-choice",
+  setSessionChoice: "bitbot:set-session-choice",
 } as const;
 
 /** Main → renderer events. */
@@ -67,12 +69,26 @@ export interface ApiKeyStatus {
 
 export type SetApiKeyResult = { ok: true } | { ok: false; reason: string };
 
+/** Demo (no AI), Gemini Live, or a local model through Ollama. */
+export type SessionKind = "fake" | "gemini_live" | "ollama";
+
+export interface SessionChoiceStatus {
+  /** What the next session will run. */
+  selected: SessionKind;
+  ollamaModel: string;
+  /** BITBOT_SESSION is set, so the choice cannot change. */
+  locked: boolean;
+}
+
+export type SetSessionResult =
+  { ok: true; status: SessionChoiceStatus } | { ok: false; reason: string };
+
 /** Session state, as main sees it (docs/m1/architecture.md). */
 export type BridgeState = "idle" | "starting" | "listening" | "working" | "error";
 
-export type ScreenSharing = "local" | "gemini" | null;
+export type ScreenSharing = "local" | "ollama" | "gemini" | null;
 
-export type ScreenDestination = "gemini" | "local";
+export type ScreenDestination = "gemini" | "ollama" | "local";
 export type ScreenState = "off" | "active" | "paused";
 /** Screen sharing state and where frames go. */
 export interface ScreenStatus {
@@ -108,7 +124,7 @@ export interface CostStatus {
 }
 
 export type MicState = "off" | "live" | "muted";
-export type MicDestination = "gemini" | "local";
+export type MicDestination = ScreenDestination;
 /** Mic state and where its audio goes. */
 export interface MicStatus {
   state: MicState;
@@ -186,6 +202,9 @@ export interface BitBotApi {
   /** Save the key in the OS key store. There is no way to read it back. */
   setApiKey(key: string): Promise<SetApiKeyResult>;
   removeApiKey(): Promise<void>;
+  sessionChoice(): Promise<SessionChoiceStatus>;
+  /** Applies to the next session. `ollamaModel` is checked by main. */
+  setSessionChoice(kind: SessionKind, ollamaModel?: string): Promise<SetSessionResult>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;

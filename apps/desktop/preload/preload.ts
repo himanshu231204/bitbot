@@ -18,7 +18,9 @@ import type {
   MicFailure,
   MicStatus,
   ScreenStatus,
+  SessionChoiceStatus,
   SetApiKeyResult,
+  SetSessionResult,
   SpeechAudioEvent,
   Unsubscribe,
 } from "../shared/ipc";
@@ -44,6 +46,8 @@ const FORGET_MEMORY = "bitbot:forget-memory";
 const API_KEY_STATUS = "bitbot:api-key-status";
 const SET_API_KEY = "bitbot:set-api-key";
 const REMOVE_API_KEY = "bitbot:remove-api-key";
+const SESSION_CHOICE = "bitbot:session-choice";
+const SET_SESSION_CHOICE = "bitbot:set-session-choice";
 
 const STATE = "bitbot:state";
 const SCREEN = "bitbot:screen";
@@ -75,6 +79,9 @@ const api: BitBotApi = {
   apiKeyStatus: () => ipcRenderer.invoke(API_KEY_STATUS) as Promise<ApiKeyStatus>,
   setApiKey: (key) => ipcRenderer.invoke(SET_API_KEY, key) as Promise<SetApiKeyResult>,
   removeApiKey: () => ipcRenderer.invoke(REMOVE_API_KEY) as Promise<void>,
+  sessionChoice: () => ipcRenderer.invoke(SESSION_CHOICE) as Promise<SessionChoiceStatus>,
+  setSessionChoice: (kind, ollamaModel) =>
+    ipcRenderer.invoke(SET_SESSION_CHOICE, kind, ollamaModel) as Promise<SetSessionResult>,
   startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,
