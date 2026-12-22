@@ -81,6 +81,20 @@ export interface MemoryHooks {
 }
 
 /**
+ * Connector tools (#41, #49, #50), answered by main's ConnectorService. The
+ * bridge lists them for the worker, forwards proposals of the active task and
+ * aborts them on Stop, a new task, shutdown and failure.
+ */
+export interface ConnectorHooks {
+  /** What the model may be offered now; empty when nothing is connected. */
+  tools(): { name: string; description: string; input_schema: Record<string, unknown> }[];
+  call(
+    proposal: { tool: string; arguments: unknown },
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; detail: string }>;
+}
+
+/**
  * Reading and clicking the screen, answered by main's ScreenActions (#78).
  * The bridge only forwards proposals for the active task and aborts them on
  * Stop or a new task. Absent means the screen tools are not available.
@@ -185,6 +199,8 @@ export interface BridgeOptions {
   screen?: ScreenHooks;
   /** Opening apps and editing files (actions consent). Absent = both refused. */
   screenTools?: ScreenToolsHandler;
+  /** Gmail, Buffer and Git status. Absent = every connector call is refused. */
+  connectors?: ConnectorHooks;
   /** Opt-in NDJSON timing logger for desktop and worker stages. */
   timing?: TimingLog;
   /** Monotonic millisecond clock override for tests. */
@@ -222,6 +238,7 @@ const FROM_WORKER = new Set([
   "draw_on_screen",
   "recall_memory",
   "memory_recap",
+  "connector_call",
   "complete",
   "interrupted",
   "error",
@@ -253,6 +270,8 @@ export class WorkerBridge {
    * but not by the turn completing.
    */
   private writeAbort: { taskId: string; controller: AbortController } | null = null;
+  /** The worker was told about connector tools in this session. */
+  private connectorsOffered = false;
   /** Messages dropped in the current session because they failed validation or were stale. */
   readonly dropped = { malformed: 0, invalid: 0, stale: 0 };
 
@@ -553,6 +572,8 @@ export class WorkerBridge {
         if (media) this.options.events.media?.(media);
         this.setState("listening");
         this.sendMemoryContext();
+        this.connectorsOffered = false;
+        this.sendConnectorTools();
         return;
       }
       case "cancel_ack":
@@ -619,6 +640,9 @@ export class WorkerBridge {
       case "open_app":
       case "edit_file":
         void this.onAction(taskId, msg.type, p);
+        return;
+      case "connector_call":
+        void this.onConnectorCall(taskId, p);
         return;
       case "interrupted":
         this.options.events.flush?.();
@@ -895,6 +919,41 @@ export class WorkerBridge {
       result = this.actionRefusal(type);
     }
     this.write("tool_result", taskId, { call_id: callId, ok: result.ok, detail: result.detail });
+  }
+
+  /**
+   * One connector tool. Like a write action it may wait for the user, so it
+   * outlives the turn's completion but not Stop, a newer task or shutdown.
+   */
+  private async onConnectorCall(taskId: string, p: Record<string, unknown>): Promise<void> {
+    const signal = this.writeSignal(taskId);
+    let result = { ok: false, detail: "Connectors are not available." };
+    try {
+      const { connectors } = this.options;
+      if (connectors)
+        result = await connectors.call({ tool: p.tool as string, arguments: p.arguments }, signal);
+    } catch {
+      result = { ok: false, detail: "The connector failed. Its outcome is unknown." };
+    }
+    if (this.stopping || signal.aborted) return;
+    this.write("tool_result", taskId, {
+      call_id: p.call_id as string,
+      ok: result.ok,
+      detail: result.detail,
+    });
+  }
+
+  /**
+   * Tell the worker which connector tools it may offer the model, at the start
+   * of a session and on every change. Silent while nothing is connected.
+   */
+  sendConnectorTools(): boolean {
+    if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
+      return false;
+    const tools = this.options.connectors?.tools() ?? [];
+    if (!tools.length && !this.connectorsOffered) return false;
+    this.connectorsOffered = true;
+    return this.write("connector_tools", null, { tools });
   }
 
   /**

@@ -1583,6 +1583,69 @@ test("a new request after the turn completes cancels a pending edit", async () =
   await bridge.shutdown();
 });
 
+const GIT_TOOL = { name: "git__status", description: "x", input_schema: { type: "object" } };
+const toolLists = (seen) =>
+  seen.sent.filter((m) => m.type === "connector_tools").map((m) => m.payload.tools.length);
+
+test("connector tools are sent when a session is ready and again when they change", async () => {
+  let tools = [GIT_TOOL];
+  const { bridge, seen, until } = await started("flow", {
+    connectors: { tools: () => tools, call: async () => ({ ok: true, detail: "" }) },
+  });
+  await until(() => toolLists(seen).length === 1);
+  assert.equal(seen.sent.find((m) => m.type === "connector_tools").task_id, null);
+  tools = [];
+  assert.equal(bridge.sendConnectorTools(), true);
+  await until(() => toolLists(seen).length === 2);
+  assert.deepEqual(toolLists(seen), [1, 0]);
+  await bridge.shutdown();
+  assert.equal(bridge.sendConnectorTools(), false);
+});
+
+test("with nothing connected the worker hears nothing about connectors", async () => {
+  for (const connectors of [undefined, { tools: () => [], call: async () => assert.fail() }]) {
+    const { bridge, seen, until } = await started("connector-call", { connectors });
+    bridge.sendConnectorTools();
+    bridge.sendText("what changed");
+    await until(() => seen.sent.some((m) => m.type === "tool_result"));
+    assert.deepEqual(toolLists(seen), []);
+    assert.equal(seen.sent.find((m) => m.type === "tool_result").payload.ok, false);
+    await bridge.shutdown();
+  }
+});
+
+test("a connector call is answered after the turn completes, but not after Stop or a new request", async () => {
+  for (const [interrupt, answers] of [
+    [() => {}, 1],
+    [(bridge) => bridge.stopTask(), 0],
+    [(bridge) => bridge.sendText("never mind"), 0],
+    [(bridge) => void bridge.shutdown(), 0],
+  ]) {
+    let answer;
+    const calls = [];
+    const { bridge, seen, until } = await started("connector-call-complete", {
+      connectors: {
+        tools: () => [GIT_TOOL],
+        call: (proposal, signal) => {
+          calls.push({ proposal, signal });
+          return new Promise((r) => (answer ??= r));
+        },
+      },
+    });
+    bridge.sendText("what changed");
+    await until(() => calls.length === 1 && seen.states.at(-1) === "listening");
+    assert.deepEqual(calls[0].proposal, { tool: "git__status", arguments: { path: "a" } });
+    assert.equal(calls[0].signal.aborted, false);
+    interrupt(bridge);
+    assert.equal(calls[0].signal.aborted, answers === 0);
+    answer({ ok: true, detail: "clean" });
+    await new Promise((r) => setTimeout(r, 60));
+    const results = seen.sent.filter((m) => m.type === "tool_result" && m.payload.ok);
+    assert.equal(results.length, answers);
+    await bridge.shutdown();
+  }
+});
+
 test("native input bridge correlates the original proposal and refuses late input after Stop", async () => {
   const { hooks } = screenHooks();
   const inputs = [];

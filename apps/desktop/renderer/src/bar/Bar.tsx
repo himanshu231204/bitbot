@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { ApiKeyForm } from "./ApiKeyForm";
 import { AskForm } from "./AskForm";
 import { BarHeader } from "./BarHeader";
+import { ConnectorControls } from "./ConnectorControls";
 import { formatCost, formatMediaNotice, STATUS } from "./format";
 import { useDoubleEscapeStop, useMicCapture, useMuteShortcut, useSpeechPlayback } from "./hooks";
 import { MemoryControls } from "./MemoryControls";
@@ -324,6 +325,8 @@ export function Bar() {
         {diagram && <DiagramCanvas key={diagram.version} diagram={diagram.event.diagram} />}
 
         <MemoryControls memory={memory} onToggle={toggleMemory} onForget={forgetMemory} />
+
+        <ConnectorControls />
 
         <footer
           id="about"

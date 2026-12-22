@@ -52,6 +52,10 @@ type BitBot = {
   onSpeechAudio: ReturnType<typeof vi.fn>;
   onDiagram: ReturnType<typeof vi.fn>;
   onError: ReturnType<typeof vi.fn>;
+  connectorStatus: ReturnType<typeof vi.fn>;
+  connectConnector: ReturnType<typeof vi.fn>;
+  disconnectConnector: ReturnType<typeof vi.fn>;
+  onConnectors: ReturnType<typeof vi.fn>;
 };
 
 let bitbot: BitBot;
@@ -127,6 +131,10 @@ function makeBitbot(): BitBot {
       onErrorCb = cb;
       return vi.fn();
     }),
+    connectorStatus: vi.fn().mockResolvedValue([]),
+    connectConnector: vi.fn().mockResolvedValue({ ok: true }),
+    disconnectConnector: vi.fn().mockResolvedValue(undefined),
+    onConnectors: vi.fn(() => vi.fn()),
   };
 }
 

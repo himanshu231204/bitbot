@@ -270,6 +270,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("edit_file", t, { call_id: "call-edit", path: "notes.txt", content: "hello\n" });
       out("complete", t);
       break;
+    case "connector-call":
+    case "connector-call-complete":
+      out("connector_call", t, {
+        call_id: "call-c",
+        tool: "git__status",
+        arguments: { path: "a" },
+      });
+      if (scenario === "connector-call-complete") out("complete", t);
+      break;
     case "native-input":
     case "click":
     case "click-complete":

@@ -66,6 +66,9 @@ import {
   type Consent,
 } from "./consent";
 import { askActions } from "./actions/actions-consent";
+import { registerConnectorIpc } from "./connectors/connector-ipc";
+import { ConnectorService } from "./connectors/connector-service";
+import { ConnectorStore } from "./connectors/connector-store";
 import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./actions/app-launcher";
 import { FileEditor } from "./actions/file-editor";
 import { ScreenTools } from "./actions/screen-tools";
@@ -689,6 +692,7 @@ function createBridge(
   limitUsd: number | null,
   screenTools: ScreenToolsHandler,
   closeBrowser: () => void,
+  connectors: () => ConnectorService | null,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -988,6 +992,14 @@ function createBridge(
       recall: (query) => memory.recall(query),
       saveRecap: (proposal) => memory.saveRecap(proposal),
     },
+    connectors: {
+      tools: () => connectors()?.tools() ?? [],
+      call: async (proposal, signal) =>
+        (await connectors()?.call(proposal, signal)) ?? {
+          ok: false,
+          detail: "Connectors are not ready yet.",
+        },
+    },
     events: {
       state: (state) => {
         const wasStarting = lastState === "starting";
@@ -1147,6 +1159,47 @@ function registerIpc(
     return response === 1 && !bar.isDestroyed();
   };
 
+  // Connectors (#41, #49, #50): off until the user connects one in the bar.
+  let connectors: ConnectorService | null = null;
+  let loadingConnectors: Promise<ConnectorService> | null = null;
+  const loadConnectors = () =>
+    (loadingConnectors ??= import("@bitbot/integrations").then(
+      (integrations) =>
+        (connectors = new ConnectorService({
+          integrations,
+          store: new ConnectorStore(
+            path.join(app.getPath("userData"), "connectors.bin"),
+            safeStorageCipher(safeStorage),
+          ),
+          // No `review` yet: until the review UI is joined here, every draft,
+          // send and post is refused.
+          openExternal: (url) => shell.openExternal(url),
+          changed: () => {
+            handle?.bridge.sendConnectorTools();
+            if (!bar.isDestroyed()) bar.webContents.send(EVENTS.connectors, connectors?.status());
+          },
+          log: (line) => console.error(`[bitbot] ${line}`),
+        })),
+      (err: unknown) => {
+        loadingConnectors = null;
+        throw err;
+      },
+    ));
+  app.once("will-quit", () => void connectors?.shutdown());
+  registerConnectorIpc<IpcMainInvokeEvent>({
+    ipcMain,
+    fromBar,
+    confirm,
+    pickFolder: async () => {
+      const { filePaths, canceled } = await dialog.showOpenDialog(bar, {
+        properties: ["openDirectory"],
+      });
+      return canceled || bar.isDestroyed() ? null : (filePaths[0] ?? null);
+    },
+    service: loadConnectors,
+    cloud: GEMINI,
+  });
+
   ipcMain.handle(CHANNELS.setBarView, (event, view: unknown) => {
     if (!fromBar(event) || !isBarView(view) || bar.isMaximized() || bar.isFullScreen()) return;
     const current = bar.getBounds();
@@ -1228,6 +1281,7 @@ function registerIpc(
         () => {
           void browserTools.close();
         },
+        () => connectors,
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
