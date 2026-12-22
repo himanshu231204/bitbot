@@ -65,10 +65,8 @@ export interface ConnectorIpcOptions<E> {
 export function registerConnectorIpc<E>(options: ConnectorIpcOptions<E>): void {
   const { ipcMain, fromBar } = options;
   const no = (reason: string): ConnectorResult => ({ ok: false, reason });
-  ipcMain.handle(
-    CHANNELS.connectorStatus,
-    async (event): Promise<ConnectorStatus[]> =>
-      fromBar(event) ? (await options.service()).status() : [],
+  ipcMain.handle(CHANNELS.connectorStatus, async (event): Promise<ConnectorStatus[]> =>
+    fromBar(event) ? (await options.service()).status() : [],
   );
   ipcMain.handle(
     CHANNELS.connectConnector,

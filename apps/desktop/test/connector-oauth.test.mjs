@@ -73,7 +73,11 @@ test("a redirect with a wrong or missing state is ignored; the real one still wo
     openExternal: async (url) => {
       const q = new URL(url).searchParams;
       const back = q.get("redirect_uri");
-      for (const query of ["?code=evil&state=wrong", "?code=evil", `?state=${q.get("state")}x&code=e`])
+      for (const query of [
+        "?code=evil&state=wrong",
+        "?code=evil",
+        `?state=${q.get("state")}x&code=e`,
+      ])
         assert.equal((await fetch(back + "/" + query)).status, 404);
       const post = await fetch(`${back}/?code=evil&state=${q.get("state")}`, { method: "POST" });
       assert.equal(post.status, 404);

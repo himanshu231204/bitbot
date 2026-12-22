@@ -38,12 +38,17 @@ class MemoryStore {
 }
 
 const bufferCalls = {
-  get_account: () =>
-    json({ email: "me@example.com", organizations: [{ id: ORG, name: "Acme" }] }),
+  get_account: () => json({ email: "me@example.com", organizations: [{ id: ORG, name: "Acme" }] }),
   list_channels: () => json([{ id: CHANNEL, name: "acme", service: "linkedin" }]),
 };
 
-async function setup({ gmail = {}, buffer = {}, google: g, store = new MemoryStore(), ...opts } = {}) {
+async function setup({
+  gmail = {},
+  buffer = {},
+  google: g,
+  store = new MemoryStore(),
+  ...opts
+} = {}) {
   const google = await startFakeGoogle(g);
   cleanup.push(() => google.stop());
   const { GMAIL, BUFFER } = integrations;
@@ -129,7 +134,10 @@ test("connecting Gmail asks in the browser, then offers the reviewed tools", asy
   });
   assert.equal(JSON.stringify(service.status()).includes("refresh"), false);
   assert.ok(changes() > 0);
-  assert.deepEqual(names(service), integrations.GMAIL.manifest.tools.map((t) => `gmail__${t}`));
+  assert.deepEqual(
+    names(service),
+    integrations.GMAIL.manifest.tools.map((t) => `gmail__${t}`),
+  );
   const message = {
     protocol_version: 0,
     type: "connector_tools",
@@ -171,7 +179,12 @@ test("no OS key store means no connection", async () => {
 
 test("malformed credentials are refused before anything opens", async () => {
   const { service, google, posts } = await setup();
-  for (const input of [null, {}, { clientId: "x", clientSecret: "y" }, { ...CLIENT, clientSecret: "a b" }])
+  for (const input of [
+    null,
+    {},
+    { clientId: "x", clientSecret: "y" },
+    { ...CLIENT, clientSecret: "a b" },
+  ])
     assert.equal((await service.connectGmail(input)).ok, false);
   for (const input of [null, {}, { apiKey: "" }, { apiKey: "a\r\nX: y" }, { apiKey: 7 }])
     assert.equal((await service.connectBuffer(input)).ok, false);
@@ -201,17 +214,25 @@ test("sending shows account, recipients and content, and sends exactly that", as
   assert.equal(reviews.length, 1);
   assert.equal(reviews[0].connector, "gmail");
   assert.equal(reviews[0].action, "send");
-  assert.deepEqual(reviews[0].fields.map((f) => f.value), [
-    "me@example.com",
-    "a@example.com",
-    "Hello",
-    "Text",
-  ]);
-  assert.deepEqual(mail.calls("send_message").map((c) => c.args), [MAIL]);
+  assert.deepEqual(
+    reviews[0].fields.map((f) => f.value),
+    ["me@example.com", "a@example.com", "Hello", "Text"],
+  );
+  assert.deepEqual(
+    mail.calls("send_message").map((c) => c.args),
+    [MAIL],
+  );
 });
 
 test("without a review callback, or with a declined one, nothing is written", async () => {
-  for (const review of [undefined, async () => false, async () => "yes", async () => { throw new Error("x"); }]) {
+  for (const review of [
+    undefined,
+    async () => false,
+    async () => "yes",
+    async () => {
+      throw new Error("x");
+    },
+  ]) {
     const { service, mail, posts } = await withGmail({ review });
     await service.connectBuffer({ apiKey: "test-buffer-key" });
     for (const [tool, args] of [
@@ -234,15 +255,19 @@ test("a post review names the resolved account, channel, text and time", async (
     (await service.call({ tool: "buffer__create_post", arguments: POST }, never())).ok,
     true,
   );
-  assert.deepEqual(
-    reviews[0].fields.map((f) => f.value).slice(0, 4),
-    ["me@example.com (Acme)", "acme (linkedin)", "Hi", "Now, as soon as you approve"],
-  );
+  assert.deepEqual(reviews[0].fields.map((f) => f.value).slice(0, 4), [
+    "me@example.com (Acme)",
+    "acme (linkedin)",
+    "Hi",
+    "Now, as soon as you approve",
+  ]);
   assert.equal(posts.calls("create_post").length, 1);
 });
 
 test("an unknown channel is refused without a review", async () => {
-  const { service, reviews, posts } = await withBuffer({ buffer: { list_channels: () => json([]) } });
+  const { service, reviews, posts } = await withBuffer({
+    buffer: { list_channels: () => json([]) },
+  });
   const r = await service.call({ tool: "buffer__create_post", arguments: POST }, never());
   assert.equal(r.ok, false);
   assert.match(r.detail, /could not confirm the Buffer channel/);
@@ -254,7 +279,9 @@ test("Stop during the lookup, the review or Google's question sends nothing more
   // Buffer: Stop while main looks up the channel.
   const stop1 = new AbortController();
   const b = await withBuffer({
-    buffer: { list_channels: async () => (stop1.abort(), await tick(20), bufferCalls.list_channels()) },
+    buffer: {
+      list_channels: async () => (stop1.abort(), await tick(20), bufferCalls.list_channels()),
+    },
   });
   assert.equal(
     (await b.service.call({ tool: "buffer__create_post", arguments: POST }, stop1.signal)).ok,
@@ -335,7 +362,8 @@ test("one change at a time: a second write while a review is open is refused", a
 test("an uncertain post is never sent again, and a changed one carries a warning", async () => {
   for (const how of ["drop", "hang"]) {
     const { service, posts, reviews } = await withBuffer({ buffer: { create_post: () => how } });
-    const post = () => service.call({ tool: "buffer__create_post", arguments: { ...POST } }, never());
+    const post = () =>
+      service.call({ tool: "buffer__create_post", arguments: { ...POST } }, never());
     const first = await post();
     assert.equal(first.ok, false);
     assert.match(first.detail, /may already have been/);
@@ -344,7 +372,10 @@ test("an uncertain post is never sent again, and a changed one carries a warning
     assert.match(again.detail, /may already have been/);
     assert.equal(posts.calls("create_post").length, 1);
     assert.equal(reviews.length, 1);
-    await service.call({ tool: "buffer__create_post", arguments: { ...POST, text: "Hi!" } }, never());
+    await service.call(
+      { tool: "buffer__create_post", arguments: { ...POST, text: "Hi!" } },
+      never(),
+    );
     assert.match(reviews[1].warning, /may already have been/);
   }
 });
@@ -371,7 +402,10 @@ test("after a rate limit no request is made until the time has passed", async ()
   let now = 1e12;
   const { service, posts } = await withBuffer({
     now: () => now,
-    buffer: { list_posts: (_a, _p, n) => (n === 1 ? { status: 429, headers: { "retry-after": "900" } } : json([])) },
+    buffer: {
+      list_posts: (_a, _p, n) =>
+        n === 1 ? { status: 429, headers: { "retry-after": "900" } } : json([]),
+    },
   });
   const list = () =>
     service.call({ tool: "buffer__list_posts", arguments: { organizationId: ORG } }, never());
@@ -417,7 +451,10 @@ test("a refused Buffer key is reported at connect and at use", async () => {
   assert.deepEqual(store.values, {});
 
   const used = await withBuffer({ buffer: { list_posts: () => ({ status: 401 }) } });
-  await used.service.call({ tool: "buffer__list_posts", arguments: { organizationId: ORG } }, never());
+  await used.service.call(
+    { tool: "buffer__list_posts", arguments: { organizationId: ORG } },
+    never(),
+  );
   assert.equal(used.service.status()[1].state, "expired");
 });
 
