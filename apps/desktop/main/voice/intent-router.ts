@@ -4,15 +4,18 @@
  *
  * Pure text in, app names out. It never opens anything; the caller sends the
  * name through the same open_app check, consent and allowlist as a proposal
- * from the model. When in doubt it returns nothing and the model handles the
- * request, so every unknown, negated, conditional or unfinished phrase is a
- * "no".
+ * from the model.
  *
- * In a partial transcript a command commits only once the next clause has
- * begun ("Brave kholo aur YouTube..."), because "Brave kholo mat" and "open
- * notepad plus plus" both start with a complete command. Otherwise it waits
- * until the utterance is final. A commit cannot be taken back if the
- * recogniser later changes words it had already reported.
+ * It works from what it knows, not from a list of things that go wrong. A
+ * command counts only when everything around it is understood too: each clause
+ * after it must be another command, or only polite words, and no word anywhere
+ * in the utterance may negate, delay, question or report it. "Open notepad,
+ * scrap that" is left to the model because "scrap that" is not a command.
+ *
+ * In a partial transcript a command commits only once another command has
+ * followed it ("open notepad and write..."). Otherwise it waits until the
+ * utterance is final or the user pauses. What remains: a retraction that comes
+ * after a second command, or after the pause, is too late for this router.
  */
 
 import { isPunctuation, tokenize } from "./words";
@@ -48,15 +51,41 @@ const HINDI_VERBS = [
   .map((verb) => verb.split(" "))
   .sort((a, b) => b.length - a.length);
 
+/** Other verb-final commands, so "Brave kholo aur YouTube chalao" is two commands. */
+const OTHER_HINDI_VERBS = [
+  "chalao",
+  "chala do",
+  "bajao",
+  "baja do",
+  "likho",
+  "likh do",
+  "banao",
+  "bana do",
+  "dikhao",
+  "dikha do",
+  "dhundo",
+  "search karo",
+  "play karo",
+  "type karo",
+].map((verb) => verb.split(" "));
+/** Commands that take free text, which may itself hold commas and joining words. */
+const TEXT_VERBS = set("play search type write draw create calculate");
+
 /** After one of these the clause before is finished. */
 const JOINERS = set("aur phir fir then");
-/** "and" also appears inside app names and lists, so what follows must be a new command. */
-const AFTER_AND = set(
-  "open launch start play search go write type then show tell find make draw create read click let give help close send set put turn",
-);
-/** A next clause that starts like this may take back or limit the one before it. */
-const TAKEBACKS = set(
-  "no not nahi nahin nahii na mat dont do never wait ruko stop cancel actually sorry instead but lekin par magar matlab only unless if agar jab when after before except rehne nope",
+/**
+ * Any of these, anywhere, may negate, take back, delay, limit, question or
+ * report the command. The clause rule above does most of the work; this catches
+ * the ones inside a clause that otherwise looks like a command.
+ */
+const UNSAFE = set(
+  "no nope nah not nahi nahin nahii nai na mat dont wont cant cannot never without " +
+    "wait ruko ruk rukiye rukna roko rok hold stop cancel band bandh close quit exit undo leave forget skip " +
+    "actually sorry instead rather mean meant kidding joking joke but lekin magar matlab except rehne " +
+    "chhodo chodo maybe perhaps shayad or ya only unless until till if whether agar jab when while " +
+    "after before later baad pehle kal tomorrow tonight " +
+    "how what why who which whose where kaise kya kyu kyun kaun kahan " +
+    "said says say saying told asked bola bole boli bolta bolti kaha kehta kehti",
 );
 /** Words that are not part of an app's name: references, places, conditions, other verbs. */
 const NOT_A_NAME = set(
@@ -76,12 +105,6 @@ const MAX_NAME_WORDS = 3;
 const MIN_NAME_LENGTH = 3;
 const MAX_NAME_LENGTH = 40;
 
-interface Clause {
-  tokens: string[];
-  /** Something after it shows that it is finished. */
-  closed: boolean;
-}
-
 export class IntentRouter {
   /** How many commands of this utterance were passed on. */
   private committed = 0;
@@ -94,17 +117,13 @@ export class IntentRouter {
   }
 
   /**
-   * The utterance so far. `final` means nothing more is coming. Returns the
-   * apps to open that no earlier update returned.
+   * The utterance so far. `final` means nothing more is coming for now. Returns
+   * the apps to open that no earlier update returned.
    */
   update(text: string, final: boolean): string[] {
     const found: string[] = [];
     let command = 0;
-    for (const clause of split(tokenize(text), final)) {
-      if (clause.tokens.every((token) => OPENERS.has(token))) continue;
-      const app = clause.closed ? appToOpen(clause.tokens) : null;
-      // What follows a clause this router does not understand may depend on it.
-      if (app === null) break;
+    for (const app of commands(tokenize(text), final)) {
       if (command++ < this.committed) continue;
       this.committed = command;
       if (this.apps.has(app)) continue;
@@ -115,42 +134,50 @@ export class IntentRouter {
   }
 }
 
-function split(tokens: string[], final: boolean): Clause[] {
-  const clauses: Clause[] = [];
+/** The apps to open, in order, or none when any part of the utterance is in doubt. */
+function commands(tokens: string[], final: boolean): string[] {
+  if (tokens.some((token) => UNSAFE.has(token))) return [];
+  const clauses = split(tokens).filter((clause) => !clause.every(isPolite));
+  const apps: string[] = [];
+  for (const [i, clause] of clauses.entries()) {
+    const app = appToOpen(clause);
+    if (app === null) {
+      // Free text runs to the end of the utterance. It was asked for only if
+      // everything before it was understood, so the commands so far stand.
+      if (takesText(clause)) return apps;
+      if (!isOtherCommand(clause)) return [];
+    } else if (final || i < clauses.length - 1) apps.push(app);
+  }
+  return apps;
+}
+
+/** The clauses. One that trails off, asks or is left open keeps the mark, so it matches nothing. */
+function split(tokens: string[]): string[][] {
+  const clauses: string[][] = [];
   let current: string[] = [];
   let i = 0;
   while (i < tokens.length) {
     let end = i;
     while (end < tokens.length && isJoin(tokens[end]!)) end++;
     if (end === i) {
-      current.push(tokens[i]!);
-      i++;
+      current.push(tokens[i++]!);
       continue;
     }
     const joins = tokens.slice(i, end);
     const next = tokens[end];
-    // A question asks about the command; it does not give it.
-    if (joins.some((join) => join.includes("?"))) current.push("?");
-    if (next === undefined) {
-      // A full stop ends the last sentence. A joining word or comma leaves it open.
-      if (!joins.every((join) => isPunctuation(join) && !/[,;…]/u.test(join)))
-        current.push(...joins);
-      break;
-    }
-    const onlyAnd = joins.every((join) => join === "and");
-    if (onlyAnd && !AFTER_AND.has(next)) {
-      current.push(...joins);
-    } else if (takesBack(next, !final && end === tokens.length - 1)) {
-      // The rest may undo this clause, so nothing from here on is safe.
-      clauses.push({ tokens: current, closed: false });
-      return clauses;
-    } else {
-      clauses.push({ tokens: current, closed: true });
+    // "?" asks about the command and "..." trails off before saying more.
+    current.push(...joins.filter((join) => /[?…]|\.\./u.test(join)));
+    // A joining word or comma at the end promises more.
+    if (next === undefined) current.push(...joins.filter((join) => !/^[.!।]$/u.test(join)));
+    // "and" also appears in names and lists; it joins commands only before a new one.
+    else if (joins.every((join) => join === "and") && !startsCommand(next)) current.push("and");
+    else {
+      clauses.push(current);
       current = [];
     }
     i = end;
   }
-  if (current.length > 0) clauses.push({ tokens: current, closed: final });
+  if (current.length > 0) clauses.push(current);
   return clauses;
 }
 
@@ -158,20 +185,43 @@ function isJoin(token: string): boolean {
   return token === "and" || JOINERS.has(token) || isPunctuation(token);
 }
 
-/** `cut` when the word is the last of a partial transcript and may be half a word. */
-function takesBack(word: string, cut: boolean): boolean {
-  if (TAKEBACKS.has(word)) return true;
-  return cut && [...TAKEBACKS].some((takeback) => takeback.startsWith(word));
+function isPolite(token: string): boolean {
+  return OPENERS.has(token) || CLOSERS.has(token);
+}
+
+function startsCommand(token: string): boolean {
+  return OPEN_VERBS.has(token) || TEXT_VERBS.has(token);
+}
+
+function withoutOpeners(tokens: string[]): string[] {
+  let said = tokens;
+  for (;;) {
+    if (OPENERS.has(said[0]!)) said = said.slice(1);
+    else if (ASKS.some((ask) => ask.every((word, i) => said[i] === word))) said = said.slice(2);
+    else return said;
+  }
+}
+
+/** "write hello": a known verb with something to act on. */
+function takesText(clause: string[]): boolean {
+  const said = withoutOpeners(clause);
+  return TEXT_VERBS.has(said[0]!) && said.length > 1 && said.every((word) => !isPunctuation(word));
+}
+
+/** "YouTube pe lo-fi chalao". */
+function isOtherCommand(clause: string[]): boolean {
+  const said = [...clause];
+  while (CLOSERS.has(said.at(-1)!)) said.pop();
+  return OTHER_HINDI_VERBS.some((verb) => said.length > verb.length && endsWith(said, verb));
+}
+
+function endsWith(said: string[], verb: string[]): boolean {
+  return verb.every((word, i) => said[said.length - verb.length + i] === word);
 }
 
 /** The app this whole clause asks to open, or null for anything else. */
 function appToOpen(tokens: string[]): string | null {
-  let said = [...tokens];
-  for (;;) {
-    if (OPENERS.has(said[0]!)) said = said.slice(1);
-    else if (ASKS.some((ask) => ask.every((word, i) => said[i] === word))) said = said.slice(2);
-    else break;
-  }
+  const said = [...withoutOpeners(tokens)];
   while (CLOSERS.has(said.at(-1)!)) said.pop();
   let name: string[] | null = null;
   if (OPEN_VERBS.has(said[0]!)) {
@@ -179,9 +229,7 @@ function appToOpen(tokens: string[]): string | null {
     if (name[0] === "up") name = name.slice(1);
     if (name[0] === "the") name = name.slice(1);
   } else {
-    const verb = HINDI_VERBS.find((v) =>
-      v.every((word, i) => said[said.length - v.length + i] === word),
-    );
+    const verb = HINDI_VERBS.find((v) => endsWith(said, v));
     if (!verb) return null;
     name = said.slice(0, -verb.length);
     while (CLOSERS.has(name.at(-1)!) || OPENERS.has(name.at(-1)!)) name.pop();

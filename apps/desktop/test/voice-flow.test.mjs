@@ -107,7 +107,7 @@ test("Brave opens while the user is still speaking, and the model's proposal doe
     heard("Brave"),
     heard("Brave kholo"),
     heard("Brave kholo aur"),
-    heard("Brave kholo aur YouTube pe"),
+    heard("Brave kholo aur YouTube pe lo-fi chalao"),
     ["open_app", { call_id: "call-open", app: "Brave" }],
   );
   await h.until(() => h.results.length === 1);

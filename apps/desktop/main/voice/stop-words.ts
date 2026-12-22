@@ -30,6 +30,12 @@ const PHRASES: string[][] = [
   "rok do",
   "band karo",
   "band kar do",
+  "band kardo",
+  "stop kardo",
+  "cancel kardo",
+  "bandh karo",
+  "bas karo",
+  "thehro",
   "band kijiye",
 ]
   .map((phrase) => phrase.split(" "))
@@ -49,6 +55,10 @@ export function isStopPhrase(text: string): boolean {
       stopped = true;
       at += phrase.length;
     } else if (FILLERS.has(said[at]!)) at++;
+    // Recognisers also write the name as two words.
+    else if (said[at] === "bit" && said[at + 1] === "bot") at += 2;
+    // After the stop word "na" insists ("ruko na"); before it, it negates.
+    else if (stopped && said[at] === "na") at++;
     else return false;
   }
   return stopped;

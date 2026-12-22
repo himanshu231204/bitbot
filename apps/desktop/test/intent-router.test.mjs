@@ -49,8 +49,9 @@ test("Brave opens while the user is still speaking the rest of the request", () 
       "Brave kholo aur",
       "Brave kholo aur YouTube",
       "Brave kholo aur YouTube pe lo-fi chalao",
+      "Brave kholo aur YouTube pe lo-fi chalao awaaz ke saath",
     ),
-    [[], [], [], [], ["brave"], [], []],
+    [[], [], [], [], [], ["brave"], [], []],
   );
 });
 
@@ -147,20 +148,20 @@ test("several complete commands commit in order, each once", () => {
     stream(
       "open notepad and open",
       "open notepad and open brave",
-      "open notepad and open brave then write hello",
+      "open notepad and open brave then write",
     ),
-    [["notepad"], [], ["brave"], []],
+    [[], ["notepad"], [], []],
   );
 });
 
 test("revised partials never commit the same clause or the same app twice", () => {
   assert.deepEqual(
     stream(
-      "Brave kholo aur kuch",
-      "brave, kholo aur kuch",
-      "Brave kholo aur kuch gaana",
-      "Hey Brave kholo aur kuch gaana chalao",
-      "Notepad kholo aur kuch gaana chalao",
+      "Brave kholo aur gaana chalao",
+      "brave, kholo aur gaana chalao",
+      "Brave kholo aur gaana chalao phir",
+      "Hey Brave kholo aur gaana chalao",
+      "Notepad kholo aur gaana chalao",
     ),
     [["brave"], [], [], [], [], []],
   );
@@ -173,4 +174,92 @@ test("after reset a new utterance may ask again", () => {
   assert.deepEqual(router.update("open notepad", true), []);
   router.reset();
   assert.deepEqual(router.update("open notepad", true), ["notepad"]);
+});
+
+// Written from what people say after changing their mind, not from the router's
+// word lists: a phrase it has never seen must also count as "not a command".
+const AFTERTHOUGHTS = [
+  "Brave kholo, abhi nahi",
+  "Brave kholo, bilkul mat",
+  "Brave kholo abhi nahi",
+  "Brave kholo, ruk jao",
+  "Brave kholo, usne bola",
+  "Brave kholo. Aisa usne bola",
+  "Brave kholo, chhodo",
+  "Brave kholo, rehne do",
+  "Brave kholo, baad mein dekhte hain",
+  "Brave kholo, band karo",
+  "Brave kholo, galti se bol diya",
+  "Brave kholo, woh wala nahi",
+  "Brave kholo, kaise karte hain",
+  "ब्रेव खोलो, लेकिन अभी नहीं",
+  "ब्रेव खोलो, अगर टाइम हो",
+  "ब्रेव खोलो, रहने दो",
+  "ब्रेव खोलो, उसने बोला",
+  "ब्रेव खोलो, सॉरी",
+  "ब्रेव खोलो, थोड़ी देर में",
+  "ब्रेव खोलो और यूट्यूब चलाओ, मगर बाद में",
+  "open notepad, please don't",
+  "open notepad, oh no",
+  "open notepad, ok no",
+  "open notepad, or maybe not",
+  "open notepad, hold on",
+  "open notepad, forget it",
+  "open notepad, leave it",
+  "open notepad, scrap that",
+  "open notepad, on second thought",
+  "open notepad, I mean chrome",
+  "open notepad, my bad",
+  "open notepad, wrong one",
+  "open notepad, he said",
+  "open notepad. She told me that",
+  "open notepad, how do I do that",
+  "open notepad, is that a real command",
+  "open notepad, that is what it says",
+  "open notepad, let me think",
+  "open notepad, start over",
+  "open notepad, close it",
+  "open notepad, give me a second",
+  "open notepad, just kidding",
+  "open notepad, open",
+  "open notepad, open brave, he whispered",
+  "open notepad, open brave, scratch that",
+  "open notepad and write hello, no wait",
+  "open notepad, open brave?",
+  "open notepad... open brave",
+  "open notepad...",
+  "open notepad..",
+  "open notepad…",
+  '"Open notepad", is that what you said',
+];
+
+test("anything after a command that is not itself a command leaves it to the model", () => {
+  for (const text of AFTERTHOUGHTS) assert.deepEqual(final(text), [], text);
+});
+
+test("while it is being spoken, an afterthought never lets the command before it through", () => {
+  for (const text of AFTERTHOUGHTS) {
+    // Two real commands followed by a retraction have already been given; see the header.
+    if (/open brave,|hello,|चलाओ/.test(text)) continue;
+    const router = new IntentRouter();
+    const words = text.split(" ");
+    for (let i = 1; i <= words.length; i++)
+      assert.deepEqual(router.update(words.slice(0, i).join(" "), false), [], `${text} @${i}`);
+  }
+});
+
+test("polite words after a command do not hide it", () => {
+  for (const text of ["open notepad, please", "Brave kholo, please.", "Notepad kholo, jaldi"])
+    assert.equal(final(text).length, 1, text);
+});
+
+test("a command followed by another command commits", () => {
+  for (const [text, names] of [
+    ["open notepad and write hello", ["notepad"]],
+    ["open notepad, then type my name", ["notepad"]],
+    ["Brave kholo aur YouTube pe lo-fi chalao", ["brave"]],
+    ["ब्रेव खोलो और यूट्यूब चलाओ", ["brave"]],
+    ["Brave kholo, Chrome kholo", ["brave", "chrome"]],
+  ])
+    assert.deepEqual(final(text), names, text);
 });
