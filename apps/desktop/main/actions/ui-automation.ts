@@ -77,11 +77,14 @@ export interface NativeTarget {
   runtimeId: string;
   /** Exact (uncapped) control names in the same fresh read. */
   visibleNames: string[];
+  /** Where the window is in the same fresh read, for the dispatch gate. */
+  windowBounds: UiaBounds;
 }
 export interface FocusedInputTarget {
   windowId: string;
   processId: number;
   runtimeId: string;
+  windowBounds: UiaBounds;
 }
 export interface UiaSnapshot {
   inputAvailable: boolean;
@@ -89,6 +92,8 @@ export interface UiaSnapshot {
   /** Target-window DPI awareness value, not a monitor-coordinate scale. */
   dpi: number;
   bounds: UiaBounds;
+  /** Process name of the window, when the host could read it. Main only. */
+  processName?: string;
   elements: UiaElement[];
 }
 interface Control {
@@ -104,6 +109,7 @@ interface Observation {
   processId: number;
   dpi: number;
   bounds: UiaBounds;
+  processName?: string;
   controls: Control[];
   focusedInput: string | null;
 }
@@ -202,6 +208,9 @@ function parse(input: unknown): Observation | null {
     dpi,
     focusedInput,
     bounds: windowBounds,
+    ...(typeof r.processName === "string" && r.processName
+      ? { processName: r.processName.slice(0, 128) }
+      : {}),
     controls: valid.filter((c) => !duplicates.has(c.runtimeId)).slice(0, MAX_CONTROLS),
   };
 }
@@ -281,6 +290,7 @@ function nativeTarget(observation: Observation, control: Control, ref: string): 
     processId: observation.processId,
     runtimeId: control.runtimeId,
     visibleNames: observation.controls.filter((c) => !c.capped).map((c) => c.name),
+    windowBounds: { ...observation.bounds },
   };
 }
 
@@ -322,6 +332,7 @@ export class UiaReader {
       inputAvailable: observation.focusedInput !== null,
       dpi: observation.dpi,
       bounds: { ...observation.bounds },
+      ...(observation.processName ? { processName: observation.processName } : {}),
       elements: [...refs].map(([ref, c]) => publicElement(c, ref)),
     };
   }
@@ -354,6 +365,7 @@ export class UiaReader {
       windowId: observation.windowId,
       processId: observation.processId,
       runtimeId: observation.focusedInput,
+      windowBounds: { ...observation.bounds },
     };
   }
 

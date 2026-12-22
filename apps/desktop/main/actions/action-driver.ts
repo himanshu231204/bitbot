@@ -94,7 +94,7 @@ export class PowerShellActionDriver implements ActionDriver {
   ) {}
 
   async input(
-    target: FocusedInputTarget,
+    target: Omit<FocusedInputTarget, "windowBounds">,
     value: NativeInput,
     signal: AbortSignal,
   ): Promise<{ ok: boolean; blocked?: boolean }> {

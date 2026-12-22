@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ScreenTools } from "../dist/main/actions/screen-tools.js";
+import { DispatchGate } from "../dist/main/actions/dispatch-gate.js";
 
 function fakeTiming() {
   const records = [];
@@ -320,3 +321,101 @@ test("a launch from the last session that finishes late does not use the new ses
   assert.equal(over.ok, false);
   assert.match(over.detail, /limit/);
 });
+
+// ---- The dispatch gate (#36) and the action log (#99) ----
+
+function gatedTools(options = {}) {
+  const logged = [];
+  const world = { active: "t-1" };
+  const gate = new DispatchGate({
+    isActive: (taskId) => taskId === world.active,
+    log: { record: (e) => logged.push(e) },
+  });
+  const stop = new AbortController();
+  const h = { gate, stop, world };
+  const written = [];
+  const name = options.app ?? "Notepad";
+  const launcher = fakeLauncher({ kind: "one", app: { name, targetPath: "C:\\x.exe" } }, true);
+  const resolve = launcher.resolve;
+  launcher.resolve = async (...args) => {
+    options.onResolve?.(h);
+    return resolve(...args);
+  };
+  const editor = {
+    editFile: async (file, content, isCurrent) => {
+      const answer = options.onConfirm ? options.onConfirm(h) : true;
+      if (!isCurrent()) return { ok: false, detail: "not current" };
+      if (!answer) return { ok: false, outcome: "declined", detail: "Edit cancelled" };
+      written.push(file);
+      return { ok: true, detail: "5 bytes, 1 lines" };
+    },
+  };
+  const tools = new ScreenTools({ canActions: () => true, launcher, editor, gate });
+  const current = () => !stop.signal.aborted;
+  return {
+    ...h,
+    logged,
+    written,
+    launcher,
+    open: () => tools.openApp(name, current, stop.signal, "t-1"),
+    edit: () => tools.editFile("notes/plan.txt", "private words", current, stop.signal, "t-1"),
+  };
+}
+
+test("an app and an edit that run are logged with the name and length, not the content", async () => {
+  const h = gatedTools();
+  assert.equal((await h.open()).ok, true);
+  assert.equal((await h.edit()).ok, true);
+  assert.deepEqual(h.written, ["notes/plan.txt"]);
+  assert.deepEqual(h.logged, [
+    { taskId: "t-1", kind: "open_app", app: "Notepad", outcome: "verified" },
+    {
+      taskId: "t-1",
+      kind: "edit_file",
+      element: "plan.txt",
+      textLength: 13,
+      outcome: "verified",
+    },
+  ]);
+});
+
+test("an app that could not be seen in front is not logged as verified", async () => {
+  const logged = [];
+  const tools = new ScreenTools({
+    canActions: () => true,
+    launcher: fakeLauncher({ kind: "one", app: { name: "Paint", targetPath: "C:\\p.exe" } }, false),
+    gate: new DispatchGate({ log: { record: (e) => logged.push(e) } }),
+  });
+  assert.equal((await tools.openApp("Paint")).ok, true);
+  assert.equal(logged[0].outcome, "not_verified");
+});
+
+test("a shell is not opened, because nothing can review it", async () => {
+  const h = gatedTools({ app: "Windows PowerShell" });
+  const result = await h.open();
+  assert.deepEqual([result.ok, result.outcome], [false, "blocked"]);
+  assert.equal(h.launcher.calls.launch, 0);
+  assert.equal(h.logged[0].reason, "review_unavailable");
+});
+
+test("declining the edit is told to the model as declined", async () => {
+  const h = gatedTools({ onConfirm: () => false });
+  assert.equal((await h.edit()).outcome, "declined");
+  assert.deepEqual(h.written, []);
+  assert.equal(h.logged[0].reason, "declined");
+});
+
+for (const [what, interrupt, outcome] of [
+  ["Stop", ({ stop }) => stop.abort(), "cancelled"],
+  ["a takeover", ({ gate }) => gate.pause(), "paused"],
+  ["a newer task", ({ world }) => (world.active = "t-2"), "cancelled"],
+])
+  test(`${what} before the launch or during the edit's dialog: nothing opens, nothing is written`, async () => {
+    const h = gatedTools({ onResolve: interrupt });
+    assert.equal((await h.open()).outcome, outcome);
+    assert.equal(h.launcher.calls.launch, 0);
+    const e = gatedTools({ onConfirm: (x) => (interrupt(x), true) });
+    assert.equal((await e.edit()).outcome, outcome);
+    assert.deepEqual(e.written, []);
+    assert.deepEqual([h.logged[0].outcome, e.logged[0].outcome], [outcome, outcome]);
+  });

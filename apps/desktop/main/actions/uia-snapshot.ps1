@@ -37,6 +37,9 @@ public static class BitBotForeground {
     if ($hwnd -eq [IntPtr]::Zero) { throw 'Unavailable' }
     [uint32]$processId = 0
     [void][BitBotForeground]::GetWindowThreadProcessId($hwnd, [ref]$processId)
+    # The process name is only for the on-device action log; reading works without it.
+    $processName = ''
+    try { $processName = [System.Diagnostics.Process]::GetProcessById([int]$processId).ProcessName } catch { }
     $dpi = [BitBotForeground]::GetDpiForWindow($hwnd)
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $windowBounds = Get-Rect $root.Current.BoundingRectangle
@@ -100,7 +103,7 @@ public static class BitBotForeground {
     [uint32]$focusPid = 0
     [void][BitBotForeground]::GetWindowThreadProcessId($hwnd, [ref]$focusPid)
     if ([BitBotForeground]::GetForegroundWindow() -ne $hwnd -or $focusPid -ne $processId) { throw 'Unavailable' }
-    @{ windowId = $hwnd.ToInt64().ToString(); processId = $processId; dpi = $dpi; bounds = $windowBounds; controls = @($controls.ToArray()); focusedInput = $focusedInput } | ConvertTo-Json -Depth 5 -Compress
+    @{ windowId = $hwnd.ToInt64().ToString(); processId = $processId; processName = $processName; dpi = $dpi; bounds = $windowBounds; controls = @($controls.ToArray()); focusedInput = $focusedInput } | ConvertTo-Json -Depth 5 -Compress
 } catch {
     # Fixed failure only, never emit native exception text or private observation data.
     'null'

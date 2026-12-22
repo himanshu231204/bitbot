@@ -207,6 +207,7 @@ test("focused editor eligibility is public but focus identity is private and rev
     windowId: "22",
     processId: 123,
     runtimeId: "99.1",
+    windowBounds: snapshot.bounds,
   });
   for (const bad of [
     { focusedInput: { runtimeId: "99.2", eligible: true } },

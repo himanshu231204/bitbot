@@ -12,6 +12,14 @@ import {
   type UiaBounds,
   type UiaReader,
 } from "./ui-automation";
+import {
+  DispatchGate,
+  refusalFor,
+  type ActionKind,
+  type GateDecision,
+  type GateReason,
+} from "./dispatch-gate";
+import { elementName, type ActionEntry } from "./action-log";
 import type { TimingRecordInput } from "../timing-log";
 
 export const MAX_SNAPSHOT_AGE_MS = 10_000;
@@ -90,7 +98,7 @@ export interface ActionDriver {
     signal: AbortSignal,
   ): Promise<{ ok: boolean; blocked?: boolean }>;
   input?(
-    target: FocusedInputTarget,
+    target: Omit<FocusedInputTarget, "windowBounds">,
     value: NativeInput,
     signal: AbortSignal,
   ): Promise<{ ok: boolean; blocked?: boolean }>;
@@ -132,6 +140,8 @@ export interface ClickResult {
   ok: boolean;
   outcome: ClickOutcome;
   detail: string;
+  /** Why nothing ran, for the action log. Not sent to the worker. */
+  reason?: GateReason;
 }
 
 export interface ScreenActionsOptions {
@@ -145,6 +155,8 @@ export interface ScreenActionsOptions {
   /** Fail closed: Windows, the opt-in flag and screen consent. */
   enabled: () => boolean;
   canClick: () => boolean;
+  /** The shared dispatch gate. Without it only this class's own state is checked. */
+  gate?: DispatchGate;
   pointerTtlMs?: number;
   pointerCheckIntervalMs?: number;
   now?: () => number;
@@ -160,7 +172,20 @@ interface Snapshot {
   taskId: string;
   atMs: number;
   names: Set<string>;
+  /** Where the window was, to refuse a target whose window has moved since. */
+  bounds: UiaBounds;
+  app?: string;
+  controls: Map<string, { name: string; type: string }>;
 }
+
+/** What the gate needs to know about the target found on a fresh read. */
+interface FreshTarget {
+  windowId: string;
+  processId: number;
+  windowBounds: UiaBounds;
+}
+/** What the action log says about a target; filled in as it becomes known. */
+type LogTarget = Pick<ActionEntry, "app" | "element" | "operation" | "textLength">;
 
 function moved(a: UiaBounds, b: UiaBounds): boolean {
   const t = POINTER_MOVE_TOLERANCE_PX;
@@ -172,11 +197,17 @@ function moved(a: UiaBounds, b: UiaBounds): boolean {
   );
 }
 
-const blocked = (detail: string): ClickResult => ({ ok: false, outcome: "blocked", detail });
+const blocked = (detail: string, reason?: GateReason): ClickResult => ({
+  ok: false,
+  outcome: "blocked",
+  detail,
+  ...(reason ? { reason } : {}),
+});
 const cancelled: ClickResult = {
   ok: false,
   outcome: "cancelled",
   detail: "Stopped, so BitBot did not finish or check the click.",
+  reason: "stopped",
 };
 
 export class ScreenActions {
@@ -196,10 +227,12 @@ export class ScreenActions {
    * input take turns: a point followed at once by a click or input must not fail.
    */
   private resolveQueue: Promise<unknown> = Promise.resolve();
+  private readonly dispatchGate: DispatchGate;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(private readonly options: ScreenActionsOptions) {
+    this.dispatchGate = options.gate ?? new DispatchGate();
     this.now = options.now ?? (() => performance.now());
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
@@ -242,6 +275,65 @@ export class ScreenActions {
     return run;
   }
 
+  /**
+   * The gate's word on this action now. `target` is what a fresh read found,
+   * null if it is gone, or undefined before that read has been made.
+   */
+  private check(
+    kind: ActionKind,
+    snapshot: Snapshot,
+    target: FreshTarget | null | undefined,
+    signal: AbortSignal,
+    names: { labels?: string[]; context?: string[] } = {},
+  ): GateDecision {
+    const { windowId = "", processId = 0 } = target ?? {};
+    // resolveTarget has already refused another window; the bounds are compared here.
+    const expected = { windowId, processId, bounds: snapshot.bounds };
+    return this.dispatchGate.check(
+      {
+        kind,
+        taskId: snapshot.taskId,
+        permitted:
+          this.options.enabled() && (kind === "show_annotation" || this.options.canClick()),
+        observation: {
+          ageMs: this.now() - snapshot.atMs,
+          maxAgeMs: this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS,
+        },
+        window: {
+          expected,
+          current:
+            target === undefined
+              ? expected
+              : target && { windowId, processId, bounds: target.windowBounds },
+        },
+        ...names,
+      },
+      signal,
+    );
+  }
+
+  private describeTarget(into: LogTarget, snapshot: Snapshot, ref?: string): void {
+    if (snapshot.app) into.app = snapshot.app;
+    const control = ref === undefined ? undefined : snapshot.controls.get(ref);
+    if (control) into.element = elementName(control.type, control.name);
+  }
+
+  private logged(
+    taskId: string,
+    kind: ActionKind,
+    target: LogTarget,
+    result: ClickResult,
+  ): ClickResult {
+    this.dispatchGate.record({
+      taskId,
+      kind,
+      ...target,
+      outcome: result.outcome,
+      ...(result.reason ? { reason: result.reason } : {}),
+    });
+    return result;
+  }
+
   /** Hide any active pointer overlay and cancel a pending paint. */
   clearPointer(): void {
     this.pointerGate.abort();
@@ -274,6 +366,8 @@ export class ScreenActions {
     if (this.now() - snapshot.atMs > (this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS)) {
       return { ok: false, detail: "That screen read is too old. Read the screen again first." };
     }
+    const early = this.check("show_annotation", snapshot, undefined, callerSignal);
+    if (early.decision !== "allow") return { ok: false, detail: refusalFor(early).detail };
     this.pointerGate.abort();
     const paint = (this.pointerGate = new AbortController());
     const resolveSignal = AbortSignal.any([callerSignal, this.gate.signal, paint.signal]);
@@ -284,12 +378,12 @@ export class ScreenActions {
       resolveSignal,
     );
     if (resolveSignal.aborted) return { ok: false, detail: "Stopped." };
-    if (!target) {
-      return { ok: false, detail: "The window or control changed, so BitBot did not point." };
-    }
     if (!this.options.enabled()) {
       return { ok: false, detail: "Screen sharing is paused, so BitBot did not point." };
     }
+    const verdict = this.check("show_annotation", snapshot, target, resolveSignal);
+    if (!target || verdict.decision !== "allow")
+      return { ok: false, detail: refusalFor(verdict).detail };
     // Once resolved, only clearPointer (Stop, a new task, pause, a newer point
     // or a display change), the watcher or the lifetime hides it; the end of
     // the turn does not.
@@ -369,6 +463,9 @@ export class ScreenActions {
       taskId,
       atMs: this.now(),
       names: new Set(snapshot.elements.map((e) => e.name)),
+      bounds: snapshot.bounds,
+      app: snapshot.processName,
+      controls: new Map(snapshot.elements.map((e) => [e.ref, { name: e.name, type: e.type }])),
     };
     this.mark("screen_observed", taskId);
     const detail = snapshot.elements
@@ -392,33 +489,66 @@ export class ScreenActions {
     proposal: ClickProposal,
     callerSignal: AbortSignal,
   ): Promise<ClickResult> {
+    const target: LogTarget = {};
+    const result = await this.runClick(taskId, proposal, callerSignal, target);
+    return this.logged(taskId, "click_element", target, result);
+  }
+
+  private async runClick(
+    taskId: string,
+    proposal: ClickProposal,
+    callerSignal: AbortSignal,
+    logTarget: LogTarget,
+  ): Promise<ClickResult> {
     if (!this.options.enabled())
-      return blocked("BitBot can click only while you share the screen and clicking is on.");
-    if (!this.options.canClick()) return blocked("Clicking was not allowed for this session.");
+      return blocked(
+        "BitBot can click only while you share the screen and clicking is on.",
+        "not_permitted",
+      );
+    if (!this.options.canClick())
+      return blocked("Clicking was not allowed for this session.", "not_permitted");
     if (this.busy) return blocked("BitBot is already clicking something.");
     this.mark("action_proposed", taskId);
     const snapshot = this.latest;
     if (!snapshot || snapshot.id !== proposal.snapshot_id || snapshot.taskId !== taskId)
-      return blocked("That screen read is not current. Read the screen again first.");
+      return blocked(
+        "That screen read is not current. Read the screen again first.",
+        "stale_frame",
+      );
+    this.describeTarget(logTarget, snapshot, proposal.target.ref);
     // One read allows one click attempt, whatever happens next.
     this.latest = null;
     if (this.now() - snapshot.atMs > (this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS))
-      return blocked("That screen read is too old. Read the screen again first.");
+      return blocked("That screen read is too old. Read the screen again first.", "stale_frame");
     const expected = proposal.expect.name;
     if (snapshot.names.has(expected))
       return blocked(`"${expected}" is already showing, so a click could not be checked.`);
     const signal = this.guard(callerSignal);
     if (signal.aborted) return cancelled;
+    // Refuse before the next read what cannot run anyway: a pause, an old task, a risky name.
+    const label = snapshot.controls.get(proposal.target.ref)?.name;
+    const early = this.check("click_element", snapshot, undefined, signal, {
+      labels: label === undefined ? [] : [label],
+      context: [...snapshot.names],
+    });
+    if (label !== undefined && early.decision !== "allow") return refusalFor(early);
     this.busy = true;
     try {
       const target = await this.resolveTarget(proposal.snapshot_id, proposal.target.ref, signal);
       if (signal.aborted) return cancelled;
-      if (!target) return blocked("The window or control changed, so nothing was clicked.");
+      if (!target) return refusalFor(this.check("click_element", snapshot, null, signal));
       if (target.visibleNames.includes(expected))
         return blocked(`"${expected}" is already showing, so a click could not be checked.`);
       if (!this.options.enabled())
-        return blocked("Screen sharing is paused, so nothing was clicked.");
-      if (!this.options.canClick()) return blocked("Clicking was not allowed for this session.");
+        return blocked("Screen sharing is paused, so nothing was clicked.", "not_permitted");
+      if (!this.options.canClick())
+        return blocked("Clicking was not allowed for this session.", "not_permitted");
+      // The last word, in the same turn of the event loop as the dispatch.
+      const verdict = this.check("click_element", snapshot, target, signal, {
+        labels: [target.element.name],
+        context: target.visibleNames,
+      });
+      if (verdict.decision !== "allow") return refusalFor(verdict);
       const result = await this.options.driver.click(target, signal);
       if (signal.aborted) return cancelled;
       if (!result.ok)
@@ -450,13 +580,25 @@ export class ScreenActions {
     proposal: InputProposal,
     callerSignal: AbortSignal,
   ): Promise<ClickResult> {
+    const target: LogTarget = {};
+    const result = await this.runInput(taskId, proposal, callerSignal, target);
+    return this.logged(taskId, "desktop_input", target, result);
+  }
+
+  private async runInput(
+    taskId: string,
+    proposal: InputProposal,
+    callerSignal: AbortSignal,
+    logTarget: LogTarget,
+  ): Promise<ClickResult> {
     const stopped: ClickResult = {
       ok: false,
       outcome: "cancelled",
+      reason: "stopped",
       detail: "Input stopped; any already dispatched input may remain.",
     };
     if (!this.options.enabled() || !this.options.canClick())
-      return blocked("Native input is not allowed for this session.");
+      return blocked("Native input is not allowed for this session.", "not_permitted");
     if (
       this.busy ||
       !validNativeInput(proposal.input) ||
@@ -465,14 +607,23 @@ export class ScreenActions {
         : !this.options.driver.input)
     )
       return blocked("Native input is busy, unavailable or unsupported.");
+    const { input } = proposal;
+    logTarget.operation = input.kind;
+    if (input.kind === "type_text") logTarget.textLength = [...input.text].length;
     const snapshot = this.latest;
     if (!snapshot || snapshot.id !== proposal.snapshot_id || snapshot.taskId !== taskId)
-      return blocked("That screen read is not current. Read the screen again first.");
+      return blocked(
+        "That screen read is not current. Read the screen again first.",
+        "stale_frame",
+      );
+    this.describeTarget(logTarget, snapshot, input.kind === "control" ? input.ref : undefined);
     this.latest = null;
     if (this.now() - snapshot.atMs > (this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS))
-      return blocked("That screen read is too old. Read the screen again first.");
+      return blocked("That screen read is too old. Read the screen again first.", "stale_frame");
     const signal = this.guard(callerSignal);
     if (signal.aborted) return stopped;
+    const early = this.check("desktop_input", snapshot, undefined, signal);
+    if (early.decision !== "allow") return refusalFor(early);
     this.busy = true;
     const generation = this.readGeneration;
     let dispatchStarted = false;
@@ -483,8 +634,8 @@ export class ScreenActions {
       if (op.kind === "control") {
         const target = await this.resolveTarget(snapshot.id, op.ref, signal, true);
         if (signal.aborted) return stopped;
+        if (!target) return refusalFor(this.check("desktop_input", snapshot, null, signal));
         if (
-          !target ||
           !canSetControlState(target.element.state, op.state) ||
           !this.options.enabled() ||
           !this.options.canClick()
@@ -495,7 +646,12 @@ export class ScreenActions {
         const remaining =
           (this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS) - (this.now() - snapshot.atMs);
         if (remaining <= 0)
-          return blocked("That screen read expired. Read the screen again first.");
+          return blocked("That screen read expired. Read the screen again first.", "stale_frame");
+        const verdict = this.check("desktop_input", snapshot, target, signal, {
+          labels: [target.element.name],
+          context: target.visibleNames,
+        });
+        if (verdict.decision !== "allow") return refusalFor(verdict);
         dispatchStarted = true;
         const dispatchSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.ceil(remaining))]);
         const result = await this.options.driver.control!(target, op.state, dispatchSignal);
@@ -538,17 +694,26 @@ export class ScreenActions {
       }
       const target = await this.resolveInputTarget(snapshot.id, signal);
       if (signal.aborted) return stopped;
-      if (!target || !this.options.enabled() || !this.options.canClick())
-        return blocked("The focused editor changed or native input is no longer allowed.");
+      if (!target) return refusalFor(this.check("desktop_input", snapshot, null, signal));
+      if (!this.options.enabled() || !this.options.canClick())
+        return blocked("Native input is no longer allowed.", "not_permitted");
       // A newer observation supersedes this request even if its focus is identical.
       if (this.readGeneration !== generation || this.latest !== null)
         return blocked("A newer screen read replaced this one.");
       const remaining =
         (this.options.maxSnapshotAgeMs ?? MAX_SNAPSHOT_AGE_MS) - (this.now() - snapshot.atMs);
-      if (remaining <= 0) return blocked("That screen read expired. Read the screen again first.");
+      if (remaining <= 0)
+        return blocked("That screen read expired. Read the screen again first.", "stale_frame");
+      const verdict = this.check("desktop_input", snapshot, target, signal);
+      if (verdict.decision !== "allow") return refusalFor(verdict);
       dispatchStarted = true;
       const dispatchSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.ceil(remaining))]);
-      const result = await this.options.driver.input!(target, op, dispatchSignal);
+      const { windowId, processId, runtimeId } = target;
+      const result = await this.options.driver.input!(
+        { windowId, processId, runtimeId },
+        op,
+        dispatchSignal,
+      );
       if (signal.aborted) return stopped;
       if (result.blocked) return blocked("Windows refused input before dispatch.");
       if (result.ok) this.mark("input_dispatched", taskId);

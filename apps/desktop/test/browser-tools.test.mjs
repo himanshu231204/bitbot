@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BrowserTools, browserUrl, localRequestUrl } from "../dist/main/actions/browser-tools.js";
+import { DispatchGate } from "../dist/main/actions/dispatch-gate.js";
 
 const live = () => new AbortController().signal;
 function setup(options = {}) {
@@ -171,3 +172,101 @@ test("local and private network addresses are refused", async () => {
     assert.equal(localRequestUrl(url), false, url);
   }
 });
+
+// --- The dispatch gate (#36) and the action log (#99) ---
+
+function gatedBrowser(options = {}) {
+  const logged = [];
+  const calls = [];
+  const world = { active: "t-1" };
+  const gate = new DispatchGate({
+    isActive: (taskId) => taskId === world.active,
+    log: { record: (e) => logged.push(e) },
+  });
+  const stop = new AbortController();
+  const asked = [];
+  const tools = new BrowserTools({
+    gate,
+    allowed: () => true,
+    launch: async () => {
+      options.onLaunch?.({ gate, stop, world });
+      return {
+        navigate: async () => (calls.push("navigate"), "Page loaded"),
+        read: async () => "e1: Button",
+        describe: async (action) =>
+          `https://example.com/mail?q=private-query: ${action.kind} on ${JSON.stringify(options.label ?? "Next")}\nTarget: {"tag":"${options.tag ?? "BUTTON"}"}`,
+        action: async () => (calls.push("action"), "Done"),
+        close: async () => {},
+      };
+    },
+    confirm: async (action) => {
+      asked.push(action);
+      return options.answer ? options.answer({ gate, stop, world }) : true;
+    },
+  });
+  const act = async (action) => {
+    await tools.navigate("https://example.com/mail?q=private-query", stop.signal, "t-1");
+    const read = await tools.read(stop.signal);
+    return tools.action(action, stop.signal, read.snapshot_id, "t-1");
+  };
+  return { tools, act, calls, logged, asked, stop, gate };
+}
+const press = { kind: "click", ref: "e1" };
+
+test("an approved browser action runs once; the log has the site, not the address or typed text", async () => {
+  const h = gatedBrowser({ label: "Send" });
+  assert.equal((await h.act(press)).ok, true);
+  assert.deepEqual(h.calls, ["navigate", "action"]);
+  assert.deepEqual(h.logged, [
+    { taskId: "t-1", kind: "browser_navigate", app: "https://example.com", outcome: "verified" },
+    {
+      taskId: "t-1",
+      kind: "browser_action",
+      operation: "click",
+      app: "https://example.com",
+      element: "Send",
+      outcome: "not_verified",
+    },
+  ]);
+  const typed = gatedBrowser({ tag: "INPUT", label: "Private placeholder" });
+  await typed.act({ kind: "type", ref: "e1", text: "private words" });
+  assert.equal(typed.logged[1].textLength, 13);
+  assert.equal(/private/iu.test(JSON.stringify(typed.logged)), false);
+});
+
+test("a bulk delete button in a page is refused before the user is asked", async () => {
+  const h = gatedBrowser({ label: "Delete all messages" });
+  const result = await h.act(press);
+  assert.deepEqual([result.ok, result.outcome], [false, "blocked"]);
+  assert.match(result.detail, /many things at once/);
+  assert.equal(h.asked.length, 0);
+  assert.deepEqual(h.calls, ["navigate"]);
+});
+
+test("declining a browser action is told to the model as declined", async () => {
+  const h = gatedBrowser({ answer: () => false });
+  assert.equal((await h.act(press)).outcome, "declined");
+  assert.deepEqual(h.calls, ["navigate"]);
+  assert.equal(h.logged[1].outcome, "declined");
+});
+
+for (const [what, interrupt, outcome] of [
+  ["Stop", ({ stop }) => stop.abort(), "cancelled"],
+  ["a takeover", ({ gate }) => gate.pause(), "paused"],
+  ["a newer task", ({ world }) => (world.active = "t-2"), "cancelled"],
+])
+  test(`${what} during the browser's launch or its dialog: zero dispatches`, async () => {
+    const launching = gatedBrowser({ onLaunch: interrupt });
+    const opened = await launching.tools.navigate(
+      "https://example.com/",
+      launching.stop.signal,
+      "t-1",
+    );
+    assert.deepEqual([opened.ok, opened.outcome], [false, outcome]);
+    assert.deepEqual(launching.calls, []);
+    const asking = gatedBrowser({ answer: (h) => (interrupt(h), true) });
+    const result = await asking.act(press);
+    assert.deepEqual([result.ok, result.outcome], [false, outcome]);
+    assert.deepEqual(asking.calls, ["navigate"]);
+    assert.equal(asking.logged.at(-1).outcome, outcome);
+  });

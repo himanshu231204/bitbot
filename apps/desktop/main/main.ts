@@ -67,6 +67,8 @@ import {
 } from "./consent";
 import { askActions } from "./actions/actions-consent";
 import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./actions/app-launcher";
+import { ActionLog } from "./actions/action-log";
+import { DispatchGate } from "./actions/dispatch-gate";
 import { FileEditor } from "./actions/file-editor";
 import { ScreenTools } from "./actions/screen-tools";
 import { BrowserTools, launchBrowser } from "./actions/browser-tools";
@@ -668,6 +670,8 @@ interface BridgeHandle {
   setScreenPaused(paused: boolean): void;
   clearAudioQueue(): void;
   sendMediaState(): void;
+  /** Remove the drawing and the pointer: what they were drawn over has changed. */
+  clearOverlays(): void;
   cost: CostMeter;
   playbackPending(): boolean;
   acknowledgePlaybackFlush(): void;
@@ -689,6 +693,7 @@ function createBridge(
   limitUsd: number | null,
   screenTools: ScreenToolsHandler,
   closeBrowser: () => void,
+  gate: DispatchGate,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -908,6 +913,7 @@ function createBridge(
         pointer: desktopPointer(),
         enabled: () => consent().screen && shareTarget !== null && !isScreenPaused(),
         canClick: () => canClick() && !desktopControl?.busy,
+        gate,
         timing: timingLog,
       })
     : null;
@@ -920,6 +926,7 @@ function createBridge(
             !isScreenPaused() &&
             canClick() &&
             !screenActions?.isBusy,
+          gate,
           displays: frameDisplays,
           context: windowsDesktopContext,
           restore: windowsDesktopFocus,
@@ -1042,6 +1049,10 @@ function createBridge(
       media?.clearAudioQueue();
     },
     sendMediaState,
+    clearOverlays: () => {
+      desktopDrawing?.clear();
+      screenActions?.clearPointer();
+    },
     cost,
     playbackPending: () => playbackPending,
     acknowledgePlaybackFlush: () => {
@@ -1075,6 +1086,17 @@ function registerIpc(
     if (bar.isDestroyed()) return;
     bar.webContents.send(EVENTS.screen, screenStatus);
   };
+  // Every action passes this gate right before it is dispatched, and its result
+  // goes to the on-device action log (#36, #99).
+  const actionLog = new ActionLog({
+    file: path.join(app.getPath("userData"), "action-log.ndjson"),
+    log: (line) => console.error(`[bitbot] ${line}`),
+  });
+  const gate = new DispatchGate({
+    isActive: (taskId, kind) => handle?.bridge.mayAct(taskId, kind) ?? false,
+    targetChanged: () => handle?.clearOverlays(),
+    log: actionLog,
+  });
   const launcher = new AppLauncher({
     listApps: listInstalledApps,
     spawn,
@@ -1093,10 +1115,12 @@ function registerIpc(
     canActions: () => actionsConsent,
     launcher,
     editor,
+    gate,
   });
   const browserTools = new BrowserTools({
     allowed: () => browserConsent && screenStatus.state === "active" && !screenPaused,
     launch: launchBrowser,
+    gate,
     confirm: async (action, signal, description) => {
       const closeOn = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
       const { response } = await dialog.showMessageBox(bar, {
@@ -1113,15 +1137,17 @@ function registerIpc(
   });
   const screenToolsHandler: ScreenToolsHandler = (req) => {
     const p = req.payload;
-    if (req.type === "browser_navigate") return browserTools.navigate(p.url, req.signal);
+    if (req.type === "browser_navigate")
+      return browserTools.navigate(p.url, req.signal, req.taskId);
     if (req.type === "browser_read_page") return browserTools.read(req.signal);
     if (req.type === "browser_action")
-      return browserTools.action(p.action, req.signal, p.snapshot_id);
+      return browserTools.action(p.action, req.signal, p.snapshot_id, req.taskId);
     if (req.type === "open_app") {
       return screenTools.openApp(
         typeof p.app === "string" ? p.app : "",
         req.isCurrentTask,
         req.signal,
+        req.taskId,
       );
     }
     return screenTools.editFile(
@@ -1129,6 +1155,7 @@ function registerIpc(
       typeof p.content === "string" ? p.content : "",
       req.isCurrentTask,
       req.signal,
+      req.taskId,
     );
   };
   // Only the bar's own page may call these.
@@ -1228,6 +1255,7 @@ function registerIpc(
         () => {
           void browserTools.close();
         },
+        gate,
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);
@@ -1281,6 +1309,7 @@ function registerIpc(
     screenTools.resetLaunchCount();
     consent = answer;
     screenPaused = false;
+    gate.resume();
     handle.cost.reset();
     mic.begin(answer.mic);
     handle.bridge.start();

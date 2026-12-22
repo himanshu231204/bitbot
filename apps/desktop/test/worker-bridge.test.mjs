@@ -16,6 +16,9 @@ const require = createRequire(import.meta.url);
 const { TimingLog } = require(join(app, "dist/main/timing-log.js"));
 const { WorkerBridge } = require(join(app, "dist/main/session/worker-bridge.js"));
 const { workerCommand, workerEnv } = require(join(app, "dist/main/session/worker-config.js"));
+const { UiaReader } = require(join(app, "dist/main/actions/ui-automation.js"));
+const { ScreenActions } = require(join(app, "dist/main/actions/screen-actions.js"));
+const { DispatchGate } = require(join(app, "dist/main/actions/dispatch-gate.js"));
 const { MemoryService } = require(join(app, "dist/main/memory/memory-service.js"));
 import { syntheticEmbedder } from "./helpers/synthetic-embedder.mjs";
 const FAKE = fileURLToPath(new URL("./fixtures/fake-worker.mjs", import.meta.url));
@@ -1472,6 +1475,53 @@ test("takeover, resume and review_required go to the worker only for the running
   );
   for (const message of control) assert.deepEqual(contracts.validateMessage(message), []);
 });
+
+for (const [what, end] of [
+  ["Stop", (bridge) => bridge.stopTask()],
+  ["a newer request", (bridge) => bridge.sendText("something else")],
+])
+  test(`${what} while a click checks its target: the real gate dispatches nothing`, async () => {
+    let clicks = 0;
+    let reads = 0;
+    const logged = [];
+    const gate = new DispatchGate({
+      isActive: (taskId, kind) => bridge.mayAct(taskId, kind),
+      log: { record: (entry) => logged.push(entry) },
+    });
+    const control = { x: 10, y: 10, width: 50, height: 20 };
+    const reader = new UiaReader(async () => {
+      if (++reads === 2) end(bridge); // the last read before the dispatch
+      if (reads > 2) return null; // so the newer request's own click cannot run
+      return {
+        windowId: "22",
+        processId: 7,
+        dpi: 96,
+        bounds: { x: 0, y: 0, width: 800, height: 600 },
+        controls: [
+          { runtimeId: "7.1", name: "Turn on", type: "Button", sensitive: false, bounds: control },
+        ],
+      };
+    });
+    const actions = new ScreenActions({
+      reader,
+      gate,
+      driver: { click: async () => (clicks++, { ok: true, method: "invoke" }) },
+      enabled: () => true,
+      canClick: () => true,
+    });
+    const { bridge, seen, until } = await started("click", { screen: actions });
+    const taskId = bridge.sendText("click it");
+    await until(() => seen.sent.some((m) => m.type === "cancel"));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // the late click after Stop
+    assert.equal(clicks, 0);
+    assert.equal(logged[0].taskId, taskId);
+    assert.equal(logged[0].outcome, "cancelled");
+    const results = seen.sent.filter((m) => m.type === "tool_result" && m.task_id === taskId);
+    assert.deepEqual(
+      results.map((m) => m.payload.call_id).filter((id) => id === "call-click"),
+      [],
+    );
+  });
 
 test("a write still waiting after its turn may be reviewed, but only that task", async () => {
   const { bridge, until } = await started("edit-file-complete", {

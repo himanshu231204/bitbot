@@ -4,6 +4,15 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "playwright-core";
 import type { Browser, Page } from "playwright-core";
 import type { ScreenToolResult } from "./screen-tools";
+import { siteOf } from "./action-log";
+import {
+  DispatchGate,
+  refusal,
+  refusalFor,
+  type GateDecision,
+  type GateRequest,
+  type Refusal,
+} from "./dispatch-gate";
 
 export type BrowserAction =
   | { kind: "click"; ref: string }
@@ -124,7 +133,31 @@ export function validBrowserAction(value: unknown): value is BrowserAction {
   );
 }
 
-class BrowserRefusal extends Error {}
+class BrowserRefusal extends Error {
+  /** Set when the dispatch gate or the user refused, so the model is told which. */
+  constructor(
+    message: string,
+    readonly answer?: Refusal,
+  ) {
+    super(message);
+  }
+}
+
+/** Page-supplied facts about the target in OwnedBrowser.describe's text. Untrusted. */
+function describedTarget(description: string): { site?: string; label?: string; button: boolean } {
+  const quoted = / on ("(?:[^"\\]|\\.)*")\nTarget: /u.exec(description)?.[1];
+  let label: string | undefined;
+  try {
+    if (quoted) label = JSON.parse(quoted) as string;
+  } catch {
+    // An unreadable name counts as no name, which the gate sends to a review.
+  }
+  return {
+    site: siteOf(description.split(": ")[0]!),
+    label,
+    button: description.includes('\nTarget: {"tag":"BUTTON"'),
+  };
+}
 
 const refused = (): ScreenToolResult => ({
   ok: false,
@@ -138,6 +171,7 @@ export class BrowserTools {
   private observed: AbortSignal | null = null;
   private observedAt = 0;
   private snapshotId: string | null = null;
+  private readonly gate: DispatchGate;
 
   constructor(
     private readonly deps: {
@@ -148,8 +182,41 @@ export class BrowserTools {
         signal: AbortSignal,
         description: string,
       ) => Promise<boolean>;
+      /** The shared dispatch gate. Without it only this class's own state is checked. */
+      gate?: DispatchGate;
     },
-  ) {}
+  ) {
+    this.gate = deps.gate ?? new DispatchGate();
+  }
+
+  private check(
+    request: Omit<GateRequest, "permitted">,
+    page: OwnedBrowser,
+    signal: AbortSignal,
+  ): GateDecision {
+    return this.gate.check(
+      { ...request, permitted: this.deps.allowed() && this.page === page },
+      signal,
+    );
+  }
+
+  private logged(
+    entry: Omit<Parameters<DispatchGate["record"]>[0], "outcome">,
+    signal: AbortSignal,
+    ran: "verified" | "not_verified",
+    result: ScreenToolResult,
+  ): ScreenToolResult {
+    const answer: ScreenToolResult =
+      !result.ok && !result.outcome && signal.aborted
+        ? { ...result, outcome: "cancelled", reason: "stopped" }
+        : result;
+    this.gate.record({
+      ...entry,
+      outcome: answer.ok ? ran : (answer.outcome ?? "blocked"),
+      ...(answer.reason ? { reason: answer.reason } : {}),
+    });
+    return answer;
+  }
 
   async close(): Promise<void> {
     this.generation++;
@@ -159,17 +226,24 @@ export class BrowserTools {
     if (page) await page.close().catch(() => {});
   }
 
-  navigate(url: unknown, signal: AbortSignal): Promise<ScreenToolResult> {
+  async navigate(url: unknown, signal: AbortSignal, taskId = ""): Promise<ScreenToolResult> {
     const safe = browserUrl(url);
-    if (!safe) return Promise.resolve(refused());
+    const result = safe ? await this.open(safe, signal, taskId) : refused();
+    const app = safe ? siteOf(safe) : undefined;
+    return this.logged({ taskId, kind: "browser_navigate", app }, signal, "verified", result);
+  }
+
+  private open(safe: string, signal: AbortSignal, taskId: string): Promise<ScreenToolResult> {
     this.observed = null;
     // A page that fails to load (an error status, a timeout or a blocked
     // address) is a refusal: the browser and its other tabs stay open.
-    return this.run(signal, true, (page) =>
-      page.navigate(safe).catch((err: unknown) => {
+    return this.run(signal, true, (page) => {
+      const verdict = this.check({ kind: "browser_navigate", taskId }, page, signal);
+      if (verdict.decision !== "allow") throw new BrowserRefusal("Refused", refusalFor(verdict));
+      return page.navigate(safe).catch((err: unknown) => {
         throw err instanceof BrowserRefusal ? err : new BrowserRefusal("Navigation failed");
-      }),
-    );
+      });
+    });
   }
 
   async read(signal: AbortSignal): Promise<ScreenToolResult> {
@@ -188,9 +262,33 @@ export class BrowserTools {
     action: unknown,
     signal: AbortSignal,
     snapshotId: unknown,
+    taskId = "",
+  ): Promise<ScreenToolResult> {
+    if (!validBrowserAction(action)) return refused();
+    const target: { app?: string; element?: string } = {};
+    const result = await this.act(action, signal, snapshotId, taskId, target);
+    return this.logged(
+      {
+        taskId,
+        kind: "browser_action",
+        operation: action.kind,
+        ...target,
+        ...(action.kind === "type" ? { textLength: [...action.text].length } : {}),
+      },
+      signal,
+      "not_verified",
+      result,
+    );
+  }
+
+  private async act(
+    action: BrowserAction,
+    signal: AbortSignal,
+    snapshotId: unknown,
+    taskId: string,
+    logTarget: { app?: string; element?: string },
   ): Promise<ScreenToolResult> {
     if (
-      !validBrowserAction(action) ||
       typeof snapshotId !== "string" ||
       snapshotId !== this.snapshotId ||
       this.observed !== signal ||
@@ -200,10 +298,35 @@ export class BrowserTools {
     this.observed = null;
     return this.run(signal, false, async (page) => {
       const description = page.describe ? await page.describe(action) : "Browser operation";
+      const { site, label, button } = describedTarget(description);
+      logTarget.app = site;
+      if (button && label) logTarget.element = label;
+      const ask = (approvedRisk?: GateRequest["approvedRisk"]) =>
+        this.check(
+          {
+            kind: "browser_action",
+            taskId,
+            observation: { ageMs: performance.now() - this.observedAt, maxAgeMs: 15000 },
+            ...(action.kind === "click" ? { labels: label ? [label] : [] } : {}),
+            approvedRisk,
+          },
+          page,
+          signal,
+        );
+      const proposed = ask();
+      if (proposed.decision === "refuse") throw new BrowserRefusal("Refused", refusalFor(proposed));
+      const approved =
+        !!page.action &&
+        !!this.deps.confirm &&
+        (await this.deps.confirm(action, signal, description));
+      // Stop, a takeover or a newer task during the dialog is reported as that,
+      // whatever was answered.
+      const answered = ask(proposed.risk);
+      if (answered.decision !== "allow") throw new BrowserRefusal("Refused", refusalFor(answered));
+      if (!approved && this.deps.confirm) throw new BrowserRefusal("Declined", refusal("declined"));
       if (
         !page.action ||
-        !this.deps.confirm ||
-        !(await this.deps.confirm(action, signal, description)) ||
+        !approved ||
         signal.aborted ||
         !this.deps.allowed() ||
         this.page !== page ||
@@ -213,6 +336,9 @@ export class BrowserTools {
       if (page.describe && (await page.describe(action)) !== description)
         throw new BrowserRefusal("Target changed");
       if (signal.aborted || !this.deps.allowed() || this.page !== page) throw new Error("Stopped");
+      // The last word, in the same turn of the event loop as the dispatch.
+      const verdict = ask(proposed.risk);
+      if (verdict.decision !== "allow") throw new BrowserRefusal("Refused", refusalFor(verdict));
       return page.action(action);
     });
   }
@@ -247,7 +373,7 @@ export class BrowserTools {
       return allowed() ? { ok: true, detail: detail.slice(0, 6000) } : refused();
     } catch (err) {
       if (!(err instanceof BrowserRefusal)) await this.close();
-      return refused();
+      return (err instanceof BrowserRefusal && err.answer) || refused();
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", stopped);

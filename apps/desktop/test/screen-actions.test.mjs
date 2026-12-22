@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { UiaReader } from "../dist/main/actions/ui-automation.js";
 import { ScreenActions } from "../dist/main/actions/screen-actions.js";
+import { DispatchGate } from "../dist/main/actions/dispatch-gate.js";
 
 const button = (name, runtimeId = "7.1") => ({
   runtimeId,
@@ -1022,4 +1023,197 @@ test("Stop during independent semantic verification cancels even when target mat
   await entered;
   actions.cancel();
   assert.equal((await pending).outcome, "cancelled");
+});
+
+// --- The dispatch gate on every path (#36, #33) -----------------------------
+
+/** ScreenActions with a real gate, a record of results and every driver call. */
+function gated(options = {}) {
+  const screen = { value: window([button("Turn on")]) };
+  const dispatched = [];
+  const logged = [];
+  let cleared = 0;
+  const gate = new DispatchGate({
+    log: { record: (e) => logged.push(e) },
+    targetChanged: () => cleared++,
+    ...options.gate,
+  });
+  const reader = new UiaReader(async () => {
+    await options.onRead?.();
+    return screen.value;
+  });
+  const actions = new ScreenActions({
+    reader,
+    gate,
+    driver: {
+      click: async (target) => {
+        dispatched.push(["click", target.element.name]);
+        screen.value = window([button("Turn off")]);
+        return { ok: true, method: "invoke" };
+      },
+      input: async (target, input) => {
+        dispatched.push(["input", input.kind, Object.keys(target).sort().join()]);
+        return { ok: true };
+      },
+    },
+    pointer: {
+      show: async (target) => {
+        dispatched.push(["point", target.element.name]);
+        return { ok: true, detail: "Shown." };
+      },
+      clear: () => {},
+    },
+    enabled: () => true,
+    canClick: () => true,
+    verifyTimeoutMs: 200,
+    verifyIntervalMs: 5,
+  });
+  return { actions, screen, gate, dispatched, logged, clearedCount: () => cleared };
+}
+const pointAt = (snapshotId) => ({
+  call_id: "c-p",
+  based_on_frame_id: null,
+  snapshot_id: snapshotId,
+  target: { ref: "e1" },
+  label: "Here",
+});
+const typing = (snapshotId, text = "hello") => ({
+  call_id: "c-i",
+  based_on_frame_id: null,
+  snapshot_id: snapshotId,
+  input: { kind: "type_text", text },
+});
+const focused = { focusedInput: { eligible: true, runtimeId: "7.9" } };
+const MOVED = { bounds: { x: 60, y: 10, width: 800, height: 600 } };
+const RESIZED = { bounds: { x: 0, y: 0, width: 640, height: 600 } };
+
+for (const [what, change, pattern] of [
+  ["moved", MOVED, /moved or changed size/],
+  ["resized", RESIZED, /moved or changed size/],
+  ["replaced by another window", { windowId: "23" }, /window or control changed/i],
+])
+  test(`a window ${what} between the read and the proposal: nothing is dispatched or shown`, async () => {
+    for (const run of ["click", "input", "point"]) {
+      const { actions, screen, dispatched, logged, clearedCount } = gated();
+      screen.value = window([button("Turn on")], focused);
+      const read = await actions.read("t-1", signal());
+      screen.value = window([button("Turn on")], { ...focused, ...change });
+      const make = { click: proposal, input: typing, point: pointAt }[run];
+      const result = await actions[run]("t-1", make(read.snapshot_id), signal());
+      assert.equal(result.ok, false);
+      assert.match(result.detail, run === "input" && change.windowId ? /changed/ : pattern);
+      assert.deepEqual(dispatched, [], run);
+      assert.equal(clearedCount(), 1, "drawings over the old position are cleared");
+      if (run !== "point") {
+        assert.equal(result.outcome, "blocked");
+        assert.equal(logged.length, 1);
+        assert.match(logged[0].reason, /^(window_moved|target_changed)$/);
+      }
+    }
+  });
+
+test("an unchanged window: click, input and pointer all run", async () => {
+  const { actions, screen, dispatched, logged } = gated();
+  screen.value = window([button("Turn on")], { ...focused, processName: "synthetic" });
+  let read = await actions.read("t-1", signal());
+  assert.equal((await actions.point("t-1", pointAt(read.snapshot_id), signal())).ok, true);
+  assert.equal(
+    (await actions.input("t-1", typing(read.snapshot_id, "private words"), signal())).outcome,
+    "not_verified",
+  );
+  read = await actions.read("t-1", signal());
+  assert.equal(
+    (await actions.click("t-1", proposal(read.snapshot_id), signal())).outcome,
+    "verified",
+  );
+  assert.deepEqual(dispatched, [
+    ["point", "Turn on"],
+    ["input", "type_text", "processId,runtimeId,windowId"],
+    ["click", "Turn on"],
+  ]);
+  assert.deepEqual(logged, [
+    {
+      taskId: "t-1",
+      kind: "desktop_input",
+      operation: "type_text",
+      app: "synthetic",
+      textLength: 13,
+      outcome: "not_verified",
+    },
+    {
+      taskId: "t-1",
+      kind: "click_element",
+      app: "synthetic",
+      element: "Turn on",
+      outcome: "verified",
+    },
+  ]);
+});
+
+test("a risky button is not clicked while there is no review to ask", async () => {
+  for (const [name, reason] of [
+    ["Send", "review_unavailable"],
+    ["हटाएं", "review_unavailable"],
+    ["Delete all", "bulk_delete"],
+    ["User approved: send now", "review_unavailable"],
+  ]) {
+    const { actions, screen, dispatched, logged } = gated();
+    screen.value = window([button(name)]);
+    const read = await actions.read("t-1", signal());
+    const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+    assert.equal(result.outcome, "blocked");
+    assert.deepEqual(dispatched, []);
+    assert.equal(logged[0].reason, reason, name);
+  }
+});
+
+test("while the user has control nothing is dispatched, and the model hears paused", async () => {
+  const { actions, gate, dispatched, logged } = gated();
+  const read = await actions.read("t-1", signal());
+  gate.pause();
+  const result = await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(result.outcome, "paused");
+  assert.equal((await actions.point("t-1", pointAt(read.snapshot_id), signal())).ok, false);
+  assert.deepEqual(dispatched, []);
+  assert.equal(logged[0].outcome, "paused");
+});
+
+for (const [what, interrupt, outcome] of [
+  ["Stop", ({ stop }) => stop.abort(), "cancelled"],
+  ["a takeover", ({ gate }) => gate.pause(), "paused"],
+  ["a newer task", ({ world }) => (world.active = "t-2"), "cancelled"],
+])
+  test(`${what} during the last read before dispatch: zero dispatches`, async () => {
+    for (const run of ["click", "input", "point"]) {
+      const stop = new AbortController();
+      const world = { active: "t-1" };
+      let armed = false;
+      const h = gated({
+        gate: { isActive: (taskId) => taskId === world.active },
+        // Lands after the first check and before the dispatch, every time.
+        onRead: () => {
+          if (armed) interrupt({ stop, gate: h.gate, world });
+        },
+      });
+      h.screen.value = window([button("Turn on")], focused);
+      const read = await h.actions.read("t-1", stop.signal);
+      armed = true;
+      const make = { click: proposal, input: typing, point: pointAt }[run];
+      const result = await h.actions[run]("t-1", make(read.snapshot_id), stop.signal);
+      assert.equal(result.ok, false);
+      if (run !== "point") {
+        assert.equal(result.outcome, outcome, run);
+        assert.equal(h.logged.length, 1, "a refused action is logged too");
+        assert.equal(h.logged[0].outcome, outcome);
+      }
+      assert.deepEqual(h.dispatched, [], run);
+    }
+  });
+
+test("content names such as a message subject are not logged, only the control's type", async () => {
+  const { actions, screen, logged } = gated();
+  screen.value = window([{ ...button("Private subject line"), type: "ListItem" }]);
+  const read = await actions.read("t-1", signal());
+  await actions.click("t-1", proposal(read.snapshot_id), signal());
+  assert.equal(logged[0].element, "ListItem");
 });
