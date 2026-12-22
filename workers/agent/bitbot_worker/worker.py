@@ -208,6 +208,8 @@ class Worker:
             await self._start(task_id, payload["input"])
         elif type_ == "cancel":
             await self._cancel(task_id, payload.get("reason", "stop"))
+        elif type_ in protocol.CONTROL_TYPES:
+            await self._on_control(type_, task_id, payload)
         elif type_ == "tool_result":
             call_id = payload["call_id"]
             open_write = self._open_writes.pop(call_id, None) == task_id
@@ -219,6 +221,18 @@ class Worker:
                     payload.get("snapshot_id"),
                 )
         return True
+
+    async def _on_control(self, type_: str, task_id: str, payload: dict[str, Any]) -> None:
+        """takeover, resume or review_required. A stopped or replaced task hears nothing."""
+        waiting = (
+            type_ == "review_required"
+            and self._open_writes.get(payload["call_id"]) == task_id == self._completed_task
+        )
+        if task_id != self.active_task and not waiting:
+            return
+        notice = getattr(self.session, "desktop_notice", None)
+        if callable(notice):
+            await notice(type_, payload)
 
     async def _on_media_state(self, payload: dict[str, Any]) -> None:
         mic = payload["mic"]

@@ -47,5 +47,11 @@
   {"protocol_version": 0, "type": "browser_navigate", "task_id": "t-1", "payload": {"call_id": "c", "url": "https://example.com/"}},
   {"protocol_version": 0, "type": "browser_read_page", "task_id": "t-1", "payload": {"call_id": "c"}},
   {"protocol_version": 0, "type": "browser_action", "task_id": "t-1", "payload": {"call_id": "c", "snapshot_id": "s-1", "action": {"kind": "click", "ref": "e1"}}},
-  {"protocol_version": 0, "type": "desktop_action", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "action": {"kind": "click", "x": 500, "y": 200}}}
+  {"protocol_version": 0, "type": "desktop_action", "task_id": "t-1", "payload": {"call_id": "c", "based_on_frame_id": "f-1", "snapshot_id": "s-1", "action": {"kind": "click", "x": 500, "y": 200}}},
+  {"protocol_version": 0, "type": "takeover", "task_id": "t-1", "payload": {"source": "mouse"}},
+  {"protocol_version": 0, "type": "takeover", "task_id": "t-1", "payload": {"source": "keyboard"}},
+  {"protocol_version": 0, "type": "resume", "task_id": "t-1", "payload": {}},
+  {"protocol_version": 0, "type": "review_required", "task_id": "t-1", "payload": {"call_id": "call-send", "kind": "click_element", "summary": "Click \"Send\" in Mail", "countdown_ms": 5000}},
+  {"protocol_version": 0, "type": "tool_result", "task_id": "t-1", "payload": {"call_id": "call-send", "ok": false, "outcome": "declined", "detail": "The user declined, so nothing was sent."}},
+  {"protocol_version": 0, "type": "tool_result", "task_id": "t-1", "payload": {"call_id": "call-click", "ok": false, "outcome": "paused", "detail": "The user has control, so nothing was clicked."}}
 ]

@@ -45,6 +45,7 @@ class FakeLiveSession:
         self.latest_frame: dict[str, Any] | None = None
         self.memory_contexts: list[tuple[bool, list[dict[str, str]]]] = []
         self.forgets = 0
+        self.notices: list[tuple[str, dict[str, Any]]] = []
 
     @classmethod
     def from_file(cls, path: str | Path) -> FakeLiveSession:
@@ -83,6 +84,9 @@ class FakeLiveSession:
 
     async def forget_memory(self) -> None:
         self.forgets += 1
+
+    async def desktop_notice(self, kind: str, payload: dict[str, Any]) -> None:
+        self.notices.append((kind, payload))
 
     def prepare_voice_turn(self, turn_seq: int) -> bool:
         self._adopted_voice_seq = turn_seq

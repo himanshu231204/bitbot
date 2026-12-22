@@ -20,7 +20,9 @@ export const VERIFY_INTERVAL_MS = 150;
 /** Moves smaller than this, in physical pixels, leave the pointer where it is. */
 export const POINTER_MOVE_TOLERANCE_PX = 4;
 
-export type ClickOutcome = "verified" | "not_verified" | "blocked" | "cancelled" | "failed";
+/** tool_result.outcome in the message schema. */
+export type ClickOutcome =
+  "verified" | "not_verified" | "blocked" | "cancelled" | "failed" | "declined" | "paused";
 export type DriverResult = { ok: true; method: "invoke" | "mouse" } | { ok: false };
 
 export type SemanticInput = { kind: "control"; ref: string; state: DesiredControlState };

@@ -163,6 +163,17 @@ export interface ScreenToolRequest {
 
 export type { ScreenToolResult };
 
+/** What the user is being asked to review (#35). The contract checks every field. */
+export interface ReviewRequest {
+  callId: string;
+  /** An action kind from the message schema, such as click_element. */
+  kind: string;
+  /** What will happen and where, at most 300 characters. */
+  summary: string;
+  /** How long the user has to answer: 1 to 60 seconds. */
+  countdownMs: number;
+}
+
 /** Main's screen-tools handler. Absent, the bridge refuses fail-closed as before. */
 export type ScreenToolsHandler = (req: ScreenToolRequest) => Promise<ScreenToolResult>;
 
@@ -410,6 +421,48 @@ export class WorkerBridge {
       });
     }
     return sent;
+  }
+
+  /**
+   * Whether this task may act now: the active task, or for open_app and
+   * edit_file a task whose turn ended while that write was still waiting.
+   */
+  mayAct(taskId: string, kind: string): boolean {
+    if (this.stopping || taskId === "") return false;
+    if (taskId === this.active) return true;
+    const write = this.writeAbort;
+    return (
+      (kind === "open_app" || kind === "edit_file") &&
+      write?.taskId === taskId &&
+      !write.controller.signal.aborted
+    );
+  }
+
+  /**
+   * Tell the model that the user's own input paused the active task. This is
+   * only the notice: the caller pauses the dispatch gate first. False if no
+   * task is active.
+   */
+  sendTakeover(source: "mouse" | "keyboard"): boolean {
+    if (this.stopping || !this.active) return false;
+    return this.write("takeover", this.active, { source });
+  }
+
+  /** Tell the model that the user gave control back, so it must read the screen again. */
+  sendResume(): boolean {
+    if (this.stopping || !this.active) return false;
+    return this.write("resume", this.active, {});
+  }
+
+  /** Tell the model that one of this task's proposals waits for the user's review. */
+  sendReviewRequired(taskId: string, review: ReviewRequest): boolean {
+    if (!this.mayAct(taskId, review.kind)) return false;
+    return this.write("review_required", taskId, {
+      call_id: review.callId,
+      kind: review.kind,
+      summary: review.summary,
+      countdown_ms: review.countdownMs,
+    });
   }
 
   /** Stop the active or just-completed task. It is invalid at once; main does not wait for cancel_ack. */
@@ -859,6 +912,7 @@ export class WorkerBridge {
         ok: result.ok,
         detail: result.detail,
         ...(result.snapshot_id ? { snapshot_id: result.snapshot_id } : {}),
+        ...(result.outcome ? { outcome: result.outcome } : {}),
       });
   }
 
@@ -894,7 +948,12 @@ export class WorkerBridge {
     if (!result || typeof result.ok !== "boolean" || typeof result.detail !== "string") {
       result = this.actionRefusal(type);
     }
-    this.write("tool_result", taskId, { call_id: callId, ok: result.ok, detail: result.detail });
+    this.write("tool_result", taskId, {
+      call_id: callId,
+      ok: result.ok,
+      detail: result.detail,
+      ...(result.outcome ? { outcome: result.outcome } : {}),
+    });
   }
 
   /**

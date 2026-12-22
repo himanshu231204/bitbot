@@ -109,6 +109,20 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(roles[-3:], ["user", "assistant", "user"])
             await session.close()
 
+    async def test_desktop_notices_reach_the_next_model_call(self):
+        with FakeOllama(chat_script=[text_chunks("ok")]) as server:
+            session = session_for(server)
+            await session.start()
+            await session.desktop_notice("takeover", {"source": "mouse"})
+            await session.desktop_notice("resume", {})
+            await session.start_turn(1, "go on")
+            await collect(session)
+            notes = [m["content"] for m in server.chat_requests[0]["messages"][1:]]
+            self.assertEqual(notes[0], "go on")
+            self.assertIn("took control", notes[1])
+            self.assertIn("gave control back", notes[2])
+            await session.close()
+
     async def test_latest_frame_goes_with_the_turn_as_base64(self):
         with FakeOllama(chat_script=[text_chunks("seen")]) as server:
             session = session_for(server)

@@ -391,6 +391,54 @@ class GeminiLiveTest(unittest.IsolatedAsyncioTestCase):
             result = await self.session.read_screen(tool_context("slow-read"))
         self.assertEqual(result, {"ok": False, "detail": "the desktop did not answer in time"})
 
+    async def test_takeover_reaches_the_model_with_the_next_tool_answer_not_as_a_new_turn(self):
+        await self.session.start_turn(1, "click play")
+        queued(self.session)
+        call = asyncio.create_task(
+            self.session.click_element("s", "e1", "Pause", tool_context("c"))
+        )
+        await self.next_events(1)
+        await self.session.desktop_notice("takeover", {"source": "mouse"})
+        # New user content would cut the model off, so nothing is sent on its own.
+        self.assertEqual(queued(self.session), [])
+        await self.session.send_tool_result("c", False, "You have control.")
+        result = await asyncio.wait_for(call, 2)
+        self.assertFalse(result["ok"])
+        self.assertIn("took control", result["notice"])
+
+    async def test_resume_tells_the_model_to_read_the_screen_again(self):
+        await self.session.desktop_notice("resume", {})  # no turn: nobody to tell
+        self.assertEqual(queued(self.session), [])
+        await self.session.start_turn(1, "click play")
+        queued(self.session)
+        await self.session.desktop_notice("takeover", {"source": "mouse"})
+        await self.session.desktop_notice("resume", {})
+        (sent,) = queued(self.session)
+        self.assertIn("read the screen again", sent.content.parts[0].text.lower())
+
+    async def test_a_review_extends_the_wait_for_that_call_only(self):
+        await self.session.start_turn(1, "send it")
+        with mock.patch.object(gemini_desktop_tools, "TOOL_RESULT_TIMEOUT_S", 0.05):
+            reviewed = asyncio.create_task(
+                self.session.click_element("s", "e1", "Sent", tool_context("reviewed"))
+            )
+            other = asyncio.create_task(
+                self.session.click_element("s", "e2", "Sent", tool_context("other"))
+            )
+            await self.next_events(2)
+            review = {
+                "call_id": "reviewed",
+                "kind": "click_element",
+                "summary": "Click",
+                "countdown_ms": 1000,
+            }
+            await self.session.desktop_notice("review_required", review)
+            timed_out = await asyncio.wait_for(other, 2)
+            self.assertEqual(timed_out["detail"], "the desktop did not answer in time")
+            await asyncio.sleep(0.1)
+            await self.session.send_tool_result("reviewed", True, "Clicked.")
+            self.assertTrue((await asyncio.wait_for(reviewed, 2))["ok"])
+
     async def test_edit_file_waits_for_the_confirmation_past_the_usual_timeout(self):
         # Main keeps its Apply/Discard dialog open for up to 120 s, so the worker
         # must not report "did not answer" while the user is still deciding.

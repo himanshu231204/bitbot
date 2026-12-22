@@ -1423,6 +1423,86 @@ test("read_screen and click_element are answered by main's screen hooks", async 
   await bridge.shutdown();
 });
 
+const review = (callId) => ({
+  callId,
+  kind: "click_element",
+  summary: 'Click "Send" in Mail',
+  countdownMs: 5000,
+});
+
+test("takeover, resume and review_required go to the worker only for the running task", async () => {
+  const screen = {
+    read: async () => ({ ok: true, detail: "", snapshot_id: "s-1" }),
+    click: () => new Promise(() => {}),
+    cancel: () => {},
+  };
+  const { bridge, seen, until } = await started("click", { screen });
+  assert.equal(bridge.sendTakeover("mouse"), false, "nothing is running yet");
+  const taskId = bridge.sendText("click it");
+  assert.equal(bridge.sendReviewRequired(taskId, review("call-click")), true);
+  assert.equal(bridge.sendReviewRequired("t-99", review("call-click")), false);
+  assert.equal(bridge.sendTakeover("keyboard"), true);
+  assert.equal(bridge.sendResume(), true);
+  bridge.stopTask();
+  assert.equal(bridge.sendTakeover("mouse"), false);
+  assert.equal(bridge.sendResume(), false);
+  assert.equal(bridge.sendReviewRequired(taskId, review("call-click")), false);
+  await until(() => seen.sent.some((m) => m.type === "cancel"));
+  const control = seen.sent.filter((m) =>
+    ["takeover", "resume", "review_required"].includes(m.type),
+  );
+  assert.deepEqual(
+    control.map((m) => [m.type, m.task_id, m.payload]),
+    [
+      [
+        "review_required",
+        taskId,
+        {
+          call_id: "call-click",
+          kind: "click_element",
+          summary: 'Click "Send" in Mail',
+          countdown_ms: 5000,
+        },
+      ],
+      ["takeover", taskId, { source: "keyboard" }],
+      ["resume", taskId, {}],
+    ],
+  );
+  for (const message of control) assert.deepEqual(contracts.validateMessage(message), []);
+});
+
+test("a write still waiting after its turn may be reviewed, but only that task", async () => {
+  const { bridge, until } = await started("edit-file-complete", {
+    screenTools: () => new Promise(() => {}),
+  });
+  const taskId = bridge.sendText("edit it");
+  await until(() => bridge.state === "listening");
+  assert.equal(bridge.mayAct(taskId, "edit_file"), true);
+  assert.equal(bridge.mayAct(taskId, "click_element"), false);
+  assert.equal(
+    bridge.sendReviewRequired(taskId, { ...review("call-edit"), kind: "edit_file" }),
+    true,
+  );
+  bridge.stopTask();
+  assert.equal(bridge.mayAct(taskId, "edit_file"), false);
+});
+
+test("a worker that sends takeover, resume or review_required is not believed", async () => {
+  const { bridge, seen, until } = await started("wrong-direction");
+  bridge.sendText("pretend");
+  await until(() => bridge.dropped.invalid === 3);
+  assert.equal(seen.logs.filter((l) => l.includes("which only the desktop sends")).length, 3);
+});
+
+test("a refusal's outcome from a screen tool rides tool_result", async () => {
+  const { bridge, seen, until } = await started("open-app", {
+    screenTools: async () => ({ ok: false, detail: "You have control.", outcome: "paused" }),
+  });
+  bridge.sendText("open notepad");
+  await until(() => seen.sent.some((m) => m.type === "tool_result"));
+  assert.equal(seen.sent.find((m) => m.type === "tool_result").payload.outcome, "paused");
+});
+
 test("Stop aborts a click in flight, drops its answer and a late click from that task", async () => {
   const { hooks, calls, release } = screenHooks({ hold: true });
   const { bridge, seen, until } = await started("click", { screen: hooks });

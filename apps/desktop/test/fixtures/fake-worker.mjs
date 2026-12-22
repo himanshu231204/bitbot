@@ -230,6 +230,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out("speech", t, { text: "after barge in" });
       out("complete", t);
       break;
+    case "wrong-direction":
+      out("takeover", t, { source: "mouse" });
+      out("resume", t);
+      out("review_required", t, {
+        call_id: "c-1",
+        kind: "click_element",
+        summary: "Click",
+        countdown_ms: 5000,
+      });
+      break;
     case "point":
       out("read_screen", t, { call_id: "call-read", based_on_frame_id: null });
       break;

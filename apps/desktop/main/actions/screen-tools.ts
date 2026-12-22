@@ -11,11 +11,14 @@
 import type { TimingLog } from "../timing-log";
 import type { AppLauncherLike } from "./app-launcher";
 import type { FileEditor } from "./file-editor";
+import type { ClickOutcome } from "./screen-actions";
 
 export interface ScreenToolResult {
   ok: boolean;
   detail: string;
   snapshot_id?: string;
+  /** Why an action did not run. Left out where the detail alone is the answer. */
+  outcome?: ClickOutcome;
 }
 
 const ACTIONS_NOT_ALLOWED = "BitBot is not allowed to open apps in this session.";
