@@ -23,6 +23,7 @@ import { BarHeader } from "./BarHeader";
 import { ConnectorControls } from "./ConnectorControls";
 import { formatCost, formatMediaNotice, STATUS } from "./format";
 import { useDoubleEscapeStop, useMicCapture, useMuteShortcut, useSpeechPlayback } from "./hooks";
+import { DryRunControl } from "./DryRunControl";
 import { MemoryControls } from "./MemoryControls";
 import { PointerSpeedPicker } from "./PointerSpeedPicker";
 import { PrivacyControls } from "./PrivacyControls";
@@ -31,6 +32,7 @@ import { SessionControls } from "./SessionControls";
 import { SharePicker } from "./SharePicker";
 import { SessionPicker } from "./SessionPicker";
 import { TakeoverNotice } from "./TakeoverNotice";
+import { Welcome } from "./Welcome";
 
 declare global {
   interface Window {
@@ -61,7 +63,13 @@ export function Bar() {
   // True while queued speech is still playing, which can outlast the task.
   const [speaking, setSpeaking] = useState(false);
   // An action that waits for the user's answer, and whether the user took over.
-  const [control, setControl] = useState<ControlStatus>({ review: null, takenOver: false });
+  const [control, setControl] = useState<ControlStatus>({
+    review: null,
+    takenOver: false,
+    dryRun: true,
+  });
+  const [welcome, setWelcome] = useState(false);
+  const [welcomed, setWelcomed] = useState(0);
   // Read by the audio callback, so Mute takes effect before React re-renders.
   const muted = useRef(false);
   // The key is typed into this field and sent to main; it is never read back.
@@ -72,7 +80,7 @@ export function Bar() {
   const [keyProblem, setKeyProblem] = useState("");
   const showKeyForm = keyStatus.required && (!keyStatus.configured || editingKey);
   // A review needs room to read, whatever size the bar was.
-  const isExpanded = expanded || showKeyForm || control.review !== null;
+  const isExpanded = expanded || showKeyForm || welcome || control.review !== null;
   useEffect(() => {
     void window.bitbot
       .setBarView(isExpanded ? "expanded" : "compact")
@@ -150,6 +158,10 @@ export function Bar() {
       .then((value) => setCost((current) => current ?? value))
       .catch(() => {});
     void refreshKeyStatus();
+    window.bitbot
+      .welcomeNeeded()
+      .then(setWelcome)
+      .catch(() => {});
     window.bitbot
       .controlStatus()
       .then((value) => {
@@ -310,7 +322,8 @@ export function Bar() {
         <BarHeader
           status={status}
           isExpanded={isExpanded}
-          showKeyForm={showKeyForm || control.review !== null}
+          showKeyForm={showKeyForm || welcome || control.review !== null}
+          dryRun={control.dryRun}
           expandButton={expandButton}
           onToggleExpanded={() => {
             setExpanded(!isExpanded);
@@ -334,6 +347,19 @@ export function Bar() {
 
       {control.takenOver && <TakeoverNotice />}
       {control.review && <ReviewCard key={control.review.id} review={control.review} />}
+
+      {welcome && (
+        <Welcome
+          onDone={(kind) => {
+            setWelcome(false);
+            if (!kind) return;
+            setWelcomed((n) => n + 1);
+            sessionChanged();
+            if (kind === "fake") toggleSession();
+            else setExpanded(true);
+          }}
+        />
+      )}
 
       <p id="reply" aria-live="polite" className="min-h-5 truncate text-sm">
         {lastLine}
@@ -360,7 +386,7 @@ export function Bar() {
           />
         )}
 
-        <SessionPicker inSession={inSession} onChanged={sessionChanged} />
+        <SessionPicker key={welcomed} inSession={inSession} onChanged={sessionChanged} />
 
         <AskForm text={text} onTextChange={setText} running={running} onSubmit={submit} />
 
@@ -373,6 +399,7 @@ export function Bar() {
         <ConnectorControls />
         <SharePicker key={sessionChanges} inSession={inSession} />
         <PrivacyControls />
+        <DryRunControl on={control.dryRun} />
         <PointerSpeedPicker />
         <ActionLogPanel />
 

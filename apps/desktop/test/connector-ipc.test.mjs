@@ -117,8 +117,7 @@ test("the prompt says what is read, where it goes and that changes are reviewed"
     assert.match(connectorPrompt(id).detail, /sent to Google Gemini/);
     assert.match(connectorPrompt(id).detail, /only in a Gemini Live session/);
   }
-  for (const id of ["gmail", "buffer"])
-    assert.match(connectorPrompt(id).detail, /shows? you/);
+  for (const id of ["gmail", "buffer"]) assert.match(connectorPrompt(id).detail, /shows? you/);
   assert.match(connectorPrompt("buffer").detail, /every organization/);
   assert.match(connectorPrompt("git").detail, /never changes/);
 });

@@ -90,7 +90,10 @@ export class SessionSettings {
   /** `kind` and `model` come from the renderer, so both are checked here. */
   choose(kind: unknown, model?: unknown): SetSessionResult {
     const refuse = (reason: string): SetSessionResult => ({ ok: false, reason });
-    if (sessionFromEnv(this.options.env) !== null) {
+    const fixed = sessionFromEnv(this.options.env);
+    if (fixed !== null) {
+      // Picking the one that is set changes nothing, so the welcome can go on.
+      if (kind === fixed && model === undefined) return { ok: true, status: this.status() };
       return refuse("The session is set by BITBOT_SESSION, so it cannot be changed here.");
     }
     if (!isKind(kind)) return refuse("That is not a session BitBot knows.");

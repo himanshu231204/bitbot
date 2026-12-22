@@ -40,7 +40,8 @@ export interface ReviewRequest {
 }
 
 /**
- * Shows the request to the user. Only a literal true approves. The signal
+ * Shows the request to the user. Only a literal true approves; a text is the
+ * reason it was refused, which the model is told. The signal
  * aborts on Stop, a newer task, disconnect and shutdown: close the review then.
  * `origin` is the worker's proposal the change belongs to.
  */
@@ -48,7 +49,7 @@ export type Review = (
   request: ReviewRequest,
   signal: AbortSignal,
   origin: ProposalOrigin,
-) => Promise<boolean>;
+) => Promise<boolean | string>;
 
 export interface ProposalOrigin {
   taskId?: string;
@@ -757,14 +758,15 @@ export class ConnectorService {
   }
 
   private async ask(request: ReviewRequest, signal: AbortSignal): Promise<boolean> {
+    let answer: boolean | string = false;
     try {
-      return (
-        (await this.review(request, signal, this.origin.getStore() ?? {})) === true &&
-        !signal.aborted
-      );
+      answer = await this.review(request, signal, this.origin.getStore() ?? {});
     } catch {
-      return false;
+      // A review that broke approves nothing.
     }
+    if (typeof answer === "string" && !signal.aborted)
+      throw new this.options.integrations.HostError("permission_denied", answer);
+    return answer === true && !signal.aborted;
   }
 
   // --- failures ----------------------------------------------------------

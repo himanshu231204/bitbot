@@ -117,6 +117,7 @@ import {
 } from "./actions/desktop-control";
 import { PointerOverlay } from "./overlay/pointer-overlay";
 import { PointerSpeed } from "./overlay/pointer-speed";
+import { Preferences } from "./preferences";
 import { mapTarget } from "./overlay/pointer-geometry";
 import type { PointerDisplay } from "./overlay/pointer-types";
 import { StopKeys, windowsEscapeWatch } from "./actions/stop-keys";
@@ -1312,7 +1313,9 @@ function registerIpc(
     file: path.join(app.getPath("userData"), "action-log.ndjson"),
     log: (line) => console.error(`[bitbot] ${line}`),
   });
+  const preferences = new Preferences(path.join(app.getPath("userData"), "preferences.json"));
   const gate = new DispatchGate({
+    dryRun: () => preferences.get("dryRun"),
     isActive: (taskId, kind) => handle?.mayAct(taskId, kind) ?? false,
     targetChanged: () => handle?.clearOverlays(),
     log: actionLog,
@@ -1325,6 +1328,7 @@ function registerIpc(
   const controlStatus = (): ControlStatus => ({
     review: reviews.view,
     takenOver: takeover.active,
+    dryRun: preferences.get("dryRun"),
   });
   const reviews: ReviewDesk = new ReviewDesk({
     show: (view) => {
@@ -1772,7 +1776,7 @@ function registerIpc(
     handle?.setScreenPaused(paused);
   });
   ipcMain.handle(CHANNELS.controlStatus, (event): ControlStatus =>
-    fromBar(event) ? controlStatus() : { review: null, takenOver: false },
+    fromBar(event) ? controlStatus() : { review: null, takenOver: false, dryRun: true },
   );
   // The desk compares the arguments with the open review; nothing in them is trusted.
   ipcMain.handle(
@@ -1789,6 +1793,20 @@ function registerIpc(
     fromBar(event) ? actionLog.list() : [],
   );
   ipcMain.handle(CHANNELS.clearActionLog, (event): boolean => fromBar(event) && actionLog.clear());
+  ipcMain.handle(CHANNELS.setDryRun, (event, on: unknown): boolean => {
+    if (!fromBar(event) || !preferences.set("dryRun", on)) return false;
+    // An answer given now must not run what was proposed under the other setting.
+    reviews.invalidate();
+    sendControl();
+    return true;
+  });
+  ipcMain.handle(
+    CHANNELS.welcomeNeeded,
+    (event): boolean => fromBar(event) && !preferences.get("welcomed"),
+  );
+  ipcMain.handle(CHANNELS.finishWelcome, (event) => {
+    if (fromBar(event)) preferences.set("welcomed", true);
+  });
   ipcMain.handle(CHANNELS.pointerSpeed, () => pointerSpeed().value);
   ipcMain.handle(
     CHANNELS.setPointerSpeed,

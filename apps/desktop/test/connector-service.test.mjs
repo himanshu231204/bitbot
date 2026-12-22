@@ -244,11 +244,19 @@ test("without a review callback, or with a declined one, nothing is written", as
     ]) {
       const r = await service.call({ tool, arguments: args }, never());
       assert.equal(r.ok, false, tool);
-      assert.match(r.detail, /not approved/);
+      assert.match(r.detail, /not approved|Not done: yes/);
     }
     assert.equal(mail.calls("send_message").length + mail.calls("create_draft").length, 0);
     assert.equal(posts.calls("create_post").length, 0);
   }
+});
+
+test("the reason a review gives for a refusal reaches the model", async () => {
+  const { service, mail } = await withGmail({ review: async () => "Dry run is on, so stop" });
+  const result = await service.call({ tool: "gmail__send_message", arguments: MAIL }, never());
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /^Not done: Dry run is on, so stop\.$/);
+  assert.equal(mail.calls("send_message").length, 0);
 });
 
 test("a post review names the resolved account, channel, text and time", async () => {
@@ -470,7 +478,9 @@ const question = {
         mode: "form",
         message: "Send to a@example.com?",
         requestedSchema: {
-          properties: { approval_choice: { title: "Allow?\u202E", enum: ["ALLOW_ONCE", "DENY_ONCE"] } },
+          properties: {
+            approval_choice: { title: "Allow?\u202E", enum: ["ALLOW_ONCE", "DENY_ONCE"] },
+          },
         },
       },
     },

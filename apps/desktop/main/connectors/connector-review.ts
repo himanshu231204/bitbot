@@ -3,8 +3,14 @@
  * (#36, #39, #49, #50). Nothing is drafted, sent or posted unless the gate
  * lets the task act, the user approves exactly this, and the gate agrees again.
  */
-import type { DispatchGate, GateRequest, RiskClass } from "../actions/dispatch-gate";
-import type { RequestReview } from "../actions/review";
+import {
+  type DispatchGate,
+  type GateRequest,
+  type RiskClass,
+  refusal,
+  refusalFor,
+} from "../actions/dispatch-gate";
+import { type RequestReview, reviewReason } from "../actions/review";
 import type { Review, ReviewRequest } from "./connector-service";
 
 /** Shorter than a connector call may take, so the answer still counts. */
@@ -18,6 +24,9 @@ const RISK: Record<ReviewRequest["action"], RiskClass> = {
   publish: "publish",
   provider_confirmation: "send",
 };
+
+/** The service puts it in a sentence of its own. */
+const said = (detail: string) => detail.replace(/\.$/, "");
 
 export function connectorReview(options: {
   gate: Pick<DispatchGate, "check" | "record">;
@@ -53,7 +62,7 @@ export function connectorReview(options: {
     const first = gate.check(ask(), signal);
     if (first.decision === "refuse") {
       log("blocked", first.reason);
-      return false;
+      return said(refusalFor(first).detail);
     }
     const result = await options.request(
       {
@@ -72,10 +81,11 @@ export function connectorReview(options: {
     );
     if (result !== "approved") {
       log(result === "declined" ? "declined" : "cancelled", result);
-      return false;
+      return said(refusal(reviewReason(result)).detail);
     }
     const last = gate.check(ask({ approvedRisk: first.risk }), signal);
-    if (last.decision !== "allow") log("blocked", last.reason);
-    return last.decision === "allow";
+    if (last.decision === "allow") return true;
+    log("blocked", last.reason);
+    return said(refusalFor(last).detail);
   };
 }

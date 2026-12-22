@@ -16,12 +16,13 @@ const REQUEST = {
   ],
 };
 
-function setup({ answer = "approved", active = true } = {}) {
+function setup({ answer = "approved", active = true, dryRun = false } = {}) {
   const asked = [];
   const logged = [];
   const state = { account: "me@example.com", active, during: () => {} };
   const gate = new DispatchGate({
     isActive: () => state.active,
+    dryRun: () => dryRun,
     log: { record: (entry) => logged.push(entry) },
   });
   const review = connectorReview({
@@ -57,7 +58,7 @@ test("every kind of change is reviewed, a draft too", async () => {
 test("only an approval counts, and the log says how it ended without the content", async () => {
   for (const answer of ["declined", "expired", "invalidated"]) {
     const s = setup({ answer });
-    assert.equal(await s.ask(), false, answer);
+    assert.notEqual(await s.ask(), true, answer);
     assert.equal(s.logged.length, 1);
     assert.doesNotMatch(JSON.stringify(s.logged), /asha|नमस्ते|me@example/);
   }
@@ -65,10 +66,10 @@ test("only an approval counts, and the log says how it ended without the content
 
 test("a stopped task, a pause or a missing task never reaches the user", async () => {
   const stopped = setup({ active: false });
-  assert.equal(await stopped.ask(), false);
+  assert.notEqual(await stopped.ask(), true);
   const paused = setup();
   paused.gate.pause();
-  assert.equal(await paused.ask(), false);
+  assert.match(await paused.ask(), /user has control/);
   const none = setup();
   assert.equal(await none.ask(REQUEST, {}), false);
   assert.equal(stopped.asked.length + paused.asked.length + none.asked.length, 0);
@@ -83,7 +84,7 @@ test("what changed while the user was reading ends the approval", async () => {
   ]) {
     const s = setup();
     s.state.during = () => change(s);
-    assert.equal(await s.ask(), false);
+    assert.notEqual(await s.ask(), true);
   }
 });
 
@@ -107,4 +108,11 @@ test("with the real desk, the bar's answer decides", async () => {
   clock.now = 1000;
   assert.equal(desk.answer(view.id, view.digest, true), true);
   assert.equal(await answer, true);
+});
+
+test("a dry run asks nothing and says so, not that the user declined", async () => {
+  const s = setup({ dryRun: true });
+  assert.match(await s.ask(), /^Dry run is on/);
+  assert.equal(s.asked.length, 0);
+  assert.equal(s.logged[0].reason, "dry_run");
 });

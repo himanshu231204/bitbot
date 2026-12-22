@@ -1,7 +1,9 @@
 // Launch the built desktop app under Playwright and drive it through the same
 // window a person uses. The Python worker runs its fake session, so no
 // credentials, microphone or network are needed.
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
@@ -15,10 +17,12 @@ export const fixture = (name) => `${repoRoot}tests/fixtures/live/${name}`;
 
 /**
  * Start the app. `env` overrides the defaults: BITBOT_FAKE_SCRIPT picks the
- * script, BITBOT_PYTHON a different worker command.
+ * script, BITBOT_PYTHON a different worker command. Every launch is a first
+ * run in its own empty profile; the welcome is closed unless `welcome` is set.
  */
-export async function launch(env = {}) {
-  const args = [appDir];
+export async function launch(env = {}, { welcome = false } = {}) {
+  const profile = mkdtempSync(path.join(tmpdir(), "bitbot-e2e-"));
+  const args = [appDir, `--user-data-dir=${profile}`];
   if (process.platform === "linux") args.push("--no-sandbox"); // CI containers lack the setuid sandbox helper
   const app = await electron.launch({
     executablePath: require("electron"),
@@ -45,6 +49,18 @@ export async function launch(env = {}) {
     const proc = app.process();
     proc.stderr?.on("data", (d) => logs.push(`stderr: ${d}`.trimEnd()));
     await page.locator("#about").waitFor({ state: "attached" });
+    app.once("close", () => {
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch {
+        // Windows may still hold a file; the system cleans its temp folder.
+      }
+    });
+    await page.locator("#welcome").waitFor();
+    if (!welcome) {
+      await page.getByRole("button", { name: "Not now" }).click();
+      await page.locator("#welcome").waitFor({ state: "detached" });
+    }
     return { app, page, logs };
   } catch (error) {
     await app.close().catch(() => {});

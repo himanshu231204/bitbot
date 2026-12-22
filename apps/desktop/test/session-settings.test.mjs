@@ -77,9 +77,12 @@ test("BITBOT_SESSION wins over the saved choice and cannot be changed", () => {
     const settings = new SessionSettings({ file: path, env: { BITBOT_SESSION: value } });
     assert.equal(settings.status().selected, expected);
     assert.equal(settings.status().locked, true);
-    const result = settings.choose("gemini_live");
-    assert.equal(result.ok, false);
-    assert.match(result.reason, /BITBOT_SESSION/);
+    for (const kind of ["fake", "gemini_live", "ollama"]) {
+      const result = settings.choose(kind);
+      assert.equal(result.ok, kind === expected);
+      if (!result.ok) assert.match(result.reason, /BITBOT_SESSION/);
+      assert.equal(settings.status().selected, expected);
+    }
   }
   assert.equal(readFileSync(path, "utf8"), '{"session":"fake"}');
 });

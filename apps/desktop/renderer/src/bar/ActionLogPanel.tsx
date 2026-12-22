@@ -21,6 +21,7 @@ const OUTCOME: Record<string, string> = {
   failed: "Failed",
   declined: "You said no",
   paused: "You had control",
+  dry_run: "Dry run, not done",
 };
 
 export function logLine(entry: ActionLogEntry): string {
@@ -88,7 +89,7 @@ export function ActionLogPanel() {
               </time>
               <span className="min-w-0 break-words">{logLine(entry)}</span>
               <span className="text-muted-foreground">
-                {OUTCOME[entry.outcome] ?? entry.outcome}
+                {OUTCOME[entry.reason === "dry_run" ? "dry_run" : entry.outcome] ?? entry.outcome}
               </span>
             </li>
           ))}

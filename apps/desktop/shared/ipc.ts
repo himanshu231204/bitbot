@@ -47,6 +47,9 @@ export const CHANNELS = {
   clearActionLog: "bitbot:clear-action-log",
   pointerSpeed: "bitbot:pointer-speed",
   setPointerSpeed: "bitbot:set-pointer-speed",
+  setDryRun: "bitbot:set-dry-run",
+  welcomeNeeded: "bitbot:welcome-needed",
+  finishWelcome: "bitbot:finish-welcome",
 } as const;
 
 /** Main → renderer events. */
@@ -278,6 +281,8 @@ export interface ControlStatus {
   review: ReviewView | null;
   /** The user has control. Nothing acts and no frame is sent until they press Resume. */
   takenOver: boolean;
+  /** BitBot shows what it would do and changes nothing. On until the user turns it off. */
+  dryRun: boolean;
 }
 
 /** One line of the on-device action log (#99). Never typed text, content or full addresses. */
@@ -288,6 +293,8 @@ export interface ActionLogEntry {
   app?: string;
   element?: string;
   outcome: string;
+  /** The gate's reason code for anything that did not run. */
+  reason?: string;
   textLength?: number;
 }
 
@@ -336,6 +343,11 @@ export interface BitBotApi {
   clearActionLog(): Promise<boolean>;
   pointerSpeed(): Promise<PointerSpeedChoice>;
   setPointerSpeed(speed: PointerSpeedChoice): Promise<boolean>;
+  /** Applies at once, also to a running session. False if it could not be saved. */
+  setDryRun(on: boolean): Promise<boolean>;
+  /** True until the user has chosen something, or "Not now", in the welcome. */
+  welcomeNeeded(): Promise<boolean>;
+  finishWelcome(): Promise<void>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;

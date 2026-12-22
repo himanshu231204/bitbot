@@ -10,12 +10,13 @@ export function BarHeader(props: {
   status: string;
   isExpanded: boolean;
   showKeyForm: boolean;
+  dryRun: boolean;
   expandButton: RefObject<HTMLButtonElement | null>;
   onToggleExpanded: () => void;
   screenStatus: ScreenStatus;
   mic: MicStatus;
 }) {
-  const { status, isExpanded, showKeyForm, expandButton, screenStatus, mic } = props;
+  const { status, isExpanded, showKeyForm, dryRun, expandButton, screenStatus, mic } = props;
   return (
     <>
       <header className="flex shrink-0 items-center gap-3">
@@ -27,6 +28,15 @@ export function BarHeader(props: {
           className={isExpanded ? "size-8 shrink-0" : "size-6 shrink-0"}
         />
         <h1 className="text-base font-semibold">BitBot</h1>
+        {dryRun && (
+          <span
+            id="dry-run-badge"
+            title="BitBot shows what it would do and changes nothing"
+            className="rounded-full border border-primary px-2 text-xs text-primary"
+          >
+            Dry run
+          </span>
+        )}
         <p
           id="status"
           role="status"

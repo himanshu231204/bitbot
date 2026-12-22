@@ -60,6 +60,7 @@ export type GateReason =
   | "stopped"
   | "not_active_task"
   | "paused"
+  | "dry_run"
   | "not_permitted"
   | "stale_frame"
   | "target_changed"
@@ -108,6 +109,8 @@ export interface GateState {
   active: boolean;
   stopped: boolean;
   paused: boolean;
+  /** Show what would happen and do nothing. */
+  dryRun?: boolean;
 }
 
 export interface GateDecision {
@@ -151,6 +154,8 @@ export const REASON_DETAIL: Record<GateReason, string> = {
   stopped: "Stopped, so nothing was done.",
   not_active_task: "That task is no longer active, so nothing was done.",
   paused: "The user has control, so nothing was done. Wait until they give control back.",
+  dry_run:
+    "Dry run is on, so nothing was done. Tell the user what you would have done. They can turn dry run off in BitBot's bar.",
   not_permitted: "The user has not allowed this in this session, so nothing was done.",
   stale_frame: "That screen read is too old or not current. Read the screen again first.",
   target_changed:
@@ -280,6 +285,8 @@ export function decide(request: GateRequest, state: GateState): GateDecision {
     return refuse("account_changed");
   const risk = riskOf(request, rule);
   if (risk === "bulk_delete") return refuse("bulk_delete", risk);
+  // Last of the refusals, so a dry run still shows what the checks would say.
+  if (state.dryRun && !rule.shows) return refuse("dry_run", risk);
   // Fail closed: what the user agreed to was something else.
   if (request.approvedTarget !== undefined && request.approvedTarget !== targetOf(request))
     return refuse("target_changed", risk);
@@ -291,6 +298,8 @@ export function decide(request: GateRequest, state: GateState): GateDecision {
 export interface DispatchGateOptions {
   /** Whether this task may act now (WorkerBridge.mayAct). */
   isActive: (taskId: string, kind: ActionKind) => boolean;
+  /** The user's dry-run setting, read for every decision. */
+  dryRun?: () => boolean;
   /** The target moved or went away: whatever is drawn over it is now wrong. */
   targetChanged?: () => void;
   /** Where results are kept for the user (ActionLog). */
@@ -327,6 +336,7 @@ export class DispatchGate {
         active: this.options.isActive(request.taskId, request.kind) === true,
         stopped: signal.aborted,
         paused: this.held,
+        dryRun: this.options.dryRun?.() ?? false,
       });
     } catch {
       return { decision: "refuse", reason: "not_active_task", risk: "none" };

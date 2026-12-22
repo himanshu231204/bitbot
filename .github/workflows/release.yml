@@ -5,13 +5,13 @@ name: Release
 # fills in empty release notes from CHANGELOG.md, attaches build artifacts to the release and publishes the contracts package
 # to GitHub Packages. Nothing runs on ordinary pushes or pull requests.
 on:
-  workflow_dispatch: {}  # Build and smoke-test the Windows installer without publishing.
+  workflow_dispatch: {} # Build and smoke-test the Windows installer without publishing.
   release:
     types: [published]
 
 permissions:
-  contents: write   # upload release assets
-  packages: write   # publish to GitHub Packages
+  contents: write # upload release assets
+  packages: write # publish to GitHub Packages
 
 concurrency:
   group: release-${{ github.event.release.tag_name || github.run_id }}
@@ -168,4 +168,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$env:TAG" "apps/desktop/out/make/squirrel.windows/x64/BitBot Setup.exe" --clobber
+        shell: pwsh
+        # No space in the name: GitHub would change it, and the checksum file must match the download.
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item 'apps/desktop/out/make/squirrel.windows/x64/BitBot Setup.exe' release/BitBot-Setup.exe
+          $hash = (Get-FileHash -Algorithm SHA256 release/BitBot-Setup.exe).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$PWD/release/SHA256SUMS.txt", "$hash  BitBot-Setup.exe`n")
+          gh release upload "$env:TAG" release/BitBot-Setup.exe release/SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

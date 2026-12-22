@@ -405,6 +405,7 @@ export class ScreenActions {
       if (approved) names.approvedRisk = approved.risk;
       const verdict = this.check(kind, snapshot, target, signal, names);
       if (verdict.decision === "allow") return { target, names };
+      if (verdict.reason === "dry_run") await this.showWould(target, kind);
       if (verdict.decision === "refuse" || !review || approved) return refusalFor(verdict);
 
       const app = snapshot.app || "the window in front";
@@ -437,6 +438,15 @@ export class ScreenActions {
       if (signal.aborted) return this.halted(request.stopped);
       if (back === false) return refusal("target_changed");
     }
+  }
+
+  /** A dry run: point at what would have been used. */
+  private async showWould(target: NativeTarget, kind: ControlRequest["kind"]): Promise<void> {
+    if (!this.options.pointer) return;
+    this.pointerGate.abort();
+    const paint = (this.pointerGate = new AbortController());
+    const what = kind === "click_element" ? "click here" : "change this";
+    await this.paint(target, `Dry run: BitBot would ${what}`, paint).catch(() => {});
   }
 
   /** Interrupted before anything was dispatched, by Stop or by the user taking over. */
@@ -516,19 +526,30 @@ export class ScreenActions {
     const verdict = this.check("show_annotation", snapshot, target, resolveSignal);
     if (!target || verdict.decision !== "allow")
       return { ok: false, detail: refusalFor(verdict).detail };
-    // Once resolved, only clearPointer (Stop, a new task, pause, a newer point
-    // or a display change), the watcher or the lifetime hides it; the end of
-    // the turn does not.
+    return this.paint(target, proposal.label, paint);
+  }
+
+  /**
+   * Shows the pointer. Once resolved, only clearPointer (Stop, a new task,
+   * pause, a newer point or a display change), the watcher or the lifetime
+   * hides it; the end of the turn does not.
+   */
+  private async paint(
+    target: NativeTarget,
+    label: string,
+    paint: AbortController,
+  ): Promise<{ ok: boolean; detail: string }> {
+    const pointer = this.options.pointer!;
     const signal = AbortSignal.any([
       paint.signal,
       AbortSignal.timeout(this.options.pointerTtlMs ?? 10_000),
     ]);
     let shown = false;
     try {
-      const result = await pointer.show(target, proposal.label, signal);
+      const result = await pointer.show(target, label, signal);
       shown = result.ok && !signal.aborted;
       // Watch only a painted pointer, so a repaint never races the first paint.
-      if (shown) void this.watchPointer(pointer, target, proposal.label, paint, signal);
+      if (shown) void this.watchPointer(pointer, target, label, paint, signal);
       return result;
     } finally {
       if (!shown) paint.abort();
@@ -668,7 +689,9 @@ export class ScreenActions {
       dialog: snapshot.dialog,
     });
     const mayAsk = early.decision === "review" && this.options.review;
-    if (label !== undefined && early.decision !== "allow" && !mayAsk) return refusalFor(early);
+    const dryRun = early.reason === "dry_run"; // still found, to point at it
+    if (label !== undefined && early.decision !== "allow" && !mayAsk && !dryRun)
+      return refusalFor(early);
     this.busy = true;
     try {
       const found = await this.find(
@@ -770,7 +793,8 @@ export class ScreenActions {
     const signal = this.guard(callerSignal);
     if (signal.aborted) return stopped;
     const early = this.check("desktop_input", snapshot, undefined, signal);
-    if (early.decision !== "allow") return refusalFor(early);
+    const showable = early.reason === "dry_run" && input.kind === "control";
+    if (early.decision !== "allow" && !showable) return refusalFor(early);
     this.busy = true;
     const generation = this.readGeneration;
     let dispatchStarted = false;

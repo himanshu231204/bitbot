@@ -63,6 +63,10 @@ type BitBot = {
   disconnectConnector: ReturnType<typeof vi.fn>;
   onConnectors: ReturnType<typeof vi.fn>;
   controlStatus: ReturnType<typeof vi.fn>;
+  setDryRun: ReturnType<typeof vi.fn>;
+  welcomeNeeded: ReturnType<typeof vi.fn>;
+  finishWelcome: ReturnType<typeof vi.fn>;
+  setSessionChoice: ReturnType<typeof vi.fn>;
   onControl: ReturnType<typeof vi.fn>;
   answerReview: ReturnType<typeof vi.fn>;
   holdReview: ReturnType<typeof vi.fn>;
@@ -87,7 +91,14 @@ let onControlCb: ((e: any) => void) | null;
 
 function makeBitbot(): BitBot {
   return {
-    controlStatus: vi.fn().mockResolvedValue({ review: null, takenOver: false }),
+    controlStatus: vi.fn().mockResolvedValue({ review: null, takenOver: false, dryRun: false }),
+    setDryRun: vi.fn().mockResolvedValue(true),
+    welcomeNeeded: vi.fn().mockResolvedValue(false),
+    finishWelcome: vi.fn().mockResolvedValue(undefined),
+    setSessionChoice: vi.fn().mockResolvedValue({
+      ok: true,
+      status: { selected: "fake", ollamaModel: "", locked: false },
+    }),
     onControl: vi.fn((cb) => {
       onControlCb = cb;
       return vi.fn();
@@ -1068,4 +1079,41 @@ test("the saved pointer speed is shown, and a speed that could not be saved is n
   fireEvent.change(select, { target: { value: "deliberate" } });
   await screen.findByText("The pointer speed could not be saved.");
   expect(select.value).toBe("fast");
+});
+
+test("the first run says where data goes and starts the demo without a key", async () => {
+  bitbot.welcomeNeeded.mockResolvedValue(true);
+  render(<Bar />);
+  const demo = await screen.findByRole("button", { name: "Try the demo" });
+  expect(document.getElementById("welcome")!.textContent).toMatch(/go to Google/);
+  expect(document.getElementById("welcome")!.textContent).toMatch(/Nothing is captured or sent/);
+  expect(bitbot.startSession).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(demo));
+  expect(bitbot.setSessionChoice).toHaveBeenCalledWith("fake");
+  expect(bitbot.finishWelcome).toHaveBeenCalledTimes(1);
+  expect(bitbot.startSession).toHaveBeenCalledTimes(1);
+  expect(document.getElementById("welcome")).toBeNull();
+});
+
+test("choosing Gemini in the welcome starts nothing yet, and a refused choice keeps it open", async () => {
+  bitbot.welcomeNeeded.mockResolvedValue(true);
+  bitbot.setSessionChoice.mockResolvedValueOnce({ ok: false, reason: "Set by BITBOT_SESSION." });
+  render(<Bar />);
+  const gemini = await screen.findByRole("button", { name: "Use Gemini Live" });
+  await act(async () => fireEvent.click(gemini));
+  expect(screen.getByText("Set by BITBOT_SESSION.")).toBeInTheDocument();
+  await act(async () => fireEvent.click(gemini));
+  expect(document.getElementById("welcome")).toBeNull();
+  expect(bitbot.startSession).not.toHaveBeenCalled();
+});
+
+test("dry run shows a badge until main says it is off", async () => {
+  render(<Bar />);
+  await act(async () => onControlCb!({ review: null, takenOver: false, dryRun: true }));
+  expect(document.getElementById("dry-run-badge")).not.toBeNull();
+  await act(async () => fireEvent.click(document.getElementById("dry-run")!));
+  expect(bitbot.setDryRun).toHaveBeenCalledWith(false);
+  expect(document.getElementById("dry-run-badge")).not.toBeNull();
+  await act(async () => onControlCb!({ review: null, takenOver: false, dryRun: false }));
+  expect(document.getElementById("dry-run-badge")).toBeNull();
 });

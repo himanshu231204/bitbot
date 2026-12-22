@@ -60,6 +60,20 @@ function readEdges(page) {
 
 const near = (a, b, px = 8) => Math.hypot(a.x - b.x, a.y - b.y) <= px;
 
+test("a first run explains the choices, and the demo starts without a key", async () => {
+  session = await launch({}, { welcome: true });
+  const { page } = session;
+  assert.match(await text(page, "#welcome"), /Nothing is captured or sent/);
+  assert.equal(await page.locator("#dry-run-badge").isVisible(), true);
+  await page.getByRole("button", { name: "Try the demo" }).click();
+  await page.locator("#welcome").waitFor({ state: "detached" });
+  await expectEventually(page, "the demo session", async () => {
+    const seen = await text(page, "#status");
+    return { ok: /listening/i.test(seen), seen };
+  });
+  assert.equal(await page.evaluate(() => window.bitbot.welcomeNeeded()), false);
+});
+
 test("a fixed transcript draws the diagram, and an edge follows its node when it moves", async () => {
   session = await launch();
   const { page } = session;
