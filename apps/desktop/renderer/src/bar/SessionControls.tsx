@@ -1,5 +1,6 @@
 import { Mic, MicOff, MonitorOff, Pause, Play, Power, Square } from "lucide-react";
 import type { BridgeState, MicStatus, ScreenStatus } from "../../../shared/ipc";
+import { pausedByUser } from "../../../shared/sharing";
 import { Button } from "@/components/ui/button";
 
 /** Start/End, Pause sharing, Mute and Stop: always visible, even in the compact bar. */
@@ -15,7 +16,7 @@ export function SessionControls(props: {
 }) {
   const { state, inSession, speaking, screenStatus, mic } = props;
   const screenOff = screenStatus.state === "off";
-  const screenPaused = screenStatus.state === "paused";
+  const screenPaused = pausedByUser(screenStatus);
   return (
     <div role="toolbar" aria-label="Session controls" className="flex shrink-0 flex-wrap gap-2">
       <Button id="session" size="sm" onClick={props.onToggleSession}>
