@@ -73,7 +73,7 @@ import {
 import { askActions } from "./actions/actions-consent";
 import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./actions/app-launcher";
 import { ActionLog } from "./actions/action-log";
-import { DispatchGate } from "./actions/dispatch-gate";
+import { DispatchGate, refusalFor } from "./actions/dispatch-gate";
 import { FileEditor } from "./actions/file-editor";
 import { ScreenTools } from "./actions/screen-tools";
 import { BrowserTools, launchBrowser } from "./actions/browser-tools";
@@ -654,6 +654,8 @@ async function confirmEditFile(
 }
 
 let desktopDrawing: DesktopDrawing | null = null;
+/** The bridge hands over a drawing at once, so only the active task and a pause can refuse it. */
+const NOT_STOPPED = new AbortController().signal;
 
 function getDesktopDrawing(): DesktopDrawing {
   if (desktopDrawing) return desktopDrawing;
@@ -1095,13 +1097,28 @@ function createBridge(
         const barDisplay = bar.isDestroyed()
           ? undefined
           : String(screen.getDisplayMatching(bar.getBounds()).id);
-        const onDesktop =
-          !share.guarded && getDesktopDrawing().showDiagram(event.diagram, barDisplay);
+        const allowed =
+          gate.check(
+            {
+              kind: "diagram_proposal",
+              taskId: event.taskId,
+              permitted: getDesktopDrawing().enabled && !share.guarded,
+            },
+            NOT_STOPPED,
+          ).decision === "allow";
+        const onDesktop = allowed && getDesktopDrawing().showDiagram(event.diagram, barDisplay);
         send(EVENTS.diagram, { ...event, onDesktop });
       },
       draw: (request) => {
         const detail = share.positionRefusal();
-        return detail ? { ok: false, detail } : getDesktopDrawing().draw(request);
+        if (detail) return { ok: false, detail };
+        const verdict = gate.check(
+          { kind: "draw_on_screen", taskId: request.taskId, permitted: true },
+          NOT_STOPPED,
+        );
+        return verdict.decision === "allow"
+          ? getDesktopDrawing().draw(request)
+          : { ok: false, detail: refusalFor(verdict).detail };
       },
       clearDrawing: () => {
         desktopDrawing?.clear();

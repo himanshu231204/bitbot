@@ -132,6 +132,22 @@ interface Rule {
 }
 const RULES: Rule[] = [
   {
+    // Hard to take back, but none of the kinds below: ask, without saying which.
+    risk: "unknown",
+    strong: words(
+      ...["shut down", "shutdown", "restart*", "reboot*", "end task", "end process", "terminate*"],
+      ...["kill process", "force quit", "force push", "push to", "push origin"],
+      ...["deploy*", "rollback", "roll back", "grant*", "revoke*", "unfriend*", "unfollow*"],
+      ...["block user", "block sender", "block contact", "block and report", "report spam"],
+      ...["leave group", "leave team", "leave server", "leave channel", "leave organization"],
+      ...["log out everywhere", "sign out everywhere", "log out of all*", "sign out of all*"],
+      ...["log out all*", "sign out all*", "archive all", "sign document", "sign now", "sign and"],
+      ...["forward email", "forward message", "disconnect account", "turn off protection"],
+    ),
+    weak: words("reset", "clear", "merge"),
+    hindi: words("रीसेट*", "रीस्टार्ट*", "शट डाउन*", "ब्लॉक करें", "restart kar*", "reset kar*"),
+  },
+  {
     risk: "delete",
     strong: words(
       ...["delete*", "erase*", "uninstall*", "discard*", "dont save", "do not save"],
@@ -218,6 +234,9 @@ const NOUNS = words(
   ...["remove filter*", "remove sort*", "remove formatting", "remove highlight*"],
   ...["empty cell*", "empty line*", "empty row*", "empty page*", "empty state"],
   ...["find and replace", "replace with", "last save", "save location"],
+  ...["merge cells", "merge and center", "merge center", "merge field*", "merged"],
+  ...["reset zoom", "reset view", "reset layout", "reset filter*", "clear filter*"],
+  ...["clear search*", "clear formatting", "clear selection", "clear query", "clear input"],
 );
 /** "View order", "get_post": looking at a thing is not doing it. */
 const LOOKING =

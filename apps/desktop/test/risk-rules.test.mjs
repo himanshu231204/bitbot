@@ -124,3 +124,13 @@ test("only a plain request for many things is refused outright", () => {
   assert.equal(risk("Delete all the old invoices", "ListItem"), "delete");
   assert.equal(risk("Delete all-day event", "Button"), "delete");
 });
+
+test("things that are hard to take back need a review even when they are no other class", () => {
+  for (const name of [
+    ...["Reset", "Shut down", "Restart now", "End task", "Merge pull request", "Deploy"],
+    ...["Grant access", "Leave group", "Log out everywhere", "Archive all", "Clear", "Block user"],
+  ])
+    assert.equal(classifyRisk({ labels: [name] }), "unknown", name);
+  for (const name of ["Merge & Center", "Reset zoom", "Clear search", "Clear filters", "Sign in"])
+    assert.equal(classifyRisk({ labels: [name] }), "none", name);
+});

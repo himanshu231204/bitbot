@@ -339,7 +339,7 @@ test("two unknown windows are not the same window", () => {
     );
 });
 
-test("a drawing needs the active task, no pause and the same window, and is never a risk", () => {
+test("a drawing needs the active task, no pause and the same window if one is given, and is never a risk", () => {
   const base = { taskId: "t-1", permitted: true };
   const same = { windowId: "22", processId: 7 };
   for (const kind of ["draw_on_screen", "diagram_proposal"]) {
@@ -361,9 +361,9 @@ test("a drawing needs the active task, no pause and the same window, and is neve
     ])
       assert.equal(draw({ expected: same, current: same }, { ...live, ...state }).reason, reason);
   }
-  assert.equal(decide({ ...base, kind: "draw_on_screen" }, live).reason, "target_changed");
-  // A diagram the model drew without looking at the screen is over no window.
-  assert.equal(decide({ ...base, kind: "diagram_proposal" }, live).decision, "allow");
+  // A frame shows whole monitors, so a drawing is not always over a known window.
+  for (const kind of ["draw_on_screen", "diagram_proposal"])
+    assert.equal(decide({ ...base, kind }, live).decision, "allow");
 });
 
 test("a target with no name needs a review", () => {

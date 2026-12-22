@@ -116,8 +116,8 @@ export interface GateDecision {
 
 interface KindRule {
   observed?: true;
-  /** The same window in the same place, or for a drawing only the same window. */
-  window?: "place" | "identity";
+  /** The same window in the same place. */
+  window?: "place";
   /** Changes nothing, so its text is not a risk. */
   shows?: true;
   /** Presses something, so a target with no name is not understood. */
@@ -126,9 +126,9 @@ interface KindRule {
   base?: RiskClass;
 }
 const RULES: Record<ActionKind, KindRule> = {
-  // Drawings go by the window in the frame the model saw. A diagram with no
-  // frame is not drawn over anything, so its caller gives no window.
-  draw_on_screen: { window: "identity", shows: true },
+  // A frame shows whole monitors and does not say which window was in front, so
+  // DesktopDrawing checks its age and monitors. A window given here must match.
+  draw_on_screen: { shows: true },
   diagram_proposal: { shows: true },
   show_annotation: { observed: true, window: "place", shows: true },
   click_element: { observed: true, window: "place", named: true },

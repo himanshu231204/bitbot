@@ -876,6 +876,8 @@ test("voice_turn with barge_in while working flushes playback, supersedes active
   const first = bridge.sendText("first typed");
   assert.equal(first, "t-1");
   await until(() => seen.speech.length === 2 && bridge.activeTask === null);
+  // What the bridge sent is echoed on stderr, which can arrive after the speech on stdout.
+  await until(() => seen.sent.some((m) => m.type === "request" && m.task_id === "t-2"));
   assert.equal(seen.flushes.length, 2, "replayed barge-in cannot flush the new voice task");
   assert.deepEqual(
     seen.speech.map((s) => [s.taskId, s.text]),

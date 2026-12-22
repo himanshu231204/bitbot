@@ -416,6 +416,7 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
                     future.set_result({"ok": False, "detail": "the voice turn was cancelled"})
 
     async def start_turn(self, turn: int, text: str | None) -> None:
+        self._notice = None  # about an earlier turn
         if text is None and self._adopted_voice_seq is not None:
             seq = self._adopted_voice_seq
             self._adopted_voice_seq = None
@@ -431,7 +432,6 @@ class GeminiLiveSession(_FrameAudioMixin, _DesktopToolsMixin, _EventsMixin):
         self._voice_turn_seq = None
         self._completed_turn = None
         self._interrupted_turn = None
-        self._notice = None
         self._reset_turn_timing()
         if self._queue is None:
             try:
