@@ -405,6 +405,7 @@ class FasterWhisperTest(unittest.TestCase):
             runner.start()
             if max_chunks >= 50:
                 loaded.set()
+            audio_fed = False
             for step in steps:
                 if step == "reset":
                     await until(lambda: runner.waiting == 0)
@@ -420,8 +421,10 @@ class FasterWhisperTest(unittest.TestCase):
                     runner.feed(audio[i : i + 3200])
                     if loaded.is_set():
                         await until(lambda: runner.waiting == 0)
-                if step == "pause" and not loaded.is_set():
+                # The model finishes loading only after the first sentence is over.
+                if step == "pause" and audio_fed:
                     loaded.set()
+                audio_fed = audio_fed or step != "pause"
             await until(lambda: runner.waiting == 0)
             await asyncio.sleep(0.05)
             await runner.close()
