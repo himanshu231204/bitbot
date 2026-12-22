@@ -75,6 +75,95 @@ test("Gmail offers only the tools the granted scopes cover", () => {
 });
 
 const MAIL = { to: ["a@example.com"], subject: "Hello", body: "Text" };
+// Text a review shows as one thing and sends as another.
+const HIDDEN_TEXT = {
+  "tag characters": "\u{E0073}\u{E0065}",
+  "zero-width space": "\u200B",
+  "word joiner": "\u2060",
+  "byte order mark": "\uFEFF",
+  "left-to-right mark": "\u200E",
+  "right-to-left mark": "\u200F",
+  "Arabic letter mark": "\u061C",
+  "direction override": "\u202E",
+  "direction isolate": "\u2066",
+  "line separator": "\u2028",
+  "paragraph separator": "\u2029",
+  "C1 control": "\u0085",
+  "C1 escape": "\u009B",
+  "carriage return": "\r",
+  NUL: "\0",
+  delete: "\x7F",
+  "soft hyphen": "\u00AD",
+  "Hangul filler": "\u3164",
+  "blank Braille": "\u2800",
+  "grapheme joiner": "\u034F",
+  "private use": "\uE000",
+  "variation selector 17": "\u{E0100}",
+  "variation selector after a letter": "\uFE0F",
+  "joiner in Latin text": "\u200D",
+  "non-joiner in Latin text": "\u200C",
+};
+// Hindi that needs a joiner, and emoji that need one or a variation selector.
+const ORDINARY_TEXT = [
+  "नमस्ते, कल मिलते हैं। १२ बजे?",
+  "क्\u200Dष और क्\u200Cष", // half form and visible halant
+  "श्रीमान्\u200Cको",
+  "র\u200D্যাব", // Bengali ra + joiner + virama
+  "I ❤\uFE0F this ☎\uFE0E 1\uFE0F\u20E3 👍🏽 🇮🇳",
+  "👩\u200D💻 👨\u200D👩\u200D👧 🏳\uFE0F\u200D🌈 ❤\uFE0F\u200D🔥 🧑🏽\u200D🚀 🤷🏽\u200D♀\uFE0F",
+  "Café, naïve, 日本語, Привет, مرحبا, non\u00A0breaking",
+];
+
+test("hidden characters are refused in every written field, ordinary text is not", async () => {
+  const mail = { to: ["a@example.com"], subject: "Hi", body: "Hi" };
+  const post = { channelId: CHANNEL, text: "Hi", schedulingType: "automatic", mode: "shareNow" };
+  const attempts = (value) => [
+    [GMAIL, "send_message", { ...mail, subject: value }],
+    [GMAIL, "send_message", { ...mail, body: value }],
+    [GMAIL, "create_draft", { ...mail, subject: value }],
+    [GMAIL, "create_draft", { ...mail, body: value }],
+    [BUFFER, "create_post", { ...post, text: value }],
+  ];
+  const checks = new Map();
+  for (const def of [GMAIL, BUFFER]) checks.set(def, await connect(def));
+  const send = async (def, tool, args) => {
+    const { host, mock } = checks.get(def);
+    const before = mock.calls(tool).length;
+    const code = await host.callTool(`${def.manifest.name}__${tool}`, args).then(
+      () => "sent",
+      (e) => e.code,
+    );
+    return [code, mock.calls(tool).length - before];
+  };
+  for (const [name, hidden] of Object.entries(HIDDEN_TEXT))
+    for (const value of [`pay${hidden}me`, `pay me${hidden}`, `${hidden}pay me`])
+      for (const [def, tool, args] of attempts(value))
+        assert.deepEqual(await send(def, tool, args), ["invalid_arguments", 0], `${tool} ${name}`);
+  for (const value of ORDINARY_TEXT)
+    for (const [def, tool, args] of attempts(value))
+      assert.deepEqual(await send(def, tool, args), ["sent", 1], `${tool} ${value}`);
+  // Chained joiners could still hide data.
+  for (const value of ["क्\u200D\u200Dष", "👩\u200D\u200D💻", "❤\uFE0F\uFE0F", "क्\u200D", "1\uFE0F"])
+    for (const [def, tool, args] of attempts(value))
+      assert.deepEqual(
+        await send(def, tool, args),
+        ["invalid_arguments", 0],
+        JSON.stringify(value),
+      );
+  for (const hidden of Object.values(HIDDEN_TEXT))
+    for (const field of ["to", "cc", "bcc"])
+      assert.deepEqual(
+        await send(GMAIL, "send_message", { ...mail, [field]: [`a${hidden}@example.com`] }),
+        ["invalid_arguments", 0],
+      );
+  // Line breaks and tabs belong in a body, not in a subject.
+  assert.deepEqual(await send(GMAIL, "send_message", { ...mail, body: "a\n\tb" }), ["sent", 1]);
+  assert.deepEqual(await send(GMAIL, "send_message", { ...mail, subject: "a\nb" }), [
+    "invalid_arguments",
+    0,
+  ]);
+});
+
 test("mail that review could not show in full is refused", async () => {
   const { host, mock, reviews } = await connect(GMAIL);
   for (const over of [

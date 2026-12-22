@@ -147,7 +147,7 @@ function makeBitbot(): BitBot {
     }),
     connectorStatus: vi.fn().mockResolvedValue([]),
     connectConnector: vi.fn().mockResolvedValue({ ok: true }),
-    disconnectConnector: vi.fn().mockResolvedValue(undefined),
+    disconnectConnector: vi.fn().mockResolvedValue({ ok: true }),
     onConnectors: vi.fn(() => vi.fn()),
   };
 }

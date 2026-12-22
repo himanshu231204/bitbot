@@ -1,4 +1,5 @@
 import { HostError } from "../errors.mjs";
+import { headerValue } from "../header-params.mjs";
 
 function sseMessage(block, id) {
   const data = block
@@ -56,16 +57,21 @@ export class HttpTransport {
     this.inflight = new Set();
   }
 
-  #headers() {
+  #headers({ method, params } = {}) {
     const h = { "content-type": "application/json", accept: "application/json, text/event-stream" };
     const secret = this.getSecret();
     if (secret) h.authorization = `Bearer ${secret}`;
     if (this.session) h["mcp-session-id"] = this.session;
     if (this.protocol) h["mcp-protocol-version"] = this.protocol;
+    // Required from this revision on, and checked against the body by servers.
+    if (method && this.protocol >= "2026-07-28") {
+      h["mcp-method"] = method;
+      if (method === "tools/call") h["mcp-name"] = headerValue(params.name);
+    }
     return h;
   }
 
-  async #post(body, { signal, timeoutMs }, consume) {
+  async #post(body, { signal, timeoutMs, headers }, consume) {
     if (this.closed) throw new HostError("cancelled", "connector shut down");
     const ac = new AbortController();
     this.inflight.add(ac);
@@ -81,12 +87,17 @@ export class HttpTransport {
     try {
       const res = await fetch(this.url, {
         method: "POST",
-        headers: this.#headers(),
+        headers: { ...headers, ...this.#headers(body) },
         body: JSON.stringify(body),
         signal: ac.signal,
         // The approved endpoint is the only one that may see the credential.
         redirect: "error",
       });
+      if (res.status === 404 && this.session) {
+        // The server ended the session, so it did not take this request.
+        this.session = undefined;
+        throw new HostError("session_expired", "the provider ended the session");
+      }
       const sid = res.headers.get("mcp-session-id");
       if (sid) this.session = sid;
       if (res.status === 401 || res.status === 403)
@@ -144,10 +155,12 @@ export class HttpTransport {
     for (const ac of this.inflight) ac.abort();
     if (this.session) {
       // Best effort: end the server-side session (Streamable HTTP spec).
-      const headers = { "mcp-session-id": this.session };
-      const secret = this.getSecret();
-      if (secret) headers.authorization = `Bearer ${secret}`;
-      await fetch(this.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2000) })
+      await fetch(this.url, {
+        method: "DELETE",
+        headers: this.#headers(),
+        redirect: "error",
+        signal: AbortSignal.timeout(2000),
+      })
         .then((res) => res.body?.cancel())
         .catch(() => {});
     }

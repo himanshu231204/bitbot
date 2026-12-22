@@ -9,6 +9,8 @@ export async function startFakeGoogle({ consent = "ok", scope, onToken } = {}) {
     profiles: 0,
     next: null,
     account: "me@example.com",
+    refreshToken: "refresh-1",
+    log: [],
   };
   const server = createServer(async (req, res) => {
     let body = "";
@@ -18,18 +20,20 @@ export async function startFakeGoogle({ consent = "ok", scope, onToken } = {}) {
       res.end(JSON.stringify(value));
     };
     if (req.url === "/token") {
+      state.log.push("token");
       state.tokenRequests.push(Object.fromEntries(new URLSearchParams(body)));
       onToken?.();
       if (state.next) return void json(state.next.status, state.next.body);
       return void json(200, {
         access_token: `access-${state.tokenRequests.length}`,
-        refresh_token: "refresh-1",
+        refresh_token: state.refreshToken ?? undefined,
         expires_in: state.expiresIn ?? 3600,
         token_type: "Bearer",
         scope: scope ?? state.opened.at(-1)?.searchParams.get("scope") ?? "",
       });
     }
     if (req.url === "/revoke") {
+      state.log.push("revoke");
       state.revoked.push(new URLSearchParams(body).get("token"));
       return void json(200, {});
     }

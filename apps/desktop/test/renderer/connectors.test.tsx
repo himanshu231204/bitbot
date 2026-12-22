@@ -23,7 +23,7 @@ beforeEach(() => {
   api = {
     connectorStatus: vi.fn().mockResolvedValue(ROWS),
     connectConnector: vi.fn().mockResolvedValue({ ok: true }),
-    disconnectConnector: vi.fn().mockResolvedValue(undefined),
+    disconnectConnector: vi.fn().mockResolvedValue({ ok: true }),
     onConnectors: vi.fn((cb) => {
       push = cb;
       return vi.fn();
@@ -94,6 +94,19 @@ test("a connected row names the account and can be disconnected; an expired one 
   // A sign-in that is waiting for the browser can be cancelled.
   await click(/Cancel Git status/);
   expect(api.disconnectConnector).toHaveBeenCalledWith("git");
+});
+
+test("a sign-in that could not be deleted is reported", async () => {
+  api.disconnectConnector.mockResolvedValue({ ok: false, reason: "BitBot could not delete it." });
+  await show();
+  act(() => push([row({ state: "on", account: "a" })]));
+  await click(/Disconnect Gmail/);
+  expect(screen.getByRole("alert")).toHaveTextContent("BitBot could not delete it.");
+});
+
+test("the bar says which session uses connectors", async () => {
+  await show();
+  expect(screen.getByText(/only in a Gemini Live session/)).toBeInTheDocument();
 });
 
 test("a failing call is reported, not thrown", async () => {

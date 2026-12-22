@@ -1,7 +1,7 @@
 // Gmail through Google's remote MCP server (#49). Sources and limits:
 // docs/connectors.md. Tool names and scopes are from Google's reference.
 import { HostError } from "../errors.mjs";
-import { object, ONE_LINE, PLAIN_TEXT, unresolved } from "./text.mjs";
+import { object, unresolved } from "./text.mjs";
 
 const READ = "https://www.googleapis.com/auth/gmail.readonly";
 // Google has no narrower documented scope that covers both drafts and sending.
@@ -13,7 +13,7 @@ const pageToken = { type: "string", minLength: 1, maxLength: 512 };
 const query = {
   type: "string",
   maxLength: 500,
-  pattern: ONE_LINE,
+  format: "visible-line",
   description: "Gmail search syntax, for example from:alex newer_than:7d.",
 };
 const recipients = {
@@ -32,12 +32,12 @@ const mail = object(
     to: { ...recipients, minItems: 1 },
     cc: recipients,
     bcc: recipients,
-    subject: { type: "string", minLength: 1, maxLength: 500, pattern: ONE_LINE },
+    subject: { type: "string", minLength: 1, maxLength: 500, format: "visible-line" },
     body: {
       type: "string",
       minLength: 1,
       maxLength: 20000,
-      pattern: PLAIN_TEXT,
+      format: "visible-text",
       description: "Plain text.",
     },
   },

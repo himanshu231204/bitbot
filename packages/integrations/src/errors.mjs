@@ -7,6 +7,7 @@ export const CODES = [
   "auth_missing",
   "auth_revoked",
   "rate_limited",
+  "session_expired",
   "timeout",
   "cancelled",
   "transport_error",

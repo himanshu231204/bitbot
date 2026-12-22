@@ -3,7 +3,7 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import { startFakeGoogle } from "./helpers/fake-google.mjs";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
+const { ConnectorStore } = require(join(app, "dist/main/connectors/connector-store.js"));
 const { ConnectorService } = require(join(app, "dist/main/connectors/connector-service.js"));
 
 const cleanup = [];
@@ -58,6 +59,7 @@ async function setup({
   const posts = await startToolServer({
     tools: BUFFER.manifest.tools,
     onCall: answer({ ...bufferCalls, ...buffer }),
+    sessions: true,
   });
   cleanup.push(
     () => mail.stop(),
@@ -330,7 +332,7 @@ test("disconnecting during a review sends nothing, deletes the credential and re
   assert.equal((await call).ok, false);
   await tick(20);
   assert.equal(mail.calls("send_message").length, 0);
-  assert.deepEqual(store.values, {});
+  assert.equal(store.values.gmail, undefined);
   assert.deepEqual(google.revoked, ["refresh-1"]);
   assert.deepEqual(service.tools(), []);
 });
@@ -468,7 +470,7 @@ const question = {
         mode: "form",
         message: "Send to a@example.com?",
         requestedSchema: {
-          properties: { approval_choice: { title: "Allow?", enum: ["ALLOW_ONCE", "DENY_ONCE"] } },
+          properties: { approval_choice: { title: "Allow?\u202E", enum: ["ALLOW_ONCE", "DENY_ONCE"] } },
         },
       },
     },
@@ -484,19 +486,259 @@ test("Google's own confirmation is a second question for the user, never for the
   const r = await service.call({ tool: "gmail__send_message", arguments: MAIL }, never());
   assert.equal(r.ok, false);
   assert.equal(reviews2[1].action, "provider_confirmation");
-  assert.equal(reviews2[1].fields[0].value, "Send to a@example.com?");
+  assert.deepEqual(reviews2[1].fields.slice(0, 2), [
+    { label: "Gmail asks", value: "Allow?" },
+    { label: "Gmail says", value: "Send to a@example.com?" },
+  ]);
   assert.ok(reviews2[1].fields.some((f) => f.label === "Message" && f.value === "Text"));
   assert.equal(mail.calls("send_message").length, 1, "the answer never went back");
 });
 const reviews2 = [];
 
-test("a tool error from the server is not reported as sent", async () => {
-  const { service } = await withGmail({
-    gmail: { send_message: () => ({ isError: true, ...text("blocked by your administrator") }) },
+const realStore = () => {
+  const dir = mkdtempSync(join(tmpdir(), "bitbot-svc-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const cipher = {
+    isAvailable: () => true,
+    encrypt: (s) => Buffer.from(s).map((b) => b ^ 0x5a),
+    decrypt: (b) => Buffer.from(b.map((x) => x ^ 0x5a)).toString(),
+  };
+  return { dir, cipher, open: () => new ConnectorStore(join(dir, "connectors.bin"), cipher) };
+};
+
+test("a write that ends in a tool error is uncertain: the next review warns", async () => {
+  const { service, reviews, mail } = await withGmail({
+    gmail: {
+      send_message: () => ({
+        isError: true,
+        ...text("deadline exceeded; message may have been sent"),
+      }),
+    },
   });
-  const r = await service.call({ tool: "gmail__send_message", arguments: MAIL }, never());
+  const send = (mail = MAIL) =>
+    service.call({ tool: "gmail__send_message", arguments: mail }, never());
+  const first = await send();
+  assert.equal(first.ok, false);
+  assert.match(first.detail, /may already have been/);
+  assert.match(first.detail, /Untrusted content from Gmail/);
+  await send();
+  assert.equal(reviews.length, 2);
+  assert.match(reviews[1].warning, /exactly this.*may already have been/);
+  await send({ ...MAIL, subject: "Other" });
+  assert.match(reviews[2].warning, /may already have been/);
+  assert.equal(mail.calls("send_message").length, 3, "each only after its own review");
+});
+
+test("a read that ends in a tool error warns about nothing", async () => {
+  const { service, reviews } = await withGmail({
+    gmail: { get_thread: () => ({ isError: true, ...text("no such thread") }) },
+  });
+  const r = await service.call(
+    { tool: "gmail__get_thread", arguments: { threadId: "a" } },
+    never(),
+  );
   assert.equal(r.ok, false);
-  assert.match(r.detail, /Untrusted content from Gmail/);
+  assert.doesNotMatch(r.detail, /may already/);
+  await service.call({ tool: "gmail__send_message", arguments: MAIL }, never());
+  assert.equal(reviews[0].warning, undefined);
+});
+
+test("the warning about an uncertain send survives a restart, without its content", async () => {
+  const disk = realStore();
+  let now = 1.8e12;
+  const run = (send_message) =>
+    withGmail({ store: disk.open(), now: () => now, gmail: { send_message } });
+  const send = (s, mail = MAIL) =>
+    s.service.call({ tool: "gmail__send_message", arguments: mail }, never());
+  const first = await run(() => "drop");
+  await send(first);
+  await first.service.shutdown();
+  for (const name of readdirSync(disk.dir)) {
+    const saved = disk.cipher.decrypt(readFileSync(join(disk.dir, name)));
+    if (name.includes("sends")) {
+      assert.doesNotMatch(saved, /example|Hello|Text|send_message/);
+      for (const entry of JSON.parse(saved)) {
+        assert.deepEqual(Object.keys(entry).sort(), ["at", "hash"]);
+        assert.match(entry.hash, /^[0-9a-f]{64}$/);
+      }
+    }
+  }
+  assert.ok(readdirSync(disk.dir).some((n) => n.includes("sends")));
+
+  now += 3600_000;
+  const second = await run(() => text("sent"));
+  await send(second);
+  assert.match(second.reviews[0].warning, /exactly this.*may already have been/);
+  await send(second, { ...MAIL, subject: "Other" });
+  assert.match(second.reviews[1].warning, /may already have been/);
+  await second.service.shutdown();
+
+  // A month later neither matters any more.
+  now += 31 * 86_400_000;
+  const third = await run(() => text("sent"));
+  await send(third);
+  assert.equal(third.reviews[0].warning, undefined);
+});
+
+test("a send is on record before it leaves, so a crash cannot lose it", async () => {
+  const disk = realStore();
+  let during;
+  const { service } = await withGmail({
+    store: disk.open(),
+    gmail: { send_message: () => ((during = disk.open().get("sends")), text("sent")) },
+  });
+  await service.call({ tool: "gmail__send_message", arguments: MAIL }, never());
+  assert.ok(during.length > 0);
+  assert.deepEqual(disk.open().get("sends") ?? [], [], "a confirmed send leaves no record");
+});
+
+test("a declined or refused send leaves no record", async () => {
+  const disk = realStore();
+  for (const options of [
+    { review: async () => false },
+    { gmail: { send_message: () => ({ status: 401 }) } },
+  ]) {
+    const { service } = await withGmail({ store: disk.open(), ...options });
+    await service.call({ tool: "gmail__send_message", arguments: MAIL }, never());
+    assert.deepEqual(disk.open().get("sends") ?? [], []);
+  }
+});
+
+test("without a saved record nothing is sent; an unreadable record is said in the review", async () => {
+  class NoRecord extends MemoryStore {
+    set = (id, value) => id !== "sends" && ((this.values[id] = value), true);
+  }
+  const a = await withGmail({ store: new NoRecord() });
+  const r = await a.service.call({ tool: "gmail__send_message", arguments: MAIL }, never());
+  assert.equal(r.ok, false);
+  assert.match(r.detail, /record/);
+  assert.equal(a.mail.calls("send_message").length, 0);
+
+  class BadRecord extends MemoryStore {
+    get = (id) => {
+      if (id === "sends") throw new Error("unreadable");
+      return this.values[id] ?? null;
+    };
+  }
+  const b = await withGmail({ store: new BadRecord() });
+  await b.service.call({ tool: "gmail__send_message", arguments: MAIL }, never());
+  assert.match(b.reviews[0].warning, /could not read/);
+});
+
+test("a failed delete is reported, and the connector stays off after a restart", async () => {
+  const disk = realStore();
+  const { service, google } = await withGmail({ store: disk.open() });
+  const { rmSync: real } = fs;
+  fs.rmSync = (file, ...rest) => {
+    if (/gmail\.bin$/.test(String(file))) throw new Error("EBUSY");
+    return real(file, ...rest);
+  };
+  cleanup.push(() => (fs.rmSync = real));
+  const r = await service.disconnect("gmail");
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /could not delete.*try again/i);
+  assert.deepEqual(google.revoked, ["refresh-1"]);
+  assert.deepEqual([service.status()[0].state, service.status()[0].account], ["off", null]);
+  const again = await setup({ store: disk.open() });
+  assert.equal(again.service.status()[0].state, "off");
+  assert.deepEqual(again.service.tools(), []);
+  assert.deepEqual(await again.service.disconnect("buffer"), { ok: true });
+});
+
+test("a saved sign-in that cannot be read asks to connect again and offers nothing", async () => {
+  class Bad extends MemoryStore {
+    get = (id) => {
+      if (id === "gmail") throw new Error("unreadable");
+      return this.values[id] ?? null;
+    };
+  }
+  const { service } = await setup({ store: new Bad() });
+  assert.deepEqual(
+    service.status().map((s) => s.state),
+    ["expired", "off", "off"],
+  );
+  assert.deepEqual(service.tools(), []);
+});
+
+test("an ended provider session is opened again for a read, never for a post", async () => {
+  const { service, posts, reviews } = await withBuffer();
+  const list = () =>
+    service.call({ tool: "buffer__list_posts", arguments: { organizationId: ORG } }, never());
+  posts.expire();
+  const both = await Promise.all([list(), list()]);
+  assert.deepEqual(
+    both.map((r) => r.ok),
+    [true, true],
+  );
+  assert.equal(posts.state.issued, 2);
+
+  // The session ends while the review is open.
+  const slow = await withBuffer({
+    review: async (r) => (slow.posts.expire(), slow.reviews.push(r), true),
+  });
+  const post = () => service2().call({ tool: "buffer__create_post", arguments: POST }, never());
+  const service2 = () => slow.service;
+  const r = await post();
+  assert.equal(r.ok, false);
+  assert.match(r.detail, /Nothing was changed/);
+  assert.equal(slow.posts.calls("create_post").length, 0);
+  assert.equal(slow.service.status()[1].state, "on");
+  slow.posts.expire = () => {};
+  assert.equal((await post()).ok, true);
+  assert.equal(slow.posts.calls("create_post").length, 1);
+  assert.equal(slow.reviews.length, 2, "the new attempt had its own review");
+  assert.equal(slow.reviews[1].warning, undefined);
+  assert.equal(reviews.length, 0);
+});
+
+test("a long reply is cut between characters", async () => {
+  for (const pad of [0, 1]) {
+    const { service } = await withGmail({
+      gmail: { get_thread: () => text("x".repeat(pad) + "\u{1F600}".repeat(9000)) },
+    });
+    const r = await service.call(
+      { tool: "gmail__get_thread", arguments: { threadId: "a" } },
+      never(),
+    );
+    assert.equal(r.detail.isWellFormed(), true);
+  }
+});
+
+test("a grant that is not used is revoked, whatever went wrong after consent", async () => {
+  class NoSave extends MemoryStore {
+    set = () => false;
+  }
+  for (const [name, options, prepare] of [
+    ["no account", {}, (s) => (s.google.account = undefined)],
+    ["no usable scope", { google: { scope: "openid" } }],
+    ["not saved", { store: new NoSave() }],
+    ["no refresh token", {}, (s) => (s.google.refreshToken = null)],
+    ["bad lifetime", {}, (s) => (s.google.expiresIn = "soon")],
+  ]) {
+    const s = await setup(options);
+    prepare?.(s);
+    assert.equal((await s.service.connectGmail(CLIENT)).ok, false, name);
+    assert.equal(s.google.revoked.length, 1, name);
+  }
+  // Disconnect while Google is answering.
+  let s;
+  s = await setup({ google: { onToken: () => void s.service.disconnect("gmail") } });
+  assert.equal((await s.service.connectGmail(CLIENT)).ok, false);
+  assert.deepEqual(s.google.revoked, ["refresh-1"]);
+  assert.equal(s.service.status()[0].state, "off");
+  assert.equal(s.store.values.gmail, undefined);
+});
+
+test("a second connection attempt waits until the first grant is revoked", async () => {
+  let s;
+  let second;
+  s = await setup({
+    google: { onToken: () => (second ??= s.service.connectGmail(CLIENT)) },
+  });
+  assert.equal((await s.service.connectGmail(CLIENT)).ok, false);
+  assert.deepEqual(await second, { ok: true });
+  assert.deepEqual(s.google.log, ["token", "revoke", "token"]);
+  assert.equal(s.service.status()[0].state, "on");
 });
 
 test("Git status works only for the folder the user picked, and only while on", async () => {

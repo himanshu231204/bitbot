@@ -59,8 +59,21 @@ const TOOLS = {
     },
   },
 };
-async function setup({ onCall, protocol = "2026-07-28", pageSize, ...deps } = {}) {
-  const mock = await startToolServer({ tools: ["find", "send", "purge"], onCall, pageSize });
+async function setup({
+  onCall,
+  protocol = "2026-07-28",
+  pageSize,
+  sessions,
+  schemas,
+  ...deps
+} = {}) {
+  const mock = await startToolServer({
+    tools: ["find", "send", "purge"],
+    onCall,
+    pageSize,
+    sessions,
+    schemas,
+  });
   cleanup.push(() => mock.stop());
   const host = new ConnectorHost({
     credentials: { get: () => "test-token" },
@@ -97,6 +110,129 @@ test("the 2026-07-28 protocol starts without a session and says what the client 
   assert.deepEqual(params._meta["io.modelcontextprotocol/clientCapabilities"], {
     elicitation: { form: {} },
   });
+});
+
+test("2026-07-28 requests repeat the method and tool name in headers; 2025-06-18 ones do not", async () => {
+  const sent = async (protocol) => {
+    const { host, mock } = await setup({ protocol });
+    await host.callTool("mock__find", { q: "a" });
+    return mock.state.requests.map((r) => [
+      r.method,
+      r.headers["mcp-method"],
+      r.headers["mcp-name"],
+    ]);
+  };
+  assert.deepEqual(await sent("2026-07-28"), [
+    ["tools/list", "tools/list", undefined],
+    ["tools/call", "tools/call", "find"],
+  ]);
+  for (const [, method, name] of await sent("2025-06-18"))
+    assert.deepEqual([method, name], [undefined, undefined]);
+});
+
+test("parameters the server marks are repeated in headers, encoded when needed", async () => {
+  const mark = (name, type = "string") => ({ type, "x-mcp-header": name });
+  const { host, mock } = await setup({
+    schemas: {
+      find: { type: "object", properties: { q: mark("Query"), limit: mark("Limit", "integer") } },
+    },
+  });
+  for (const [q, header] of [
+    ["abc", "abc"],
+    ["é", "=?base64?w6k=?="],
+    [" a ", "=?base64?IGEg?="],
+  ]) {
+    await host.callTool("mock__find", { q });
+    const { headers } = mock.state.requests.at(-1);
+    assert.equal(headers["mcp-param-query"], header);
+    assert.equal("mcp-param-limit" in headers, false);
+  }
+});
+
+test("a tool whose header marks break the rules is not offered", async () => {
+  for (const properties of [
+    { q: { type: "string", "x-mcp-header": "" } },
+    { q: { type: "string", "x-mcp-header": "a\r\nX-Evil: 1" } },
+    { q: { type: "number", "x-mcp-header": "Q" } },
+    { q: { type: "string", "x-mcp-header": "Q" }, r: { type: "string", "x-mcp-header": "q" } },
+    { q: { type: "array", items: { type: "string", "x-mcp-header": "Q" } } },
+    { q: { anyOf: [{ type: "string", "x-mcp-header": "Q" }] } },
+  ]) {
+    const { host } = await setup({ schemas: { find: { type: "object", properties } } });
+    assert.deepEqual(
+      host.listTools().map((t) => t.tool),
+      ["send"],
+      JSON.stringify(properties),
+    );
+  }
+});
+
+test("a result type this client does not know is not taken as done", async () => {
+  const { host } = await setup({ onCall: () => ({ resultType: "task", content: [] }) });
+  assert.equal(
+    (await fail(host.callToolSafely("mock__send", { to: "a" }))).code,
+    "outcome_unknown",
+  );
+  assert.equal((await fail(host.callTool("mock__find", {}))).code, "transport_error");
+});
+
+test("an ended session drops the connection and is never followed by a resend", async () => {
+  const { host, mock } = await setup({ protocol: "2025-06-18", sessions: true });
+  assert.equal(mock.state.issued, 1);
+  mock.expire();
+  assert.equal(
+    (await fail(host.callToolSafely("mock__send", { to: "a" }))).code,
+    "session_expired",
+  );
+  assert.deepEqual(host.listTools(), []);
+  assert.equal(mock.state.deletes, 0, "there is no session left to end");
+  await host.connect("mock");
+  assert.equal(mock.state.issued, 2);
+  assert.equal(mock.calls("send").length, 0);
+  await host.callToolSafely("mock__send", { to: "a" });
+  assert.equal(mock.calls("send").length, 1);
+});
+
+test("ending a session does not follow a redirect with the credential", async () => {
+  const seen = [];
+  const other = createServer((req, res) => (seen.push(req.headers), res.writeHead(204).end()));
+  await new Promise((r) => other.listen(0, "127.0.0.1", r));
+  const front = createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    if (req.method === "DELETE")
+      return void res
+        .writeHead(307, { location: `http://127.0.0.1:${other.address().port}/` })
+        .end();
+    const { id, method } = JSON.parse(body);
+    if (id === undefined) return void res.writeHead(202).end();
+    res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "s" });
+    res.end(
+      JSON.stringify({ jsonrpc: "2.0", id, result: method === "tools/list" ? { tools: [] } : {} }),
+    );
+  });
+  await new Promise((r) => front.listen(0, "127.0.0.1", r));
+  cleanup.push(() => {
+    for (const s of [other, front]) {
+      s.closeAllConnections();
+      s.close();
+    }
+  });
+  const host = new ConnectorHost({ credentials: { get: () => "test-token" } });
+  host.register(
+    {
+      name: "mock",
+      transport: "streamable_http",
+      endpoint: `http://127.0.0.1:${front.address().port}/mcp`,
+      auth: "oauth",
+      tools: ["find"],
+      permissions: ["read"],
+    },
+    { find: "read" },
+  );
+  await host.connect("mock");
+  await host.shutdown();
+  assert.deepEqual(seen, []);
 });
 
 test("tool text comes from the local review, never from the server", async () => {

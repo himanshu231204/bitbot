@@ -3,7 +3,8 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,7 +119,10 @@ test("cancelling or timing out closes the loopback server", async () => {
 test("a cancel during the token exchange yields no tokens", async () => {
   const stop = new AbortController();
   const { start } = await setup({ onToken: () => stop.abort() });
-  assert.equal((await fail(start({ signal: stop.signal }))).code, "cancelled");
+  const granted = [];
+  const onGrant = (token) => granted.push(token);
+  assert.equal((await fail(start({ signal: stop.signal, onGrant }))).code, "cancelled");
+  assert.deepEqual(granted, ["refresh-1"], "the caller can still revoke what Google issued");
 });
 
 test("a refresh returns a new access token; a revoked grant is told apart from an outage", async () => {
@@ -144,22 +148,77 @@ const cipher = (available = true) => ({
   encrypt: (s) => Buffer.from(s).map((b) => b ^ 0x5a),
   decrypt: (b) => Buffer.from(b.map((x) => x ^ 0x5a)).toString(),
 });
-test("credentials are stored encrypted, one connector at a time", () => {
+function storeIn() {
   const dir = mkdtempSync(join(tmpdir(), "bitbot-conn-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "sub", "connectors.bin");
-  const store = new ConnectorStore(file, cipher());
+  const folder = join(dir, "sub");
+  const file = join(folder, "connectors.bin");
+  return { folder, open: (c = cipher()) => new ConnectorStore(file, c) };
+}
+/** Deletes fail while `on`, as when another program holds the file open on Windows. */
+function lockedFiles(match) {
+  const { rmSync: real } = fs;
+  const lock = { on: true };
+  fs.rmSync = (file, ...rest) => {
+    if (lock.on && match.test(String(file))) throw new Error("EBUSY");
+    return real(file, ...rest);
+  };
+  cleanup.push(() => (fs.rmSync = real));
+  return lock;
+}
+
+test("credentials are stored encrypted, each connector on its own", () => {
+  const { folder, open } = storeIn();
+  const store = open();
   assert.equal(store.get("buffer"), null);
   assert.equal(store.set("buffer", { apiKey: "test-key" }), true);
   assert.equal(store.set("gmail", { refreshToken: "test-refresh" }), true);
-  assert.equal(readFileSync(file).includes("test-"), false);
-  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
-  assert.deepEqual(new ConnectorStore(file, cipher()).get("buffer"), { apiKey: "test-key" });
+  for (const name of readdirSync(folder)) {
+    assert.equal(readFileSync(join(folder, name)).includes("test-"), false);
+    if (process.platform !== "win32")
+      assert.equal(statSync(join(folder, name)).mode & 0o777, 0o600);
+  }
+  assert.deepEqual(open().get("buffer"), { apiKey: "test-key" });
   assert.equal(store.remove("buffer"), true);
   assert.equal(store.get("buffer"), null);
   assert.deepEqual(store.get("gmail"), { refreshToken: "test-refresh" });
   assert.equal(store.remove("gmail"), true);
-  assert.throws(() => statSync(file));
+  assert.deepEqual(readdirSync(folder), []);
+});
+
+test("an unreadable credential is told apart from a missing one and harms no other", () => {
+  const { open } = storeIn();
+  const good = open();
+  good.set("gmail", { refreshToken: "test-refresh" });
+  good.set("buffer", { apiKey: "test-key" });
+  const bad = open({
+    ...cipher(),
+    decrypt: () => {
+      throw new Error("DPAPI");
+    },
+  });
+  assert.throws(() => bad.get("gmail"), /could not be read/);
+  assert.equal(bad.get("sends"), null, "missing is not an error");
+  bad.remove("buffer");
+  bad.set("buffer", { apiKey: "test-other" });
+  assert.deepEqual(open().get("gmail"), { refreshToken: "test-refresh" });
+});
+
+test("a credential that cannot be deleted stays disconnected, also after a restart", () => {
+  const { folder, open } = storeIn();
+  const store = open();
+  store.set("gmail", { refreshToken: "test-refresh" });
+  const lock = lockedFiles(/gmail\.bin$/);
+  assert.equal(store.remove("gmail"), false);
+  assert.equal(store.get("gmail"), null);
+  assert.equal(open().get("gmail"), null, "after a restart");
+  assert.ok(readdirSync(folder).some((n) => n.endsWith("gmail.bin")));
+  lock.on = false;
+  assert.equal(open().get("gmail"), null);
+  assert.deepEqual(readdirSync(folder), [], "the delete was tried again");
+  // Connecting again ends the disconnected mark.
+  assert.equal(store.set("gmail", { refreshToken: "test-2" }), true);
+  assert.deepEqual(open().get("gmail"), { refreshToken: "test-2" });
 });
 
 test("without an OS key store nothing is saved", () => {

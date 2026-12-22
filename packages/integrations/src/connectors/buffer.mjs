@@ -1,7 +1,7 @@
 // Buffer through its remote MCP server (#50). Sources and limits:
 // docs/connectors.md. Tool names and parameters are from Buffer's guide.
 import { HostError } from "../errors.mjs";
-import { object, PLAIN_TEXT, unresolved } from "./text.mjs";
+import { object, unresolved, visibleText } from "./text.mjs";
 
 const id = { type: "string", pattern: "^[0-9a-f]{24}$" };
 const first = { type: "integer", minimum: 1, maximum: 50 };
@@ -56,7 +56,7 @@ const TOOLS = {
     inputSchema: object(
       {
         channelId: id,
-        text: { type: "string", minLength: 1, maxLength: 10000, pattern: PLAIN_TEXT },
+        text: { type: "string", minLength: 1, maxLength: 10000, format: "visible-text" },
         schedulingType: {
           enum: ["automatic", "notification"],
           description: "automatic publishes; notification reminds the user to publish.",
@@ -80,7 +80,8 @@ const TOOLS = {
   },
 };
 
-const text = (value) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+/** A name from Buffer as the review may show it, or undefined. */
+const text = (value) => (typeof value === "string" && visibleText(value).trim()) || undefined;
 
 /** Every object in a reply. Buffer documents the fields of a reply but not its nesting. */
 function* objects(value, depth = 0) {

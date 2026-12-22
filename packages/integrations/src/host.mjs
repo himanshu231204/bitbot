@@ -1,7 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import Ajv2020 from "ajv/dist/2020.js";
 import { validateManifest } from "@bitbot/contracts";
+import { FORMATS } from "./connectors/text.mjs";
 import { HostError } from "./errors.mjs";
+import { headerParams, paramHeaders } from "./header-params.mjs";
 import { StdioTransport } from "./transports/stdio.mjs";
 import { HttpTransport } from "./transports/http.mjs";
 
@@ -138,7 +140,7 @@ export class ConnectorHost {
       throw new HostError("manifest_invalid", `unsupported protocol ${protocol}`);
     let reviewed;
     if (tools) {
-      const ajv = new Ajv2020({ strict: true });
+      const ajv = new Ajv2020({ strict: true, formats: FORMATS });
       reviewed = new Map();
       for (const tool of policy.keys()) {
         const local = tools[tool];
@@ -201,7 +203,11 @@ export class ConnectorHost {
           this.#params(c, cursor ? { cursor } : {}),
           opts,
         );
-        for (const t of list?.tools ?? []) if (c.policy.has(t.name)) found.set(t.name, t);
+        for (const t of list?.tools ?? []) {
+          if (!c.policy.has(t.name)) continue;
+          const mirrored = c.protocol === STATELESS ? headerParams(t.inputSchema) : [];
+          if (mirrored) found.set(t.name, { ...t, mirrored });
+        }
         cursor = list?.nextCursor;
         if (!cursor) break;
       }
@@ -324,12 +330,20 @@ export class ConnectorHost {
     // Approval and retry backoff can yield to credential removal or shutdown.
     this.#requireAuth(c.manifest);
     try {
-      return await transport.request(
+      const result = await transport.request(
         "tools/call",
         this.#params(c, { name: tool.name, arguments: args, ...answer }),
-        { signal, timeoutMs: this.timeoutMs },
+        { signal, timeoutMs: this.timeoutMs, headers: paramHeaders(tool.mirrored, args) },
       );
+      const type = result?.resultType ?? "complete";
+      if (type !== "complete" && type !== "input_required")
+        throw new HostError("transport_error", "the provider sent an unknown kind of result");
+      return result;
     } catch (e) {
+      // The session is gone, so this connection is of no use to anyone. The
+      // caller connects again; a write then needs a new approval.
+      if (e.code === "session_expired" && c.transport === transport)
+        await this.disconnect(c.manifest.name);
       // Cancellation before this dispatch gate is known not to have sent an
       // action. After handing a write to the transport we cannot know whether
       // the provider applied it. Never retry an aborted write.
@@ -359,6 +373,7 @@ export class ConnectorHost {
   /**
    * Calls with the retry rules for connectors. Approval is asked once.
    * - auth_revoked is never retried.
+   * - session_expired is never retried: connect again. The provider did not take the call.
    * - rate_limited is retried after the provider's retry-after (the request was refused).
    * - A read that times out or loses its connection is retried.
    * - A write that times out or loses its connection is uncertain: with no
