@@ -274,3 +274,14 @@ test("handles 0-frame, 1-frame, blank, and malformed lines without NaN or Infini
   assert.match(formatted, /local capture FPS: n\/a/);
   assert.match(formatted, /provider send FPS: n\/a/);
 });
+
+test("barge-in is reported from its detection and from the user's first sound", () => {
+  const { desktop } = summarizeTimingLines([
+    metaLine,
+    ev({ domain: "desktop", ts_ms: 1000, stage: "speech_start", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 1280, stage: "barge_in", task_id: "t-1" }),
+    ev({ domain: "desktop", ts_ms: 1300, stage: "playback_silenced", task_id: "t-1" }),
+  ]);
+  assert.equal(desktop["barge_in -> playback_silenced"].p50Ms, 20);
+  assert.equal(desktop["speech_start -> playback_silenced"].p50Ms, 300);
+});

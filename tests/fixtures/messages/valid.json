@@ -13,6 +13,8 @@
   { "protocol_version": 0, "type": "usage", "task_id": null, "payload": { "input_tokens": 120, "output_tokens": 0 } },
   { "protocol_version": 0, "type": "timing", "task_id": "t-1", "payload": { "stage": "first_audio", "at_ms": 1234.5, "media": "audio", "frame_id": null, "queue_depth": 1, "dropped_audio": 0, "dropped_frames": 0 } },
   { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "user", "text": "Mic se model tak", "final": false } },
+  { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "user", "text": "ruko", "final": true, "source": "local" } },
+  { "protocol_version": 0, "type": "transcript", "task_id": null, "payload": { "role": "user", "text": "Brave kholo aur", "final": false, "source": "local" } },
   { "protocol_version": 0, "type": "speech", "task_id": "t-1", "payload": { "text": "Mic ka audio Gemini Live tak jaata hai." } },
   { "protocol_version": 0, "type": "diagram_proposal", "task_id": "t-1", "payload": { "call_id": "call-flow", "based_on_frame_id": "f-1", "diagram": { "nodes": [ { "id": "mic", "label": "Mic" }, { "id": "model", "label": "Model" } ], "edges": [ { "from": "mic", "to": "model" } ] } } },
   { "protocol_version": 0, "type": "tool_result", "task_id": "t-1", "payload": { "call_id": "call-flow", "ok": true } },

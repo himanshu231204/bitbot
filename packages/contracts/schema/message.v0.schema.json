@@ -47,7 +47,7 @@
       ]
     },
     "task_id": {
-      "description": "The task this message belongs to. Null only for session-level messages: frame, shutdown, media_state, ready, voice_turn, media_status, usage, and an error or timing event that no task caused.",
+      "description": "The task this message belongs to. Null only for session-level messages: frame, shutdown, media_state, ready, voice_turn, media_status, usage, an error or timing event that no task caused, and a local transcript heard while no task runs.",
       "type": ["string", "null"],
       "minLength": 1
     },
@@ -83,7 +83,6 @@
               "tool_result",
               "cancel",
               "cancel_ack",
-              "transcript",
               "speech",
               "diagram_proposal",
               "read_screen",
@@ -252,10 +251,29 @@
             "properties": {
               "role": { "enum": ["user", "model"] },
               "text": { "type": "string" },
-              "final": { "type": "boolean" }
+              "final": { "type": "boolean" },
+              "source": {
+                "description": "local: recognised on this machine from the user's microphone. Without it the text comes from the session's provider, or repeats a typed request.",
+                "const": "local"
+              }
             }
           }
-        }
+        },
+        "if": {
+          "properties": {
+            "payload": {
+              "type": "object",
+              "required": ["source"],
+              "properties": { "source": { "type": "string" } }
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "payload": { "type": "object", "properties": { "role": { "const": "user" } } }
+          }
+        },
+        "else": { "properties": { "task_id": { "type": "string" } } }
       }
     },
     {

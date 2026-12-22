@@ -39,6 +39,21 @@ const DESKTOP_SPANS = [
     endStage: "playback_silenced",
     keyField: "task_id",
   },
+  {
+    name: "barge_in -> playback_silenced",
+    domain: "desktop",
+    startStage: "barge_in",
+    endStage: "playback_silenced",
+    keyField: "task_id",
+  },
+  {
+    // From the first sound of the user's voice, so it includes the detection time.
+    name: "speech_start -> playback_silenced",
+    domain: "desktop",
+    startStage: "speech_start",
+    endStage: "playback_silenced",
+    keyField: "task_id",
+  },
 ];
 
 const WORKER_SPANS = [

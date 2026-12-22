@@ -66,6 +66,8 @@
   { "why": "transcript with unknown role", "message": { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "system", "text": "hi", "final": true } } },
   { "why": "transcript without final", "message": { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "user", "text": "hi" } } },
   { "why": "transcript without a task", "message": { "protocol_version": 0, "type": "transcript", "task_id": null, "payload": { "role": "user", "text": "hi", "final": true } } },
+  { "why": "local transcript of the model", "message": { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "model", "text": "hi", "final": true, "source": "local" } } },
+  { "why": "transcript with unknown source", "message": { "protocol_version": 0, "type": "transcript", "task_id": "t-1", "payload": { "role": "user", "text": "hi", "final": true, "source": "screen" } } },
   { "why": "cancel with unknown reason", "message": { "protocol_version": 0, "type": "cancel", "task_id": "t-1", "payload": { "reason": "timeout" } } },
   { "why": "cancel_ack with extra field", "message": { "protocol_version": 0, "type": "cancel_ack", "task_id": "t-1", "payload": { "reason": "stop", "extra": true } } },
   { "why": "shutdown bound to a task", "message": { "protocol_version": 0, "type": "shutdown", "task_id": "t-1", "payload": {} } },

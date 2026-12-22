@@ -109,6 +109,7 @@ import {
   type ScreenToolsHandler,
 } from "./session/worker-bridge";
 import { workerCommand, workerEnv } from "./session/worker-config";
+import { VoiceControl } from "./voice/voice-control";
 import {
   allowsPermission,
   CONTENT_SECURITY_POLICY,
@@ -710,14 +711,24 @@ function createBridge(
     log: (line) => console.error(`[bitbot] ${line}`),
   });
 
+  // Barge-in and spoken Stop are decided here, not by the model or the network (#97).
+  const voice = new VoiceControl({
+    silence: () => bridge.silenceSpeech(),
+    stop: () => bridge.stopTask(),
+    record: (event) => timingLog.record(event),
+  });
+
   let playbackPending = false;
   const sendSpeechAudio = (event: SpeechAudioEvent) => {
     if (event.kind === "chunk") {
       playbackPending = true;
       // 16-bit mono PCM: keep Stop reachable until this chunk has played.
-      stopKeys.speaking((event.pcm.byteLength / 2 / SPEECH_SAMPLE_RATE) * 1000);
+      const durationMs = (event.pcm.byteLength / 2 / SPEECH_SAMPLE_RATE) * 1000;
+      stopKeys.speaking(durationMs);
+      voice.playing(durationMs);
     } else {
       stopKeys.speechFlushed();
+      voice.playbackFlushed();
     }
     send(EVENTS.speechAudio, event);
   };
@@ -851,6 +862,7 @@ function createBridge(
         if (media !== client) return;
         mic.connect((pcm) => {
           if (SMOKE_MIC) measureSmokeChunk(pcm);
+          voice.micChunk(pcm);
           return client.sendAudio(pcm);
         });
         // Windows says up front when its privacy setting blocks the mic. The smoke
@@ -998,6 +1010,8 @@ function createBridge(
         send(EVENTS.state, state);
         if (state === "listening" && wasStarting) sendMediaState();
       },
+      heard: (speech) => voice.heard(speech),
+      taskChanged: (change) => voice.taskChanged(change),
       transcript: (event) => send(EVENTS.transcript, event),
       speech: (event) => send(EVENTS.speech, event),
       diagram: (event) => {
@@ -1039,6 +1053,8 @@ function createBridge(
     bridge,
     setScreenPaused,
     clearAudioQueue: () => {
+      // Called when the mic is muted or fails.
+      voice.micStopped();
       media?.clearAudioQueue();
     },
     sendMediaState,
