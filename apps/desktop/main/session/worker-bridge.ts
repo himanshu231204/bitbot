@@ -174,6 +174,8 @@ export interface BridgeOptions {
   env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
   /** Added to the session_failed message, e.g. how to fix a rejected API key. */
   failureHint?: string;
+  /** Shown when the worker process cannot start at all. */
+  startFailureMessage?: string;
   contracts: Contracts;
   events: Partial<BridgeEvents>;
   requireMedia?: boolean;
@@ -340,7 +342,8 @@ export class WorkerBridge {
       logWorker(`worker could not start: ${err.message}`);
       this.fail(
         "session_failed",
-        "The worker could not start. Check the Python setup, then start a new session.",
+        this.options.startFailureMessage ??
+          "The worker could not start. Check the Python setup, then start a new session.",
       );
     });
     child.once("close", (code, signal) => {
@@ -679,6 +682,15 @@ export class WorkerBridge {
         })
       : { ok: false, detail: "Drawing on the screen is not available in this version of BitBot." };
     this.write("tool_result", taskId, { call_id: callId, ok: result.ok, detail: result.detail });
+    if (result.ok) {
+      this.recordTiming({
+        domain: "desktop",
+        tsMs: this.now(),
+        stage: "proposal_shown",
+        taskId,
+        frameId: p.based_on_frame_id as string,
+      });
+    }
   }
 
   private screenSignal(taskId: string): AbortSignal {

@@ -1665,3 +1665,30 @@ test("visual desktop tool is active-task bound and returns observation snapshot"
   assert.equal(requests[0].signal.aborted, true);
   await bridge.shutdown();
 });
+
+test("a drawing shown on the desktop counts as a proposal shown", async () => {
+  const stages = [];
+  const { bridge, seen, until } = await started("draw", {
+    timing: { enabled: true, record: (e) => stages.push(e.stage) },
+    events: { draw: () => ({ ok: true, detail: "drew 1 shapes" }) },
+  });
+  bridge.sendText("circle the button");
+  await until(() => seen.sent.filter((m) => m.type === "tool_result").length === 2);
+  assert.equal(stages.filter((s) => s === "proposal_shown").length, 1);
+  await bridge.shutdown();
+});
+
+test("an installed app can word the failed start for itself", async () => {
+  const errors = [];
+  const bridge = new WorkerBridge({
+    command: join(tmpdir(), "bitbot-no-such-worker"),
+    args: [],
+    contracts,
+    startFailureMessage: "Reinstall BitBot.",
+    events: { error: (e) => errors.push(e) },
+  });
+  bridges.push(bridge);
+  bridge.start();
+  for (let i = 0; i < 100 && errors.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(errors[0].message, "Reinstall BitBot.");
+});
