@@ -80,7 +80,18 @@ test("reports the branch and each changed file", async () => {
 test("reports ahead and behind against the upstream", async () => {
   const clone = join(root, "clone");
   run(root, "clone", "-q", root, clone);
-  run(clone, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x");
+  run(
+    clone,
+    "-c",
+    "user.name=T",
+    "-c",
+    "user.email=t@example.com",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "x",
+  );
   const status = await gitStatus({ root, path: "clone" });
   assert.equal(status.upstream, "origin/main");
   assert.equal(status.ahead, 1);
@@ -186,7 +197,7 @@ test("nothing the repository configures is executed", { skip: !posix }, async ()
   run(root, "config", "filter.proc.process", script);
   run(root, "config", "filter.proc.required", "true");
   writeFileSync(join(root, "b.txt"), "x");
-  writeFileSync(join(root, ".git", "info", "attributes"), 'a.txt filter=proc diff=Evil\n');
+  writeFileSync(join(root, ".git", "info", "attributes"), "a.txt filter=proc diff=Evil\n");
   touch(root);
   const status = await gitStatus({ root });
   assert.equal(existsSync(pwned), false);
@@ -255,7 +266,10 @@ const gone = (pid) => {
 test("Stop ends the running command at once", { skip: !posix }, async () => {
   const stop = new AbortController();
   const call = fail(gitStatus({ root, git: slowGit(), signal: stop.signal }));
-  while (!existsSync(join(base, "pids")) || !readFileSync(join(base, "pids"), "utf8").includes("\n"))
+  while (
+    !existsSync(join(base, "pids")) ||
+    !readFileSync(join(base, "pids"), "utf8").includes("\n")
+  )
     await new Promise((r) => setTimeout(r, 5));
   const started = Date.now();
   stop.abort();
