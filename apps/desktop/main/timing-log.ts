@@ -22,6 +22,7 @@ export type TimingStage =
   | "playback_silenced"
   | "speech_start"
   | "barge_in"
+  | "fast_dispatch"
   | "overlay_display"
   | "verified_action"
   | "screen_observed"
@@ -79,6 +80,7 @@ const VALID_STAGES: ReadonlySet<string> = new Set<TimingStage>([
   "playback_silenced",
   "speech_start",
   "barge_in",
+  "fast_dispatch",
   "overlay_display",
   "verified_action",
   "screen_observed",

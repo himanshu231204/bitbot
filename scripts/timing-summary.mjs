@@ -40,6 +40,14 @@ const DESKTOP_SPANS = [
     keyField: "task_id",
   },
   {
+    // Commands dispatched while the user was still talking have no speech_end.
+    name: "speech_end -> fast_dispatch",
+    domain: "desktop",
+    startStage: "speech_end",
+    endStage: "fast_dispatch",
+    keyField: "task_id",
+  },
+  {
     name: "barge_in -> playback_silenced",
     domain: "desktop",
     startStage: "barge_in",

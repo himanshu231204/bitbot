@@ -109,6 +109,7 @@ import {
   type ScreenToolsHandler,
 } from "./session/worker-bridge";
 import { workerCommand, workerEnv } from "./session/worker-config";
+import { FastPath } from "./voice/fast-path";
 import { VoiceControl } from "./voice/voice-control";
 import {
   allowsPermission,
@@ -539,6 +540,13 @@ const DESKTOP_ACTIONS = process.env.BITBOT_DESKTOP_ACTIONS === "1" && process.pl
  */
 const ASK_ACTIONS = GEMINI || DESKTOP_ACTIONS;
 
+/**
+ * Opening an app straight from the user's words, before the model answers
+ * (#96), is off by default. It uses the same open_app path, so it opens nothing
+ * without the actions grant above.
+ */
+const FAST_PATH = process.env.BITBOT_FAST_PATH === "1";
+
 // Fixed, trusted targets. Without an absolute SystemRoot none of the Windows
 // ones is listed, so a relative path can never resolve against cwd.
 const systemRoot = process.env.SystemRoot ?? "";
@@ -715,8 +723,19 @@ function createBridge(
   const voice = new VoiceControl({
     silence: () => bridge.silenceSpeech(),
     stop: () => bridge.stopTask(),
+    spoken: (speech) => fastPath?.spoken(speech),
     record: (event) => timingLog.record(event),
   });
+  const fastPath = FAST_PATH
+    ? new FastPath({
+        openApp: ({ app: name, ...request }) =>
+          screenTools({ ...request, type: "open_app", payload: { app: name } }),
+        currentTask: () => bridge.activeTask,
+        micLive: () => mic.state === "live",
+        speechEndMs: () => voice.speechEndMs,
+        record: (event) => timingLog.record(event),
+      })
+    : null;
 
   let playbackPending = false;
   const sendSpeechAudio = (event: SpeechAudioEvent) => {
@@ -994,7 +1013,9 @@ function createBridge(
             req.payload.action,
             req.signal,
           ) ?? Promise.resolve({ ok: false, detail: "Visual desktop control is disabled." }))
-        : screenTools(req),
+        : req.type === "open_app" && fastPath
+          ? fastPath.modelOpenApp(String(req.payload.app), () => screenTools(req))
+          : screenTools(req),
     memory: {
       context: () => memory.context(),
       recall: (query) => memory.recall(query),
@@ -1011,7 +1032,10 @@ function createBridge(
         if (state === "listening" && wasStarting) sendMediaState();
       },
       heard: (speech) => voice.heard(speech),
-      taskChanged: (change) => voice.taskChanged(change),
+      taskChanged: (change, taskId) => {
+        voice.taskChanged(change);
+        fastPath?.taskChanged(change, taskId);
+      },
       transcript: (event) => send(EVENTS.transcript, event),
       speech: (event) => send(EVENTS.speech, event),
       diagram: (event) => {
@@ -1055,6 +1079,7 @@ function createBridge(
     clearAudioQueue: () => {
       // Called when the mic is muted or fails.
       voice.micStopped();
+      fastPath?.micStopped();
       media?.clearAudioQueue();
     },
     sendMediaState,
