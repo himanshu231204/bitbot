@@ -89,7 +89,7 @@ export interface ScreenHooks {
   read(
     taskId: string,
     signal: AbortSignal,
-  ): Promise<{ ok: boolean; detail: string; snapshot_id?: string }>;
+  ): Promise<{ ok: boolean; detail: string; snapshot_id?: string; windowId?: string }>;
   click(
     taskId: string,
     proposal: ClickProposal,

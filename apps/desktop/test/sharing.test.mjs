@@ -50,6 +50,7 @@ test("a privacy pause says why, and differs from the user's own pause", () => {
     "Paused: the window you shared was closed. Start a new session to share again",
   );
   assert.equal(line("window_minimized"), "Paused: the window you shared is minimized");
+  assert.equal(line("window_unseen"), "Paused for privacy: click the window you want to share");
   assert.equal(line("checking"), "Checking for private windows before sharing");
 });
 

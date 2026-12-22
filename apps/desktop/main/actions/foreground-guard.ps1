@@ -19,6 +19,7 @@ try {
     }
     Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class BitBotPrivacy {
@@ -28,6 +29,7 @@ public static class BitBotPrivacy {
     }
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern IntPtr GetTopWindow(IntPtr parent);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
@@ -43,19 +45,23 @@ public static class BitBotPrivacy {
         GetWindowText(hwnd, text, text.Capacity);
         return text.ToString();
     }
-    // The first ordinary window behind BitBot's own: visible, titled, not
-    // minimized or cloaked, and not an always-on-top overlay (WS_EX_TOPMOST).
-    public static IntPtr Behind(IntPtr hwnd, uint own) {
+    // What the user sees when a BitBot window is in front: each always-on-top
+    // window (WS_EX_TOPMOST), top first, then the first ordinary one, which is
+    // last. Visible, titled, not minimized or cloaked, and never BitBot's own.
+    // Empty when there is no ordinary window.
+    public static IntPtr[] Behind(uint own) {
         const uint GW_HWNDNEXT = 2;
         const int GWL_EXSTYLE = -20, WS_EX_TOPMOST = 8, DWMWA_CLOAKED = 14;
-        for (int i = 0; i < 2000 && hwnd != IntPtr.Zero; i++, hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
+        List<IntPtr> found = new List<IntPtr>();
+        IntPtr hwnd = GetTopWindow(IntPtr.Zero);
+        for (int i = 0; i < 5000 && hwnd != IntPtr.Zero; i++, hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
             int cloaked;
             if (Owner(hwnd) == own || !IsWindowVisible(hwnd) || IsIconic(hwnd) || Title(hwnd).Length == 0) continue;
-            if ((GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) continue;
             if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out cloaked, 4) == 0 && cloaked != 0) continue;
-            return hwnd;
+            found.Add(hwnd);
+            if ((GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0) return found.ToArray();
         }
-        return IntPtr.Zero;
+        return new IntPtr[0];
     }
     // A classic Win32 or Windows Forms password box, without UI Automation.
     public static bool NativePassword(IntPtr hwnd) {
@@ -83,8 +89,9 @@ public static class BitBotPrivacy {
         $hwnd = $front
         $password = $false
         if ($own) {
-            $hwnd = [BitBotPrivacy]::Behind($front, $bitbot)
-            if ($hwnd -eq [IntPtr]::Zero) { throw 'Unavailable' }
+            $visible = @([BitBotPrivacy]::Behind($bitbot))
+            if ($visible.Count -eq 0) { throw 'Unavailable' }
+            $hwnd = $visible[$visible.Count - 1]
         } elseif ([BitBotPrivacy]::NativePassword($front)) {
             $password = $true
         } else {
@@ -96,6 +103,15 @@ public static class BitBotPrivacy {
         $result.windowId = $hwnd.ToInt64().ToString()
         $result.password = $password
         $result.own = $own
+        if ($own) {
+            $above = New-Object 'System.Collections.Generic.List[object]'
+            for ($i = 0; $i -lt $visible.Count - 1; $i++) {
+                $window = Get-BitBotWindow $visible[$i]
+                $window.windowId = $visible[$i].ToInt64().ToString()
+                $above.Add($window)
+            }
+            $result.above = $above.ToArray()
+        }
         if ([BitBotPrivacy]::GetForegroundWindow() -ne $front) { return $null }
         return $result
     }

@@ -18,12 +18,14 @@ const password = { ...plain, password: true };
 function setup() {
   const state = { now: plain, list: [] };
   const changes = [];
+  const clock = { ms: 0 };
   const guard = new PrivacyGuard({
+    now: () => clock.ms,
     observe: async () => (typeof state.now === "function" ? state.now() : state.now),
     blockList: () => state.list,
     changed: (reason) => changes.push(reason),
   });
-  return { guard, state, changes };
+  return { guard, state, changes, clock };
 }
 
 test("nothing is allowed before the first clean check", async () => {
@@ -84,8 +86,10 @@ test("clicking BitBot's bar does not uncover the password window behind it", asy
   state.now = { ...plain, own: true };
   assert.equal(await guard.check(), null);
   assert.equal(guard.reason, "password");
+  // Another window behind the bar has not been in front yet, so it is not known.
   state.now = { ...plain, windowId: "2", own: true };
-  assert.ok(await guard.check());
+  assert.equal(await guard.check(), null);
+  assert.equal(guard.reason, "window_unseen");
   // Window 1 is known clean only once it has itself been in front.
   state.now = { ...plain, own: true };
   assert.equal(await guard.check(), null);
@@ -122,5 +126,68 @@ test("an older answer cannot undo a newer one", async () => {
   assert.equal(await newer, null);
   answers[0](plain);
   assert.equal(await older, null);
+  assert.equal(guard.reason, "password");
+});
+
+test("a window behind the bar is unknown until it has been in front, and stop forgets it", async () => {
+  const { guard, state } = setup();
+  const behind = { ...plain, own: true };
+  guard.start();
+  state.now = behind;
+  assert.equal(await guard.check(), null);
+  assert.equal(guard.reason, "window_unseen");
+  state.now = plain;
+  assert.ok(await guard.check(), "one click on the window is enough");
+  state.now = behind;
+  assert.ok(await guard.check());
+  state.now = { ...behind, processId: 99 };
+  assert.equal(await guard.check(), null, "the same handle in another program is another window");
+  state.now = behind;
+  guard.stop();
+  guard.start();
+  assert.equal(await guard.check(), null);
+  assert.equal(guard.reason, "window_unseen");
+});
+
+test("a gap in the checks makes a window behind the bar unknown again", async () => {
+  const { guard, state, clock } = setup();
+  guard.start();
+  assert.ok(await guard.check());
+  state.now = null;
+  for (let i = 0; i < 4; i++) {
+    clock.ms += 1000;
+    await guard.check();
+  }
+  // It could have shown a password field while the host was not answering.
+  state.now = { ...plain, own: true };
+  assert.equal(await guard.check(), null);
+  assert.equal(guard.reason, "window_unseen");
+});
+
+test("every always-on-top window over the one behind the bar is checked", async () => {
+  const { guard, state } = setup();
+  guard.start();
+  await guard.check();
+  const over = (window) => ({
+    ...plain,
+    own: true,
+    above: [{ ...plain, windowId: "9", ...window }],
+  });
+  for (const [window, reason] of [
+    [{ title: "x.kdbx", processName: "KeePass.exe" }, "sensitive_window"],
+    [{ title: "HDFC Bank NetBanking" }, "sensitive_window"],
+    [{ title: "My diary" }, "blocked_window"],
+  ]) {
+    state.list = ["diary"];
+    state.now = over(window);
+    assert.equal(await guard.check(), null);
+    assert.equal(guard.reason, reason);
+  }
+  state.now = over({ title: "Clock" });
+  assert.ok(await guard.check());
+  state.now = { ...password, windowId: "9" };
+  await guard.check();
+  state.now = over({ title: "Clock" });
+  assert.equal(await guard.check(), null);
   assert.equal(guard.reason, "password");
 });

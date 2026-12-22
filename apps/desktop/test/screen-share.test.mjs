@@ -259,7 +259,7 @@ function hooks() {
   const answer = (name, value) => async () => (calls.push(name), value);
   return {
     calls,
-    read: answer("read", { ok: true, detail: 'e1 Button "Save"', snapshot_id: "s" }),
+    read: answer("read", { ok: true, detail: 'e1 Button "Save"', snapshot_id: "s", windowId: "1" }),
     click: answer("click", { ok: true, outcome: "verified", detail: "done" }),
     input: answer("input", { ok: true, outcome: "verified", detail: "done" }),
     point: answer("point", { ok: true, detail: "done" }),
@@ -321,7 +321,7 @@ test("a read finished after a password field took focus is not passed on", async
   const inner = hooks();
   inner.read = async () => {
     s.world.front = password;
-    return { ok: true, detail: 'e1 Button "Show PIN"', snapshot_id: "s" };
+    return { ok: true, detail: 'e1 Button "Show PIN"', snapshot_id: "s", windowId: "1" };
   };
   const result = await guardScreenHooks(inner, s.screen).read("t", signal());
   assert.equal(result.ok, false);
@@ -347,7 +347,15 @@ test("one window: only that window is captured, and the bar can name it", async 
   s.screen.grant(target);
   s.screen.start();
   await s.settle();
-  assert.equal(s.frames.length, 1, "it is shared even while another window is in front");
+  assert.equal(s.frames.length, 0, "it may hold a password field until it has been in front");
+  assert.equal(s.statuses.at(-1).reason, "window_unseen");
+  s.world.front = inFront;
+  await s.tick();
+  assert.equal(s.frames.length, 1);
+  s.world.front = { ...other, shared: editor };
+  await s.tick();
+  await s.tick();
+  assert.equal(s.frames.length, 3, "it is shared even while another window is in front");
   assert.deepEqual(s.world.captured, target);
   assert.equal(s.world.asked, "7");
   assert.deepEqual(s.statuses.at(-1), { state: "active", window: "Editor" });
@@ -440,6 +448,7 @@ test("one window: the screen tools work only while that window is in front", asy
   s.screen.start();
   await s.settle();
   const inner = hooks();
+  inner.read = async () => (inner.calls.push("read"), { ok: true, detail: "e1", windowId: "7" });
   const guarded = guardScreenHooks(inner, s.screen);
   assert.equal((await guarded.read("t", signal())).ok, true);
   inner.calls.length = 0;
@@ -498,4 +507,109 @@ test("one window: pausing and resuming does not reopen a closed window", async (
   await s.settle();
   assert.equal(s.frames.length, 0);
   assert.equal(s.statuses.at(-1).reason, "window_closed");
+});
+
+const bar = { ...plain, own: true };
+
+test("a session started from the bar shares nothing until its window is clicked, then at once", async (t) => {
+  const s = setup(t);
+  s.world.front = bar;
+  s.screen.grant();
+  s.screen.start();
+  for (let i = 0; i < 3; i++) await s.tick();
+  assert.equal(s.world.captures, 0);
+  assert.deepEqual(s.statuses.at(-1), { state: "paused", reason: "window_unseen" });
+  assert.match(await s.screen.refusal(), /paused for privacy/);
+  s.world.front = plain;
+  await s.tick();
+  await s.tick();
+  assert.equal(s.frames.length, 2);
+  s.world.front = bar;
+  await s.tick();
+  assert.equal(s.frames.length, 3, "the bar can be used while the known window is shared");
+});
+
+test("a login form behind the bar at the start shares nothing, before or after the click", async (t) => {
+  const s = setup(t);
+  s.world.front = bar;
+  s.screen.grant();
+  s.screen.start();
+  await s.tick();
+  s.world.front = password;
+  await s.tick();
+  s.world.front = bar;
+  await s.tick();
+  assert.equal(s.world.captures, 0);
+  assert.equal(s.statuses.at(-1).reason, "password");
+});
+
+test("a password field focused while the user has paused is remembered at Resume", async (t) => {
+  const s = setup(t);
+  s.screen.grant();
+  s.screen.start();
+  await s.settle();
+  s.world.front = bar;
+  s.screen.stop("paused");
+  s.world.front = password;
+  await s.tick();
+  assert.deepEqual(s.statuses.at(-1), { state: "paused" }, "the user's own pause stays in view");
+  s.world.front = bar;
+  s.screen.start();
+  for (let i = 0; i < 3; i++) await s.tick();
+  assert.equal(s.frames.length, 1);
+  assert.equal(s.statuses.at(-1).reason, "password");
+});
+
+test("Resume needs no extra click when the window behind the bar is known to be clean", async (t) => {
+  const s = setup(t);
+  s.screen.grant();
+  s.screen.start();
+  await s.settle();
+  s.world.front = bar;
+  s.screen.stop("paused");
+  const captures = s.world.captures;
+  for (let i = 0; i < 5; i++) await s.tick();
+  assert.equal(s.world.captures, captures, "watching the window in front takes no picture");
+  assert.equal(s.frames.length, 1);
+  s.screen.start();
+  await s.settle();
+  assert.equal(s.frames.length, 2);
+  assert.deepEqual(s.statuses.at(-1), { state: "active" });
+});
+
+test("ending the session while paused stops the watch", async (t) => {
+  const s = setup(t);
+  s.screen.grant();
+  s.screen.start();
+  await s.settle();
+  s.screen.stop("paused");
+  s.screen.revoke();
+  await s.settle();
+  const { observed } = s.world;
+  for (let i = 0; i < 3; i++) await s.tick();
+  assert.equal(s.world.observed, observed);
+});
+
+test("a read of any other window than the one checked is refused", async (t) => {
+  const s = setup(t);
+  s.screen.grant();
+  s.screen.start();
+  await s.settle();
+  const inner = hooks();
+  const guarded = guardScreenHooks(inner, s.screen);
+  const good = await guarded.read("t", signal());
+  assert.deepEqual(good, { ok: true, detail: 'e1 Button "Save"', snapshot_id: "s" });
+  for (const windowId of ["2", undefined]) {
+    inner.read = async () => ({ ok: true, detail: "secret", snapshot_id: "s", windowId });
+    const result = await guarded.read("t", signal());
+    assert.equal(result.ok, false);
+    assert.equal(result.snapshot_id, undefined);
+    assert.doesNotMatch(result.detail, /secret/);
+  }
+  // The window changed between the two checks, and the read was of the first one.
+  inner.read = async () => {
+    s.world.front = other;
+    return { ok: true, detail: "secret", snapshot_id: "s", windowId: "1" };
+  };
+  assert.equal((await guarded.read("t", signal())).ok, false);
 });

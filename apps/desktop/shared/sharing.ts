@@ -10,6 +10,7 @@ const NAME: Record<MicDestination, string> = {
 
 const PRIVACY: Record<PrivacyReason, string> = {
   checking: "Checking for private windows before sharing",
+  window_unseen: "Paused for privacy: click the window you want to share",
   password: "Paused for privacy: a password field is in front",
   sensitive_window: "Paused for privacy: a banking or password window is in front",
   blocked_window: "Paused for privacy: a window on your block list is in front",

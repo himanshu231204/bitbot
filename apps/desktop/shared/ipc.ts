@@ -99,6 +99,7 @@ export type ScreenState = "off" | "active" | "paused";
 export type PrivacyReason =
   | "checking"
   | "check_failed"
+  | "window_unseen"
   | "password"
   | "sensitive_window"
   | "blocked_window"

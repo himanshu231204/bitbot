@@ -27,6 +27,11 @@ const NOT_IN_FRONT =
 const NO_POSITIONS =
   "Only one window is shared, so BitBot cannot use positions from its image on the desktop. Explain in words, or read the screen and point at a control.";
 
+const NOT_CHECKED =
+  "BitBot could not read the window it checked, so it read nothing. Ask the user to click the window to read, then try again.";
+/** The guard also looks this often, so a password field is noticed soon and while the user has paused. */
+const WATCH_MS = 250;
+
 export interface ScreenShareStatus {
   state: ScreenState;
   /** Set only while the privacy guard, not the user, holds sharing back. */
@@ -61,6 +66,7 @@ export class ScreenShare {
   /** The worker has had a frame since start(). */
   private sent = false;
   private readonly guard: PrivacyGuard;
+  private watch: NodeJS.Timeout | null = null;
 
   constructor(private readonly options: ScreenShareOptions) {
     this.guard = new PrivacyGuard({
@@ -113,15 +119,34 @@ export class ScreenShare {
     this.sent = false;
     this.report("paused", "checking");
     capture.start();
+    if (!this.watch) this.keepWatching();
   }
 
   stop(next: "paused" | "off"): void {
     this.capture?.stop();
     this.capture = null;
-    this.guard.stop();
     this.options.discardPending();
+    // While the user has paused, the guard keeps looking at the window in front
+    // (no picture is taken), so it knows what is behind the bar at Resume.
+    // Starting it again drops checks under way, so none can lead to a capture.
+    if (next === "off") this.guard.stop();
+    else if (this.granted) this.guard.start(this.target);
     this.report(next);
-    if (next === "off") this.options.released();
+    if (next === "off") {
+      if (this.watch) clearTimeout(this.watch);
+      this.watch = null;
+      this.options.released();
+    }
+  }
+
+  private keepWatching(): void {
+    const timer: NodeJS.Timeout = setTimeout(() => {
+      const again = () => {
+        if (this.watch === timer) this.keepWatching();
+      };
+      void this.guard.check().then(again, again);
+    }, WATCH_MS);
+    this.watch = timer;
   }
 
   /** Send the next frame even if nothing changed. */
@@ -140,15 +165,23 @@ export class ScreenShare {
     return this.refusalNow() ?? (this.target ? NO_POSITIONS : null);
   }
 
-  /**
-   * The same after a fresh look, for tools that work on the window in front.
-   * When one window is shared, that must be the one, or they would read another.
-   */
+  /** The same after a fresh look. */
   async refusal(): Promise<string | null> {
+    return (await this.look()).refusal;
+  }
+
+  /**
+   * A fresh look, for tools that work on the window in front: why they may not,
+   * and which window it is. When one window is shared it must be that one, or
+   * they would read another.
+   */
+  async look(): Promise<{ refusal: string | null; windowId: string | null }> {
     const seen = this.capture ? await this.guard.check() : null;
+    const windowId = seen?.windowId ?? null;
     const refusal = this.refusalNow();
-    if (refusal || !this.target) return refusal;
-    return seen && !seen.own && seen.windowId === this.target.windowId ? null : NOT_IN_FRONT;
+    if (refusal || !this.target) return { refusal, windowId };
+    const inFront = seen && !seen.own && windowId === this.target.windowId;
+    return { refusal: inFront ? null : NOT_IN_FRONT, windowId };
   }
 
   private report(state: ScreenState, reason?: PrivacyReason): void {
@@ -170,6 +203,8 @@ export class ScreenShare {
   }
 
   private guardChanged(reason: PrivacyReason | null): void {
+    // The user has paused: that is what the bar shows until they resume.
+    if (!this.capture) return;
     if (reason) {
       this.options.discardPending();
       this.report("paused", reason);
@@ -188,20 +223,27 @@ export class ScreenShare {
  */
 export function guardScreenHooks(
   hooks: ScreenHooks,
-  share: Pick<ScreenShare, "refusal">,
+  share: Pick<ScreenShare, "look">,
 ): ScreenHooks {
   const blocked = async (signal: AbortSignal) => {
-    const refusal = await share.refusal();
+    const { refusal } = await share.look();
     return signal.aborted ? "Stopped." : refusal;
   };
   const { input, point } = hooks;
   return {
     async read(taskId, signal) {
-      const before = await blocked(signal);
-      if (before) return { ok: false, detail: before };
-      const result = await hooks.read(taskId, signal);
-      const after = await blocked(signal);
-      return after ? { ok: false, detail: after } : result;
+      const refuse = (detail: string) => ({ ok: false, detail });
+      const before = await share.look();
+      if (signal.aborted) return refuse("Stopped.");
+      if (before.refusal) return refuse(before.refusal);
+      const { windowId, ...result } = await hooks.read(taskId, signal);
+      const after = await share.look();
+      if (signal.aborted) return refuse("Stopped.");
+      if (after.refusal) return refuse(after.refusal);
+      // The text must come from the window that was found clean, both times.
+      if (result.ok && (windowId !== before.windowId || windowId !== after.windowId || !windowId))
+        return refuse(NOT_CHECKED);
+      return result;
     },
     async click(taskId, proposal, signal) {
       const detail = await blocked(signal);

@@ -11,6 +11,9 @@ import type { ForegroundObservation, WindowDetails } from "./foreground-watch";
 import { isBuiltInSensitive, matchesBlockList } from "./sensitive-windows";
 import type { SharedWindow } from "./window-share";
 
+/** After this long without an answer, what was seen earlier no longer counts. */
+const MAX_GAP_MS = 1500;
+
 export interface PrivacyGuardOptions {
   /** A fresh look at the window in front, or null when it is not known. */
   observe(): Promise<ForegroundObservation | null>;
@@ -18,6 +21,7 @@ export interface PrivacyGuardOptions {
   blockList(): readonly string[] | null;
   /** Called while running, only when the answer changes. Null means sharing is allowed. */
   changed(reason: PrivacyReason | null): void;
+  now?: () => number;
 }
 
 export class PrivacyGuard {
@@ -30,12 +34,13 @@ export class PrivacyGuard {
   private asked = 0;
   private applied = 0;
   /**
-   * Windows last seen with a focused password field. When BitBot's bar takes
-   * the focus the field is still on screen behind it, so such a window stays
-   * blocked until it is itself in front without one. Kept while sharing is
-   * paused, because the user pauses and resumes from that bar.
+   * What each window was when it was last in front. Only then can Windows say
+   * whether it has a focused password field, so a window behind BitBot's bar is
+   * judged by this, and one that has not been in front is unknown: not allowed.
+   * Kept while the user has paused, because they resume from that bar.
    */
-  private readonly withPassword = new Set<string>();
+  private readonly known = new Map<string, "clean" | "password">();
+  private answeredAt = 0;
 
   constructor(private readonly options: PrivacyGuardOptions) {}
 
@@ -48,6 +53,7 @@ export class PrivacyGuard {
     return this.run === null ? "checking" : this.blocked;
   }
 
+  /** Begin, or begin again after a pause: either way a fresh check must come first. */
   start(target: SharedWindow | null = null): void {
     this.run = {};
     // The same target object is the same consent, so pausing does not reopen a closed window.
@@ -59,6 +65,7 @@ export class PrivacyGuard {
   stop(): void {
     this.run = null;
     this.blocked = "checking";
+    this.known.clear();
   }
 
   /** Look again. Returns what was in front if sharing is allowed, otherwise null. */
@@ -84,12 +91,15 @@ export class PrivacyGuard {
 
   private evaluate(seen: ForegroundObservation | null): PrivacyReason | null {
     if (!seen) return "check_failed";
-    if (!seen.own) {
-      if (seen.password) this.withPassword.add(seen.windowId);
-      else this.withPassword.delete(seen.windowId);
+    const now = (this.options.now ?? (() => performance.now()))();
+    if (now - this.answeredAt > MAX_GAP_MS) {
+      // A password field may have been focused while nobody was looking.
+      for (const [id, state] of this.known) if (state === "clean") this.known.delete(id);
     }
+    this.answeredAt = now;
+    if (!seen.own) this.known.set(key(seen.windowId, seen), seen.password ? "password" : "clean");
     const { target } = this;
-    const windows: WindowDetails[] = [seen];
+    const windows: (WindowDetails & { windowId: string })[] = [seen, ...(seen.above ?? [])];
     if (target) {
       const { shared } = seen;
       // Windows can give a closed window's handle to a new one, so closed is final.
@@ -98,13 +108,21 @@ export class PrivacyGuard {
         return "window_closed";
       }
       if (shared.minimized) return "window_minimized";
-      if (this.withPassword.has(target.windowId)) return "password";
-      windows.push(shared);
+      windows.push({ ...shared, windowId: target.windowId });
     }
-    if (this.withPassword.has(seen.windowId)) return "password";
+    const state = (window: WindowDetails & { windowId: string }) =>
+      this.known.get(key(window.windowId, window));
+    if (windows.some((window) => state(window) === "password")) return "password";
     if (windows.some(isBuiltInSensitive)) return "sensitive_window";
     const list = this.options.blockList();
     if (!list) return "list_unreadable";
-    return windows.some((window) => matchesBlockList(window, list)) ? "blocked_window" : null;
+    if (windows.some((window) => matchesBlockList(window, list))) return "blocked_window";
+    // The window whose pixels leave: the shared one, or the one the user looks at.
+    return state(target ? windows[windows.length - 1]! : windows[0]!) === "clean"
+      ? null
+      : "window_unseen";
   }
 }
+
+/** Windows reuses handles, so a window is its handle and its process. */
+const key = (windowId: string, { processId }: WindowDetails) => `${windowId}:${processId}`;

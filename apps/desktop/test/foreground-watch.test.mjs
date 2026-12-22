@@ -111,11 +111,13 @@ test("asks about one shared window by its handle and checks that part too", asyn
 });
 
 test("a host that prints something else is stopped, and the next request starts a new one", async () => {
-  const { foreground, children } = setup();
+  const clock = { ms: 0 };
+  const { foreground, children } = setup({ now: () => clock.ms });
   const answer = foreground.observe();
   children[0].stdout.emit("data", "not json\n");
   assert.equal(await answer, null);
   assert.equal(children[0].killed, 1);
+  clock.ms = 1000;
   const again = foreground.observe();
   assert.equal(children.length, 2);
   // Late output from the stopped host is ignored.
@@ -142,11 +144,80 @@ test("a slow answer times out as null; the first one gets longer because the hos
   assert.equal(children[0].killed, 1);
 });
 
-test("a host that exits, cannot start or is closed answers null", async () => {
+test("a host that keeps failing is restarted less and less often, and answers null meanwhile", async () => {
+  const clock = { ms: 0 };
+  const { foreground, children } = setup({ now: () => clock.ms });
+  for (const wait of [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000]) {
+    const before = children.length;
+    const answer = foreground.observe();
+    assert.equal(children.length, before + 1);
+    children.at(-1).emit("exit");
+    assert.equal(await answer, null);
+    clock.ms += wait - 1;
+    assert.equal(await foreground.observe(), null);
+    assert.equal(children.length, before + 1, `no new host for ${wait} ms`);
+    clock.ms += 1;
+  }
+  const working = foreground.observe();
+  const seq = Number(children.at(-1).requests[0].split(" ")[1]);
+  children.at(-1).reply({ seq, ok: true, ...good });
+  assert.deepEqual(await working, good);
+  children.at(-1).emit("exit");
+  clock.ms += 1000;
+  void foreground.observe();
+  assert.equal(children.length, 10, "an answer resets the wait");
+  foreground.close();
+});
+
+test("a slow computer gets longer to start the host each time, not the same limit for ever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const clock = { ms: 0 };
+  const { foreground, children } = setup({ now: () => clock.ms });
+  let settled = 0;
+  for (const limit of [60_000, 120_000, 240_000, 240_000]) {
+    const count = settled;
+    void foreground.observe().then(() => settled++);
+    t.mock.timers.tick(limit - 1);
+    await flush();
+    assert.equal(settled, count, `${limit} ms`);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(settled, count + 1);
+    clock.ms += 60_000;
+  }
+  assert.equal(children.length, 4);
+  foreground.close();
+});
+
+test("windows on top of the one behind the bar are reported, and checked field by field", async () => {
   const { foreground, children } = setup();
+  const top = { windowId: "9", processId: 5, processName: "keepass.exe", title: "x.kdbx" };
+  const ask = async (extra) => {
+    const answer = foreground.observe();
+    children[0].reply({ seq: children[0].requests.length, ok: true, ...good, own: true, ...extra });
+    return answer;
+  };
+  assert.deepEqual((await ask({ above: [top] })).above, [top]);
+  assert.deepEqual((await ask({ above: [] })).above, []);
+  for (const above of [
+    undefined,
+    null,
+    top,
+    [null],
+    [{ ...top, windowId: "0" }],
+    [{ ...top, title: 1 }],
+  ])
+    assert.equal(await ask({ above }), null);
+  foreground.close();
+});
+
+test("a host that exits, cannot start or is closed answers null", async () => {
+  const clock = { ms: 0 };
+  const { foreground, children } = setup({ now: () => clock.ms });
   const exited = foreground.observe();
   children[0].emit("exit");
   assert.equal(await exited, null);
+  clock.ms = 1000;
   const closed = foreground.observe();
   foreground.close();
   assert.equal(await closed, null);
