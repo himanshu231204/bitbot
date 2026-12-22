@@ -68,7 +68,7 @@ Only items labelled `status: waiting on author` can go stale: marked after 3 wee
 
 ## Releases
 
-Follow "Versioning and releases" in CONTRIBUTING.md: move the Unreleased entries under a new version, bump the four manifests, merge, then publish a GitHub release with tag `vX.Y.Z` on `main`.
+Follow "Versioning and releases" in CONTRIBUTING.md: move the Unreleased entries under a new version, bump the four manifests, merge, then publish a GitHub release with tag `vX.Y.Z` on `main`. The workflow then uploads `BitBot-Setup.exe` and `SHA256SUMS.txt`. The installer is unsigned until the steps in [docs/signing.md](docs/signing.md) are done, so say so in the notes.
 
 ## Security reports
 

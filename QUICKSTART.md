@@ -88,14 +88,11 @@ You should see six JSON lines: `ready`, two `transcript` lines, a `diagram_propo
 
 ## 5. Try Gemini Live (optional, experimental)
 
-The desktop app uses the fake session unless you opt in. You need your own Gemini API key; never commit it.
+The desktop app uses the demo (fake) session unless you choose another. Start it with `npm start -w @bitbot/desktop`, then choose **Use Gemini Live** in the welcome, or **Gemini Live** under **Session** in the expanded bar. You need your own Gemini API key; never commit it. Setting `BITBOT_SESSION=gemini_live` still works and overrides the bar.
 
-```powershell
-$env:BITBOT_SESSION = "gemini_live"
-npm start -w @bitbot/desktop
-```
+**Dry run** is on at first: BitBot points at what it would click and changes nothing. Turn it off in the expanded bar when you want it to act.
 
-On first start the bar asks for your Gemini API key. BitBot encrypts it with Windows secure storage (DPAPI, tied to your Windows account), keeps it only in Electron main, and hands it only to the Gemini Live worker through its environment. BitBot refuses to save or read the key if OS-backed encryption is unavailable (including Linux's insecure fallback). The default fake worker receives neither API-key environment variable. Use **Replace API key** in the bar to change or remove it. For scripts and CI you can still set `GEMINI_API_KEY` in your shell; a saved key wins over it.
+The bar asks for your Gemini API key. BitBot encrypts it with Windows secure storage (DPAPI, tied to your Windows account), keeps it only in Electron main, and hands it only to the Gemini Live worker through its environment. BitBot refuses to save or read the key if OS-backed encryption is unavailable (including Linux's insecure fallback). The default fake worker receives neither API-key environment variable. Use **Replace API key** in the bar to change or remove it. For scripts and CI you can still set `GEMINI_API_KEY` in your shell; a saved key wins over it.
 
 This path has not yet been verified end to end on Windows hardware (#18), so expect rough edges.
 

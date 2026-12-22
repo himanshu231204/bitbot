@@ -153,7 +153,7 @@ set BITBOT_SESSION=gemini_live
 npm start -w @bitbot/desktop
 ```
 
-Without `BITBOT_SESSION=gemini_live`, the app uses the fake session even if a key is set. The app starts the Python worker itself, so activate the virtual environment in this window first. If the worker should use a different Python, set `BITBOT_PYTHON` to its full path, for example `$env:BITBOT_PYTHON = "$PWD\.venv\Scripts\python.exe"`.
+`BITBOT_SESSION` overrides the session chosen in the bar. Without it, choose **Gemini Live** in the welcome or under **Session**. The app starts the Python worker itself, so activate the virtual environment in this window first. If the worker should use a different Python, set `BITBOT_PYTHON` to its full path, for example `$env:BITBOT_PYTHON = "$PWD\.venv\Scripts\python.exe"`.
 
 Other settings main reads: `BITBOT_WORKER_DIR` (folder that holds `bitbot_worker`, default `workers/agent`), `BITBOT_FAKE_SCRIPT` (script for the fake session), `BITBOT_DESKTOP_DRAW` (`0` uses the bar canvas instead of desktop overlays), and opt-in preview flags `BITBOT_DESKTOP_ACTIONS=1`, `BITBOT_GENERAL_DESKTOP=1` and `BITBOT_BROWSER_TOOLS=1`. See [DEVELOPMENT.md](../DEVELOPMENT.md#api-keys-and-environment-variables).
 
@@ -201,7 +201,7 @@ Run worker commands from `workers/agent`, not the repository root.
 
 ### The app opens but there is no Gemini
 
-1. Is `BITBOT_SESSION` set to `gemini_live` in **this** window?
+1. Is **Gemini Live** chosen under **Session** in the bar, or `BITBOT_SESSION` set to `gemini_live` in **this** window?
 2. Did the bar ask for a key, and did you save one? Use **Replace API key** to enter it again if Google rejected it. If you use an environment variable instead, use the safe conditional check in section 6 without printing the key. A key set in another window is not visible here.
 3. Is the virtual environment active, with `requirements-live.txt` installed? Without it the worker reports "needs requirements-live.txt installed".
 4. Did the key come from a UTF-16 `.env` file? See [Using a `.env` file](#using-a-env-file).

@@ -6,18 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+A developer preview, and the first release with a Windows installer. The installer is unsigned. No full Gemini Live session, real desktop action on a Windows PC, or real Gmail or Buffer account has been recorded yet, so dry run is on by default.
+
+### Added
+
+- First run: BitBot asks how you want to start (demo, Gemini Live or offline) and says what each one sends.
+- Dry run, on by default: BitBot shows what it would click, type, open or send, and does none of it. A badge shows that it is on, and you can turn it off in the bar.
+- Choose Demo, Gemini Live or Offline (Ollama) in the bar. Installed apps no longer need an environment variable for Gemini.
+- Every action is checked right before it runs: the task, Stop, your permission, the age of the screen read and the window's place. Names that mean sending, publishing, deleting, buying, overwriting or running something are recognised in English, Hindi and Hinglish (#29, #33, #36).
+- Review before risky actions: the bar shows exactly what would happen, with a countdown. No answer means no (#39).
+- Takeover: on Windows, moving the mouse or typing during an action pauses BitBot until you give control back (#38). `takeover`, `resume` and `review_required` messages, and the `declined` and `paused` outcomes (#35).
+- A log on your computer of what BitBot did or refused, without typed text or full web addresses. View or clear it in the bar (#99).
+- Choose how fast BitBot's pointer moves (#37).
+- Screen sharing pauses by itself while a password field, a banking, UPI or password-manager window, or a window on your own list is in front (#44).
+- Share one chosen window instead of the whole desktop. BitBot never falls back to the desktop if that window closes (#43).
+- Interrupt BitBot by talking over it, and stop it with spoken stop words in English, Hindi and Hinglish (#97).
+- Optional: open an app straight from your words, without waiting for the model (`BITBOT_FAST_PATH=1`), and optional local speech recognition (`BITBOT_ASR_MODEL`) (#96).
+- Connect Gmail or Buffer from the bar. Both are off by default and work only in a Gemini Live session. Every draft, message and post waits for your approval (#49, #50).
+- Let BitBot read the Git status of a folder you pick. It never changes the repository (#41).
+- `scripts/benchmark.mjs` and [docs/benchmarks.md](docs/benchmarks.md) to compare sessions on the same requests (#52).
+- Releases can sign the app and installer when a signing account is set up ([docs/signing.md](docs/signing.md)); until then they stay unsigned (#54). The installer is uploaded with `SHA256SUMS.txt`.
+- [Brand guide](docs/brand.md) and a static site page in [`site/`](site/README.md).
 - Build an unsigned Windows x64 installer with the Python worker, Gemini Live dependencies and offline demo bundled (#53).
-
 - Add an opt-in Windows visual desktop controller using RobotJS pointer positioning and guarded native Windows input/window/range APIs, with frame-bound targets and per-action approval.
-- Prevent delayed voice interruptions from cancelling a newer request or restarting work after Stop (#148).
-
 - Add state-aware Windows accessibility controls for checkbox, selection and expand/collapse operations, with fresh target checks and independent verification.
 - Opt-in direct Playwright SDK browser tools for navigation, page reading, confirmed clicks and text fill, scrolling, and tabs in an isolated browser context (#40 preview).
-
 - Add an opt-in Windows native input pilot for focused Notepad text insertion, navigation keys and page scrolling with fresh focus checks and Stop cancellation.
+- Documented the repository layout and where new code goes ([docs/repository-layout.md](docs/repository-layout.md)).
+- Stop BitBot from any app while a task runs or its answer is still being spoken (#98). `Ctrl+Alt+Shift+X` is a global shortcut, and on Windows two Escape presses within a second, in any app, also stop. Both use the bar's Stop path, so speech, drawings and pending screen actions stop the same way. The shortcut and the Escape watch exist only while a task runs and until its queued speech has played. The Escape watch (`escape-watch.ps1`) is a low-level keyboard hook that reports only physical Escape presses, ignores injected input and passes every key on unchanged. Windows hardware verification is pending.
+- Compact floating BitBot voice bar (#81 UI slice): original bundled mascot, separate mic/screen indicators, Start/End, Mute, Pause and Stop remain visible; expand for typing, transcript, memory, key setup and canvas. Fixed bounded view sizing and Ctrl+Shift+Space reveal/focus (idle-only shortcut hiding). Live pointer and Windows hardware acceptance remain pending.
+- Gemini Live can propose verified clicks on Windows controls from a `read_screen` snapshot with `BITBOT_DESKTOP_ACTIONS=1`, active screen sharing and explicit click consent for the session.
+- Gemini Live can show a click-through guide pointer at a resolved Windows control. It follows its control when the window moves or resizes and stays up after BitBot finishes the turn. It clears when the control or window is gone, another window comes to the front, the display changes, sharing is paused, you press Stop or start a new request, or after 10 seconds. Windows hardware verification is pending.
 
 ### Changed
 
+- The question before a session names what you share (whole desktop or one window) and who receives it (#43).
+- Buttons that send, delete, buy and so on now need a review. Before, allowing clicks was enough.
+- The README is shorter and states what has and has not been checked.
+- The packaged smoke test checks the native modules and the PowerShell helpers, and an installed app's start error no longer mentions Python.
 - Updated documentation (`README.md`, `DEVELOPMENT.md`, `QUICKSTART.md`, `ROADMAP.md`, `docs/`, and workspace READMEs) to match how BitBot currently works on `main`, and replaced the README's static architecture image with a current Mermaid diagram.
 - Updated the guide pointer cursor to a tag-free dark classic arrow (near-black `#0b0d12` with a crisp white outer rim and subtle drop shadow), removing the "BitBot" pill tag while keeping the mint target ring, label, curved travel and arrival pulse.
 - Moved the Gemini Live worker modules into `bitbot_worker/providers/gemini/` without changing behaviour: `gemini_live.py` is now `providers/gemini/live.py`, and `gemini_media.py`, `gemini_desktop_tools.py`, `gemini_events.py`, `gemini_prompt.py` and `gemini_tools.py` dropped their prefix the same way. The worker wheel now lists the new packages, and a test checks that every package is listed.
@@ -26,16 +54,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Split the worker's two largest modules without changing behaviour: tool argument checks moved from `worker.py` to `tool_args.py` and task recap notes to `task_notes.py`; the Gemini Live instructions moved from `gemini_live.py` to `gemini_prompt.py` and its tool argument models to `gemini_tools.py`.
 - Grouped Electron main modules by responsibility so contributors can find actions, capture, memory, overlay and worker-session code in dedicated folders.
 
-### Added
-
-- Documented the repository layout and where new code goes ([docs/repository-layout.md](docs/repository-layout.md)).
-- Stop BitBot from any app while a task runs or its answer is still being spoken (#98). `Ctrl+Alt+Shift+X` is a global shortcut, and on Windows two Escape presses within a second, in any app, also stop. Both use the bar's Stop path, so speech, drawings and pending screen actions stop the same way. The shortcut and the Escape watch exist only while a task runs and until its queued speech has played. The Escape watch (`escape-watch.ps1`) is a low-level keyboard hook that reports only physical Escape presses, ignores injected input and passes every key on unchanged. Windows hardware verification is pending.
-- Compact floating BitBot voice bar (#81 UI slice): original bundled mascot, separate mic/screen indicators, Start/End, Mute, Pause and Stop remain visible; expand for typing, transcript, memory, key setup and canvas. Fixed bounded view sizing and Ctrl+Shift+Space reveal/focus (idle-only shortcut hiding). Live pointer and Windows hardware acceptance remain pending.
-- Gemini Live can propose verified clicks on Windows controls from a `read_screen` snapshot with `BITBOT_DESKTOP_ACTIONS=1`, active screen sharing and explicit click consent for the session.
-- Gemini Live can show a click-through guide pointer at a resolved Windows control. It follows its control when the window moves or resizes and stays up after BitBot finishes the turn. It clears when the control or window is gone, another window comes to the front, the display changes, sharing is paused, you press Stop or start a new request, or after 10 seconds. Windows hardware verification is pending.
-
 ### Fixed
 
+- The offline session ignores proxy settings and redirects and refuses Ollama's cloud models, so requests stay on this computer.
+- The timing summary no longer mixes runs, and shows first audio and first tool call for the demo and Ollama (#22).
+- Gemini memory search uses the key saved in the app.
+- Prevent delayed voice interruptions from cancelling a newer request or restarting work after Stop (#148).
 - A Gemini API key typed while the previous one was still being saved is no longer cleared when that save finishes.
 
 ## [0.4.0] - 2026-12-20
@@ -143,7 +167,8 @@ First foundation release. BitBot does not run as an assistant yet: the Electron 
 - `QUICKSTART.md` and `DEVELOPMENT.md` for contributors, a `.env.example` for the Gemini API key, a quickstart demo input for the fake worker session, and a test that keeps that input valid (#23).
 - Release workflow: publishing a GitHub release attaches the worker wheel and source archive and the contracts package to the release, and publishes `@himanshu231204/bitbot-contracts` to GitHub Packages.
 
-[Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/himanshu231204/bitbot/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/himanshu231204/bitbot/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/himanshu231204/bitbot/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/himanshu231204/bitbot/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/himanshu231204/bitbot/compare/v0.1.0...v0.2.0

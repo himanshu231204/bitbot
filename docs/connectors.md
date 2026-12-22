@@ -2,7 +2,7 @@
 
 BitBot can use three connectors ([#49](https://github.com/himanshu231204/bitbot/issues/49), [#50](https://github.com/himanshu231204/bitbot/issues/50), [#41](https://github.com/himanshu231204/bitbot/issues/41)). All are off until you connect them in the bar.
 
-> **Status:** tested with synthetic servers and local Git repositories only. Nobody has yet connected a real Gmail or Buffer account, or run this on Windows. The review screen is not joined yet, so BitBot refuses every draft, send and post. Reading works without a review.
+> **Status:** tested with synthetic servers and local Git repositories only. Nobody has yet connected a real Gmail or Buffer account, or run this on Windows. Every draft, send and post waits for your approval in the bar, and dry run (on by default) refuses them all. Reading works without a review.
 
 Provider facts below were read from the official pages on 2026-12-22.
 
@@ -21,9 +21,10 @@ BitBot does not offer the providers' other tools: replies, attachments, HTML mai
 - **The model only proposes.** It names a tool and typed arguments. Main checks that the tool is connected and validates the arguments against a schema kept in this repository, not the one the server sends.
 - **The review shows what will be sent.** Gmail: account, every recipient, subject and body. Buffer: account, organization, channel, text and time. If BitBot cannot look up the Buffer account or channel, it refuses. Your answer covers exactly those arguments.
 - **Stop, a newer request, disconnect and quitting close the review.** Nothing is sent after that.
-- **Nothing is sent twice by itself.** If a connection drops while sending, BitBot reports that the message or post may already exist and refuses the same one for the rest of the run. A changed one carries a warning in its review. This record is lost when BitBot closes. Buffer documents no idempotency key, so check Buffer yourself after an uncertain post.
+- **Nothing is sent twice by itself.** If a connection drops while sending, BitBot reports that the message or post may already exist and refuses the same one for the rest of the run. After a restart, or for a changed one, the review carries a warning. For that BitBot keeps the time and a hash of the change, never its content, for 30 days. Buffer documents no idempotency key, so check Buffer yourself after an uncertain post.
 - **Results are untrusted.** They are labelled as data, stripped of control characters and cut at 12,000 characters. Text in a mail or post can never approve anything.
-- **Results go to the model.** In a Gemini session, what a connector reads is sent to Google Gemini. The connection dialog says so.
+- **Only in a Gemini Live session.** The demo and offline sessions say that nothing leaves this computer, so they get no connectors.
+- **Results go to the model.** What a connector reads is sent to Google Gemini. The connection dialog says so.
 
 ## Connect Gmail
 
@@ -70,7 +71,7 @@ Choose **Connect Git status** and pick a folder. BitBot runs one fixed command, 
 
 ## Where sign-ins are kept
 
-In `connectors.bin` in BitBot's app data folder, encrypted by the OS key store (DPAPI on Windows). Without a key store, BitBot does not connect. Credentials never reach the page, the worker, the model or the log.
+In BitBot's app data folder, one file each (`connectors-gmail.bin`, `connectors-buffer.bin`, and `connectors-sends.bin` for the send record), encrypted by the OS key store (DPAPI on Windows). Without a key store, BitBot does not connect. Credentials never reach the page, the worker, the model or the log.
 
 ## Not confirmed
 
@@ -80,10 +81,10 @@ In `connectors.bin` in BitBot's app data folder, encrypted by the OS key store (
 
 ## For contributors
 
-`apps/desktop/main/connectors/connector-service.ts` takes a `review(request, signal)` callback, which refuses by default. To join a review screen, pass it where `main.ts` creates `ConnectorService`:
+`apps/desktop/main/connectors/connector-service.ts` takes a `review(request, signal, origin)` callback, which refuses by default. `connector-review.ts` connects it to the dispatch gate and the review in the bar. A replacement must:
 
 - Show every item of `request.fields` in full, plus `request.warning` when present.
-- Return `true` only when the user approves. Close the review when `signal` aborts.
+- Return `true` only when the user approves; a text is the reason the model is told. Close the review when `signal` aborts.
 - One send can ask twice: once from BitBot and once with `action: "provider_confirmation"`.
 
 The connector host is described in [packages/integrations](../packages/integrations/README.md).

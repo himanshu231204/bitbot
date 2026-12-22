@@ -111,13 +111,25 @@ stateDiagram-v2
 - `AUDIO_OUT` records on the media channel are tagged with a task ID and dropped the same way, with one difference: speech from the task that just completed still plays until Stop, a newer request or the end of the session, because its last chunks can arrive on the media socket after `complete` arrives on stdout. Speech from a stopped or replaced task never plays. `WorkerBridge.canPlay(taskId)` answers this for the media client.
 - Stop, a newer request, an active task's `interrupted` message, session failure, shutdown and media channel close all make `WorkerBridge` or main emit a playback `flush`. Main forwards checked chunks and flushes in order to the renderer, where the AudioWorklet's jitter buffer drops queued audio and waits for a fresh 100 ms prefill before playing again.
 
+## Dispatch gate, review and takeover
+
+Every action goes through one `DispatchGate` (`main/actions/dispatch-gate.ts`) in the same turn of the event loop as its dispatch, and again after every wait. It answers `allow`, `review` or `refuse`.
+
+- It refuses a stopped or replaced task, a paused gate, a missing permission, an old screen read, a window that changed or moved, a changed account, and any bulk delete. In a **dry run** it refuses everything except drawing and pointing, last of all, so the other checks still apply.
+- `risk-rules.ts` names the risk from the control's name and its dialog, in English, Hindi and Hinglish. A risky action needs a **review** (`review.ts`): the bar shows the exact content with a countdown, and an answer counts only for that content. No answer is a no. The worker gets `review_required` so the model waits.
+- **Takeover** (`takeover.ts`, Windows): input that BitBot did not make pauses the gate during an action. The worker gets `takeover`, then `resume` when the user gives control back.
+- Connector writes use the same gate and review through `main/connectors/connector-review.ts`.
+- `ActionLog` keeps the outcome of each action on this computer, without typed text, page text or frames.
+
 ## Worker lifecycle
 
 `main/session/worker-bridge.ts` does all of this and has no Electron import, so `test/worker-bridge.test.mjs` drives it with a scripted fake worker (`test/fixtures/fake-worker.mjs`) and once with the Python worker's fake session. `main/session/worker-config.ts` builds the command from these settings:
 
 | Variable | Default |
 | --- | --- |
-| `BITBOT_SESSION` | `fake`; set `gemini_live` for a real session (needs the key, see the worker README) |
+| `BITBOT_SESSION` | Unset: the session chosen in the bar, `fake` at first. `fake`, `gemini_live` (needs the key) or `ollama` overrides and locks that choice |
+| `BITBOT_FAST_PATH` | Unset (off). `1` lets main open an app from a complete spoken command, after the actions consent |
+| `BITBOT_ASR_MODEL` | Unset (off). Folder of a faster-whisper model for local speech recognition in the worker |
 | `BITBOT_LIVE_MODEL` | Unset (worker uses its default `gemini-3.8-live`) |
 | `BITBOT_FAKE_SCRIPT` | `tests/fixtures/live/diagram-flow.json` |
 | `BITBOT_PYTHON` | `python` on Windows, `python3` elsewhere |
@@ -149,6 +161,8 @@ apps/desktop/
     capture/   desktop frame capture and mic state
     memory/    opt-in SQLite store (FTS5 + sqlite-vec) and embeddings
     overlay/   desktop drawing and guide pointer window controllers
+    connectors/ Gmail, Buffer and Git status, sign-in and their review
+    voice/     barge-in, stop words and the app-opening fast path
     session/   worker bridge, media client, OS key store and cost meter
   preload/     preload scripts (→ dist/preload, CommonJS, only require electron)
   renderer/    bar (src/bar/) and canvas (src/canvas/) UI: React + Vite + Tailwind + shadcn/ui (→ dist/renderer)

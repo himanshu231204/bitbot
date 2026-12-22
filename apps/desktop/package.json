@@ -1,6 +1,6 @@
 {
   "name": "@bitbot/desktop",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "productName": "BitBot",
   "description": "BitBot Electron desktop app (main, preload, renderer, overlay)",
@@ -18,8 +18,8 @@
     "e2e": "npm run build && node --test --test-concurrency=1 --test-timeout=120000 \"test/e2e/*.e2e.mjs\""
   },
   "dependencies": {
-    "@bitbot/contracts": "0.4.0",
-    "@bitbot/integrations": "0.4.0",
+    "@bitbot/contracts": "0.5.0",
+    "@bitbot/integrations": "0.5.0",
     "@xyflow/react": "13.1.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",

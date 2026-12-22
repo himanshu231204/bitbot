@@ -11,9 +11,11 @@ bitbot/
 │       ├── main/                      # Electron main: main.ts wires the services together
 │       │   ├── actions/               # UIA, clicks, input, desktop-control, browser-tools, apps, files, Stop keys, *.ps1
 │       │   ├── capture/               # Screen and microphone capture
+│       │   ├── connectors/            # Gmail, Buffer and Git status, sign-in and review
 │       │   ├── memory/                # Local SQLite store and embeddings
 │       │   ├── overlay/               # Desktop drawing and pointer windows
 │       │   └── session/               # Worker bridge, media client, API key store, cost meter
+│       │   ├── voice/                 # Barge-in, stop words and the app-opening fast path
 │       ├── preload/                   # contextBridge APIs for the bar and overlay windows
 │       ├── renderer/src/              # Bar UI (React, Vite, Tailwind)
 │       │   ├── bar/                   # Compact/expanded bar UI, transcript, key & memory controls, shortcuts
@@ -52,6 +54,7 @@ bitbot/
 │   ├── windows-setup.md
 │   └── superpowers/                   # Specs and plans written with the Superpowers skills
 ├── superpowers/                       # Earlier specs and plans (mic capture, speech playback)
+├── site/                              # Static site page
 ├── assets/                            # Branding, icons and the scripts that generate them
 ├── scripts/                           # Open Code Review and timing helpers
 ├── .github/                           # CI workflows, templates, labels
@@ -59,11 +62,11 @@ bitbot/
 └── .claude/                           # Claude Code links to the shared skills
 ```
 
-Each workspace has a README that goes into more detail. [Electron main](../apps/desktop/main/README.md) lists every file in its five folders.
+Each workspace has a README that goes into more detail. [Electron main](../apps/desktop/main/README.md) lists the files in its folders.
 
 ## Where new code goes
 
-- **Electron main:** put new code in the folder that matches its job: `actions/`, `capture/`, `memory/`, `overlay/` or `session/`. Keep `main.ts` for wiring, and add a folder only for a new kind of job. `session/worker-bridge.ts` has no Electron import, so its tests can drive it with the fake worker. Keep it that way.
+- **Electron main:** put new code in the folder that matches its job: `actions/`, `capture/`, `connectors/`, `memory/`, `overlay/`, `session/` or `voice/`. Keep `main.ts` for wiring, and add a folder only for a new kind of job. `session/worker-bridge.ts` has no Electron import, so its tests can drive it with the fake worker. Keep it that way.
 - **PowerShell scripts:** keep them in `main/actions/`. The build copies `main/actions/*.ps1` and the packaged app unpacks only that path, so a script anywhere else is missing from the installer.
 - **IPC:** a new call goes in `shared/ipc.ts`, `preload/preload.ts` and an `ipcMain.handle` in main that checks every argument.
 - **Renderer:** put a new bar control or form in `renderer/src/bar/`, and a new feature in its own folder under `renderer/src/`, as `canvas/`, `mic/` and `speech/` are.
