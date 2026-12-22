@@ -118,7 +118,7 @@ export function desktopClickPrompt(): ConfirmPrompt {
 export function memoryEnablePrompt(embeddings: boolean): ConfirmPrompt {
   const search = embeddings
     ? "To search them by meaning, BitBot sends each saved note's text to Google's Gemini embedding service. "
-    : "Search stays on this computer. ";
+    : "Search stays on this computer until you start a Gemini session, which tells you before anything is shared. ";
   return {
     message: "Remember your conversations on this computer?",
     detail:

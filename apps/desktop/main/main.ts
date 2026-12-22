@@ -1356,7 +1356,9 @@ function registerIpc(
     required: sessions.selected.kind === "gemini_live",
     configured: fromBar(event) && hasApiKey(),
   }));
-  ipcMain.handle(CHANNELS.sessionChoice, (): SessionChoiceStatus => sessions.status());
+  ipcMain.handle(CHANNELS.sessionChoice, (event): SessionChoiceStatus =>
+    fromBar(event) ? sessions.status() : { selected: "fake", ollamaModel: "", locked: true },
+  );
   ipcMain.handle(
     CHANNELS.setSessionChoice,
     (event, kind: unknown, model: unknown): SetSessionResult => {
