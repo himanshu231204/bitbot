@@ -7,10 +7,16 @@
  *
  * While BitBot is speaking, its own voice can leak back into the microphone.
  * The browser's echo cancellation removes most of it; here the bar is raised as
- * well: speech must be louder, well above the leak heard since playback began,
- * and sustained. The limit of this: quiet speech over a loud speaker, or in the
- * first moments of a reply, may not interrupt, and another loud voice or music
- * in the room can. It tells sound from silence, not the user from other people.
+ * well: speech must be louder, well above the leak heard in this reply, and
+ * sustained. A leak starts soon after playback does, so the first sound in the
+ * mic within LEAK_WINDOW_MS is taken as the leak and its level is learnt; if
+ * the mic stays quiet that long, later sound is the user.
+ *
+ * The limits of this: the user cannot interrupt here while a leak is being
+ * learnt, nor with speech that begins in the first second of a reply with no
+ * leak; quiet speech over a loud speaker may not interrupt; and a leak that
+ * first appears later than that, or another loud voice or music in the room,
+ * can. It tells sound from silence, not the user from other people.
  */
 
 import { MIC_SAMPLE_RATE } from "../../shared/pcm";
@@ -42,13 +48,24 @@ const MAX_CROSSINGS = 0.35;
 const START = { need: 4, of: 5 };
 const BARGE_IN = { need: 12, of: 15 };
 const HANGOVER_MS = 500;
-/** The leak is learnt from its loudest frame this long after playback starts. */
+/** Sound that first appears within this long of the start of playback is its leak. */
+const LEAK_WINDOW_MS = 1000;
+/** The leak's level is its loudest frame in this many from its first. */
 const ECHO_LEARN_FRAMES = 15;
+/** It is followed upwards quickly for this long, since a reply can start softly. */
+const ECHO_SETTLE_FRAMES = 100;
+const ECHO_RISE_SETTLING = 0.05;
+const ECHO_RISE = 0.005;
+const ECHO_FALL = 0.002;
+/** A sudden jump beyond this is someone else, not the same leak growing. */
+const ECHO_JUMP = 4;
 
 export class VoiceActivity {
   private floor = MIN_LEVEL / OVER_FLOOR;
   private echo = 0;
   private playingFrames = 0;
+  /** Frames since the leak was first heard in this reply; 0 while there is none. */
+  private echoFrames = 0;
   private interrupted = false;
   private isSpeaking = false;
   private lastVoicedMs = 0;
@@ -64,6 +81,7 @@ export class VoiceActivity {
     this.floor = MIN_LEVEL / OVER_FLOOR;
     this.echo = 0;
     this.playingFrames = 0;
+    this.echoFrames = 0;
     this.interrupted = false;
     this.isSpeaking = false;
     this.recent = [];
@@ -80,6 +98,8 @@ export class VoiceActivity {
       // Frames from before playback started or stopped do not count towards the other bar.
       this.recent = [];
       this.playingFrames = 0;
+      this.echoFrames = 0;
+      this.echo = 0;
       this.interrupted = false;
     }
     for (let i = 0; i < frames; i++) {
@@ -100,7 +120,7 @@ export class VoiceActivity {
     const start = playing
       ? Math.max(MIN_LEVEL_PLAYING, this.floor * OVER_FLOOR, this.echo * OVER_ECHO)
       : Math.max(MIN_LEVEL, this.floor * OVER_FLOOR);
-    const learning = playing && this.playingFrames < ECHO_LEARN_FRAMES;
+    const learning = playing && this.hearsLeak(level) && this.echoFrames <= ECHO_LEARN_FRAMES;
     const loud =
       !learning && level >= start && crossings >= MIN_CROSSINGS && crossings <= MAX_CROSSINGS;
     this.recent.push(loud);
@@ -125,10 +145,30 @@ export class VoiceActivity {
     this.adapt(level, playing);
   }
 
+  /** Counts this frame towards the leak, if there is one. */
+  private hearsLeak(level: number): boolean {
+    if (this.echoFrames > 0) this.echoFrames++;
+    else if (
+      this.playingFrames * FRAME_MS < LEAK_WINDOW_MS &&
+      level >= Math.max(MIN_LEVEL, this.floor * OVER_FLOOR)
+    )
+      this.echoFrames = 1;
+    return this.echoFrames > 0;
+  }
+
+  private followEcho(level: number): void {
+    if (this.echoFrames === 0) return;
+    if (this.echoFrames <= ECHO_LEARN_FRAMES) this.echo = Math.max(this.echo, level);
+    else if (level <= this.echo) this.echo += (level - this.echo) * ECHO_FALL;
+    else {
+      const settling = this.echoFrames <= ECHO_SETTLE_FRAMES && level < this.echo * ECHO_JUMP;
+      this.echo += (level - this.echo) * (settling ? ECHO_RISE_SETTLING : ECHO_RISE);
+    }
+  }
+
   private adapt(level: number, playing: boolean): void {
     if (playing) {
-      if (this.playingFrames < ECHO_LEARN_FRAMES) this.echo = Math.max(this.echo, level);
-      else this.echo += (level - this.echo) * (level > this.echo ? 0.005 : 0.002);
+      this.followEcho(level);
       this.playingFrames++;
     }
     // Follow quiet at once and noise slowly; speech and echo barely move the floor.

@@ -106,3 +106,48 @@ test("reset forgets speech in progress; a chunk that is not whole samples is ign
   assert.equal(vad.speaking, false);
   assert.deepEqual(vad.feed(Buffer.alloc(3), 10, false), []);
 });
+
+/** A steady tone at an RMS level, as a leak from the speaker that never varies. */
+const tone = (ms, rms) => {
+  const out = Buffer.alloc(32 * ms);
+  for (let i = 0; i < out.length / 2; i++)
+    out.writeInt16LE(
+      Math.round(rms * Math.SQRT2 * Math.sin((2 * Math.PI * 200 * i) / 16000)),
+      i * 2,
+    );
+  return out;
+};
+const barges = (...parts) => run(parts).kinds.filter((k) => k === "barge_in").length;
+
+test("a leak that starts late is learnt when it starts, not from the silence before it", () => {
+  for (const lead of [100, 200, 300, 400, 700])
+    for (const level of [600, 800, 1200, 2000, 5000]) {
+      const name = `${lead} ms, level ${level}`;
+      assert.equal(barges([silence(lead), true], [tone(4000, level), true]), 0, name);
+      assert.equal(barges([silence(lead), true], [voice(4000, level * 2), true]), 0, name);
+    }
+});
+
+test("a leak that starts softly and grows does not interrupt", () => {
+  assert.equal(barges([tone(300, 500), true], [tone(3000, 1200), true]), 0);
+  assert.equal(barges([silence(200), true], [tone(200, 300), true], [tone(3000, 1000), true]), 0);
+  const ramp = [400, 600, 900, 1300, 1900, 2600].map((level) => [tone(200, level), true]);
+  assert.equal(barges([silence(300), true], ...ramp, [tone(3000, 2600), true]), 0);
+});
+
+test("the user still interrupts over a leak that started late, soon after it was learnt", () => {
+  for (const lead of [0, 300])
+    for (const level of [800, 1200]) {
+      const over = barges(
+        [silence(lead), true],
+        [tone(700, level), true],
+        [voice(800, 14000, { pitch: 190 }), true],
+      );
+      assert.equal(over, 1, `${lead} ms, level ${level}`);
+    }
+});
+
+test("with no leak, as with headphones, the user interrupts at a normal level", () => {
+  assert.equal(barges([silence(1000), true], [voice(600, 3000), true]), 1);
+  assert.equal(barges([silence(5000), true], [voice(600, 3000), true]), 1);
+});

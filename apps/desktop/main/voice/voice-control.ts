@@ -4,6 +4,10 @@
  * spoken stop word as Stop. Everything else the user says is passed on as it is
  * recognised and steers the conversation through the provider as before.
  *
+ * The mic also picks up BitBot's own voice, and a recogniser turns that into
+ * words. While a reply plays, and after it until the user is heard, words are
+ * not passed on unless the user broke in. Stop words always count.
+ *
  * No Electron here; main.ts connects it to the mic, playback and the bridge.
  */
 
@@ -49,7 +53,14 @@ export class VoiceControl {
   private playbackEndsAt: number | null = null;
   private lastSpeechEnd: number | null = null;
   /** Words heard but not yet known to be the whole utterance, per recogniser. */
-  private readonly pending = new Map<HeardSpeech["source"], { text: string; atMs: number }>();
+  private readonly pending = new Map<
+    HeardSpeech["source"],
+    { text: string; atMs: number; fromUser: boolean }
+  >();
+  /** The user has been heard since the last reply began, or no reply has played. */
+  private userHeard = true;
+  /** Recognisers whose current utterance began with words that may be BitBot's own. */
+  private readonly ownWords = new Set<HeardSpeech["source"]>();
   private timer: unknown = null;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
@@ -76,11 +87,15 @@ export class VoiceControl {
   /** A mic chunk main accepted, whether or not the worker could take it. */
   micChunk(pcm: Buffer): void {
     for (const event of this.vad.feed(pcm, this.now(), this.isPlaying())) {
-      if (event.kind === "barge_in") this.bargeIn(event.sinceMs);
-      else if (event.kind === "speech_end") {
+      if (event.kind === "speech_end") {
         this.lastSpeechEnd = event.atMs;
         this.schedule();
-      } else this.cancelTimer();
+        continue;
+      }
+      this.cancelTimer();
+      // Sound during a reply is the user only when it is a barge-in.
+      if (event.kind === "barge_in" || !this.isPlaying()) this.userHeard = true;
+      if (event.kind === "barge_in") this.bargeIn(event.sinceMs);
     }
   }
 
@@ -88,6 +103,7 @@ export class VoiceControl {
   playing(durationMs: number): void {
     if (!Number.isFinite(durationMs) || durationMs <= 0) return;
     const now = this.now();
+    if (!this.isPlaying()) this.userHeard = false;
     this.playbackEndsAt = Math.max(now, this.playbackEndsAt ?? now) + durationMs;
   }
 
@@ -105,14 +121,22 @@ export class VoiceControl {
   /** Words of the current task. A stop word stops it before this returns. */
   heard({ text, final, source }: Heard): void {
     if (text.trim() === "") {
-      if (final) this.pending.delete(source);
+      // The recogniser gave up on the utterance: what it said so far is void.
+      if (!final) return;
+      this.pending.delete(source);
+      this.ownWords.delete(source);
+      this.options.spoken?.({ text: "", source, complete: false, ended: true });
       return;
     }
     const stop = isStopPhrase(text);
-    if (final) this.pending.delete(source);
-    else this.pending.set(source, { text, atMs: this.now() });
+    if (!this.userHeard) this.ownWords.add(source);
+    const fromUser = !this.ownWords.has(source);
+    if (final) {
+      this.pending.delete(source);
+      this.ownWords.delete(source);
+    } else this.pending.set(source, { text, atMs: this.now(), fromUser });
     if (stop && final) return this.stop();
-    if (!stop) this.options.spoken?.({ text, source, complete: final, ended: final });
+    if (!stop && fromUser) this.options.spoken?.({ text, source, complete: final, ended: final });
     this.schedule();
   }
 
@@ -121,13 +145,19 @@ export class VoiceControl {
    * speech itself opens is the exception: words recognised here still belong to it.
    */
   taskChanged(change: TaskChange): void {
-    if (change === "voice") this.pending.delete("provider");
-    else this.pending.clear();
+    if (change === "voice") {
+      this.pending.delete("provider");
+      this.ownWords.delete("provider");
+    } else {
+      this.pending.clear();
+      this.ownWords.clear();
+    }
     if (this.pending.size === 0) this.cancelTimer();
     if (change === "ended") {
       this.vad.reset();
       this.lastSpeechEnd = null;
       this.playbackEndsAt = null;
+      this.userHeard = true;
     }
   }
 
@@ -151,6 +181,7 @@ export class VoiceControl {
 
   private forget(): void {
     this.pending.clear();
+    this.ownWords.clear();
     this.cancelTimer();
   }
 
@@ -177,7 +208,7 @@ export class VoiceControl {
     const heard = [...this.pending];
     this.pending.clear();
     if (heard.some(([, words]) => isStopPhrase(words.text))) return this.stop();
-    for (const [source, { text }] of heard)
-      this.options.spoken?.({ text, source, complete: true, ended: false });
+    for (const [source, { text, fromUser }] of heard)
+      if (fromUser) this.options.spoken?.({ text, source, complete: true, ended: false });
   }
 }

@@ -191,3 +191,76 @@ test("turning the mic off forgets speech in progress", () => {
   advance(1000);
   assert.deepEqual(log, ["stop"]);
 });
+
+test("words BitBot itself says through the speaker are not taken as the user's", () => {
+  const { control, spoken, say, hear, advance } = setup();
+  control.playing(3000);
+  hear(voice(1000, 1000));
+  say("Open Notepad", false, "local");
+  say("Open Notepad. Then type your name.", false, "local");
+  hear(voice(2000, 1000));
+  assert.deepEqual(spoken, []);
+  // The recogniser finishes after the reply has.
+  hear(silence(1000));
+  say("Open Notepad. Then type your name.", true, "local");
+  advance(5000);
+  assert.deepEqual(spoken, []);
+});
+
+test("words that first arrive just after a reply are its own until the user is heard", () => {
+  const { control, spoken, say, hear } = setup();
+  control.playing(1000);
+  hear(voice(1000, 1000));
+  hear(silence(1500));
+  say("open notepad", true, "local");
+  assert.deepEqual(spoken, []);
+  hear(voice(600, 6000));
+  hear(silence(700));
+  say("open brave", true, "local");
+  assert.deepEqual(spoken, [["open brave", true, true]]);
+});
+
+test("after a barge-in the user's words are passed on, but not a sentence BitBot began", () => {
+  const { control, log, spoken, say, hear } = setup();
+  control.playing(8000);
+  hear(voice(1500, 1000));
+  say("Open Notepad and", false, "local");
+  hear(voice(600, 14000, { pitch: 190 }));
+  assert.deepEqual(log, ["silence"]);
+  control.playbackFlushed();
+  say("Open Notepad and open brave", false, "local");
+  say("Open Notepad and open brave", true, "local");
+  assert.deepEqual(spoken, []);
+  say("open brave", true, "local");
+  assert.deepEqual(spoken, [["open brave", true, true]]);
+});
+
+test("words from before a reply began still count once the user pauses", () => {
+  const { control, spoken, say, hear } = setup();
+  hear(voice(600, 6000));
+  say("open notepad");
+  control.playing(2000);
+  hear(silence(1500));
+  assert.deepEqual(spoken, [
+    ["open notepad", false, false],
+    ["open notepad", true, false],
+  ]);
+});
+
+test("a spoken stop word works during a reply, with or without a barge-in", () => {
+  const { control, log, say } = setup();
+  control.playing(5000);
+  say("ruko", true, "local");
+  assert.deepEqual(log, ["stop"]);
+});
+
+test("an utterance the recogniser gave up on is forgotten", () => {
+  const { spoken, say, advance } = setup();
+  say("open notepad", false, "local");
+  say("", true, "local");
+  advance(5000);
+  assert.deepEqual(spoken, [
+    ["open notepad", false, false],
+    ["", false, true],
+  ]);
+});
