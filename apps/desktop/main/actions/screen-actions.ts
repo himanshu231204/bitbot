@@ -125,6 +125,8 @@ export interface ReadResult {
   ok: boolean;
   detail: string;
   snapshot_id?: string;
+  /** The window that was read. Stays in main. */
+  windowId?: string;
 }
 export interface ClickResult {
   ok: boolean;
@@ -381,6 +383,7 @@ export class ScreenActions {
     return {
       ok: true,
       snapshot_id: snapshot.id,
+      windowId: snapshot.windowId,
       detail: [detail, hint].filter(Boolean).join("\n") || "No controls were found.",
     };
   }

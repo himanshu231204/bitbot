@@ -34,6 +34,7 @@ import {
   EVENTS,
   type ApiKeyStatus,
   type AppInfo,
+  type BlockList,
   type BridgeState,
   type CostStatus,
   type MediaNotice,
@@ -48,7 +49,10 @@ import {
   type SessionKind,
   type SetSessionResult,
   type SetApiKeyResult,
+  type SetBlockListResult,
+  type ShareableWindow,
   type SpeechAudioEvent,
+  type WindowShareStatus,
 } from "../shared/ipc";
 import {
   barBounds,
@@ -61,7 +65,6 @@ import { CostMeter, parseSpendLimit } from "./session/cost-meter";
 import { KeyStore, redactSecrets, safeStorageCipher } from "./session/key-store";
 import {
   actionsPrompt,
-  consentPrompt,
   desktopClickPrompt,
   memoryEnablePrompt,
   memoryForgetPrompt,
@@ -72,7 +75,17 @@ import { AppLauncher, type InstalledApp, parseAppShortcuts } from "./actions/app
 import { FileEditor } from "./actions/file-editor";
 import { ScreenTools } from "./actions/screen-tools";
 import { BrowserTools, launchBrowser } from "./actions/browser-tools";
-import { captureDesktop, DesktopCapture, FRAME_SIZE } from "./capture/desktop-capture";
+import { BlockListStore } from "./capture/block-list-store";
+import { captureDesktop, FRAME_SIZE } from "./capture/desktop-capture";
+import { ForegroundWatch } from "./capture/foreground-watch";
+import { guardScreenHooks, ScreenShare, type ScreenShareStatus } from "./capture/screen-share";
+import { askToShare } from "./session/ask-to-share";
+import {
+  captureWindow,
+  identifyWindow,
+  WindowPicker,
+  type SharedWindow,
+} from "./capture/window-share";
 import { DesktopDrawing } from "./overlay/desktop-drawing";
 import { DesktopOverlay } from "./overlay/desktop-overlay";
 import type { FrameDisplay, OverlayDisplay } from "./overlay/drawing";
@@ -360,6 +373,10 @@ const INSTALLED_START_FAILURE =
  * (GEMINI_API_KEY / GOOGLE_API_KEY) still works when none is saved.
  */
 let keyStore: KeyStore | null = null;
+/** Windows the user never wants shared (#44). Until it is opened nothing is known, so nothing is shared. */
+let blockListStore: BlockListStore | null = null;
+/** The Windows host behind the privacy guard. It runs only while the screen is shared. */
+const foreground = new ForegroundWatch();
 const shellKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
 const hasApiKey = () => Boolean(keyStore?.has() || shellKey());
 const KEY_MISSING_TEXT =
@@ -401,7 +418,7 @@ function screenShareTarget(kind: SessionKind = sessions.live.kind): ScreenSharin
 
 let acquiringDesktop = false;
 
-async function captureWindowsDesktop() {
+async function captureWindowsScreen(window: SharedWindow | null) {
   // Electron shares identical in-flight getSources calls. A new session must
   // wait for the previous session's capture to finish before asking for pixels.
   if (acquiringDesktop) return null;
@@ -411,6 +428,15 @@ async function captureWindowsDesktop() {
   }
   acquiringDesktop = true;
   try {
+    if (window)
+      return await captureWindow(window.windowId, {
+        sources: () =>
+          desktopCapturer.getSources({
+            types: ["window"],
+            thumbnailSize: { width: FRAME_SIZE, height: FRAME_SIZE },
+          }),
+        encode: (thumbnail) => thumbnail.toJPEG(80),
+      });
     return await captureDesktop({
       displays: () =>
         screen.getAllDisplays().map((display) => ({
@@ -701,6 +727,7 @@ function createTimingLog(): TimingLog {
 
 interface BridgeHandle {
   bridge: WorkerBridge;
+  share: ScreenShare;
   setScreenPaused(paused: boolean): void;
   clearAudioQueue(): void;
   sendMediaState(): void;
@@ -715,7 +742,7 @@ function createBridge(
   shareTarget: () => ScreenSharing,
   sessionEnded: () => void,
   getScreenState: () => ScreenState,
-  setScreenState: (state: ScreenState) => void,
+  setScreenState: (status: ScreenShareStatus) => void,
   isScreenPaused: () => boolean,
   setScreenPausedFlag: (paused: boolean) => void,
   mic: MicSession,
@@ -790,7 +817,6 @@ function createBridge(
 
   // The media channel for the current session. Its port and token stay in main.
   let media: MediaClient | null = null;
-  let capture: DesktopCapture | null = null;
   let lastState: BridgeState = "idle";
   // Opening an app from the user's words is work too, before any task has it:
   // the bar offers Stop, and the Stop keys are armed.
@@ -805,35 +831,45 @@ function createBridge(
       timing: timingLog.enabled,
     });
   };
-  const startDesktopCapture = (client: MediaClient) => {
-    if (capture || !shareTarget() || !consent().screen || isScreenPaused()) return;
-    capture = new DesktopCapture({
-      capture: captureWindowsDesktop,
-      captureRecorded: (metadata) => {
-        getDesktopDrawing().recordFrame(metadata.frame_id, metadata.displays);
-        desktopControl?.recordFrame(metadata.frame_id, metadata.displays);
-        timingLog.record({
-          domain: "desktop",
-          tsMs: metadata.captured_at_ms,
-          stage: "frame_capture",
-          frameId: metadata.frame_id,
-          media: "frame",
-        });
-      },
-      send: (metadata, jpeg) =>
-        bridge.sendFrame(metadata, () => client.sendFrame(metadata.frame_id, jpeg)),
-      failed: () => bridge.captureFailed(),
-    });
-    setScreenState("active");
-    capture.start();
-  };
-  const stopDesktopCapture = (nextState: ScreenState) => {
-    if (capture) {
-      capture.stop();
-      capture = null;
-    }
-    media?.clearPendingFrame();
-    setScreenState(nextState);
+  // Every frame passes the privacy guard before and after it is taken (#44).
+  const share: ScreenShare = new ScreenShare({
+    capture: captureWindowsScreen,
+    observe: (windowId) => foreground.observe(windowId),
+    blockList: () => blockListStore?.entries() ?? null,
+    record: (metadata) => {
+      getDesktopDrawing().recordFrame(metadata.frame_id, metadata.displays);
+      desktopControl?.recordFrame(metadata.frame_id, metadata.displays);
+      timingLog.record({
+        domain: "desktop",
+        tsMs: metadata.captured_at_ms,
+        stage: "frame_capture",
+        frameId: metadata.frame_id,
+        media: "frame",
+      });
+    },
+    send: (metadata, jpeg) => {
+      const client = media;
+      if (!client) return false;
+      return bridge.sendFrame(metadata, () => client.sendFrame(metadata.frame_id, jpeg));
+    },
+    discardPending: () => {
+      media?.clearPendingFrame();
+    },
+    guarded: () => {
+      screenActions?.cancel();
+      desktopControl?.clear();
+    },
+    status: (status) => {
+      const changed = status.state !== getScreenState();
+      setScreenState(status);
+      // Before the next frame, so the worker accepts it; and at once on a pause.
+      if (changed) sendMediaState();
+    },
+    released: () => foreground.close(),
+    failed: () => bridge.captureFailed(),
+  });
+  const startDesktopCapture = () => {
+    if (shareTarget() && consent().screen && !isScreenPaused()) share.start();
   };
   const closeMedia = () => {
     closeBrowser();
@@ -842,14 +878,15 @@ function createBridge(
     screenActions?.cancel();
     desktopControl?.clear();
     setScreenPausedFlag(false);
-    if (capture) {
-      capture.stop();
-      capture = null;
-    }
     const client = media;
     media = null; // first, so a close we asked for is never reported as lost
     client?.close();
-    setScreenState("off");
+    share.stop("off");
+  };
+  /** The session is over, so screen consent goes with it: the next one asks again (#43). */
+  const endMedia = () => {
+    closeMedia();
+    share.revoke();
   };
   const setScreenPaused = (paused: boolean) => {
     const active = bridge.state === "listening" || bridge.state === "working";
@@ -861,14 +898,12 @@ function createBridge(
       // A read or click already under way stops, and no earlier read can be used.
       screenActions?.cancel();
       desktopControl?.clear();
-      stopDesktopCapture("paused");
-      sendMediaState();
+      share.stop("paused");
       return;
     }
     if (!consent().screen || !shareTarget() || !media?.connected) return;
     setScreenPausedFlag(false);
-    startDesktopCapture(media);
-    sendMediaState();
+    startDesktopCapture();
   };
   // The channel went away without main closing it: the session cannot go on.
   const mediaGone = (client: MediaClient) => {
@@ -939,13 +974,13 @@ function createBridge(
             recoverable: true,
           });
         }
-        startDesktopCapture(client);
+        startDesktopCapture();
         sendMediaState();
       },
       () => mediaGone(client),
     );
   };
-  bar.once("closed", closeMedia);
+  bar.once("closed", endMedia);
 
   // Main prices the worker's reported token counts and ends the session when
   // their estimated cost crosses the threshold. This is not a billing cap.
@@ -979,7 +1014,7 @@ function createBridge(
         reader: new UiaReader(),
         driver: new PowerShellActionDriver(),
         pointer: desktopPointer(),
-        enabled: () => consent().screen && shareTarget() !== null && !isScreenPaused(),
+        enabled: () => share.clear && !isScreenPaused(),
         canClick: () => canClick() && !desktopControl?.busy,
         timing: timingLog,
       })
@@ -987,16 +1022,13 @@ function createBridge(
   const desktopControl: DesktopControl | null =
     DESKTOP_ACTIONS && process.env.BITBOT_GENERAL_DESKTOP === "1"
       ? new DesktopControl({
-          allowed: () =>
-            consent().screen &&
-            shareTarget() !== null &&
-            !isScreenPaused() &&
-            canClick() &&
-            !screenActions?.isBusy,
+          allowed: () => share.clear && !isScreenPaused() && canClick() && !screenActions?.isBusy,
           displays: frameDisplays,
           context: windowsDesktopContext,
           restore: windowsDesktopFocus,
-          check: windowsDesktopCheck,
+          check: async (...args) =>
+            // Looked at again here: this runs last before anything is dispatched.
+            (await share.refusal()) ? null : windowsDesktopCheck(...args),
           dispatch: windowsDesktopDispatch,
           confirm: async (target, action, points, signal, proof) => {
             const hits = (JSON.parse(proof) as { type: string; name: string }[]).map(
@@ -1059,19 +1091,22 @@ function createBridge(
     },
     canAcceptVoiceTurn: () => mic.state === "live",
     timing: timingLog,
-    ...(screenActions ? { screen: screenActions } : {}),
-    screenTools: (req) =>
-      req.type === "desktop_action"
-        ? (desktopControl?.invoke(
-            req.taskId,
-            req.payload.based_on_frame_id,
-            req.payload.snapshot_id,
-            req.payload.action,
-            req.signal,
-          ) ?? Promise.resolve({ ok: false, detail: "Visual desktop control is disabled." }))
-        : req.type === "open_app" && fastPath
-          ? fastPath.modelOpenApp(String(req.payload.app), () => screenTools(req))
-          : screenTools(req),
+    ...(screenActions ? { screen: guardScreenHooks(screenActions, share) } : {}),
+    screenTools: async (req) => {
+      if (req.type === "open_app" && fastPath)
+        return fastPath.modelOpenApp(String(req.payload.app), () => screenTools(req));
+      if (req.type !== "desktop_action") return screenTools(req);
+      if (!desktopControl) return { ok: false, detail: "Visual desktop control is disabled." };
+      const detail = share.positionRefusal() ?? (await share.refusal());
+      if (detail) return { ok: false, detail };
+      return desktopControl.invoke(
+        req.taskId,
+        req.payload.based_on_frame_id,
+        req.payload.snapshot_id,
+        req.payload.action,
+        req.signal,
+      );
+    },
     memory: {
       context: () => memory.context(),
       recall: (query) => memory.recall(query),
@@ -1084,7 +1119,7 @@ function createBridge(
         stopKeys.setActive(state === "working" || fastOpening);
         // The media channel lives only as long as the session.
         if (state === "idle" || state === "error") {
-          closeMedia();
+          endMedia();
           sessionEnded();
         }
         sendState();
@@ -1103,10 +1138,14 @@ function createBridge(
         const barDisplay = bar.isDestroyed()
           ? undefined
           : String(screen.getDisplayMatching(bar.getBounds()).id);
-        const onDesktop = getDesktopDrawing().showDiagram(event.diagram, barDisplay);
+        const onDesktop =
+          !share.guarded && getDesktopDrawing().showDiagram(event.diagram, barDisplay);
         send(EVENTS.diagram, { ...event, onDesktop });
       },
-      draw: (request) => getDesktopDrawing().draw(request),
+      draw: (request) => {
+        const detail = share.positionRefusal();
+        return detail ? { ok: false, detail } : getDesktopDrawing().draw(request);
+      },
       clearDrawing: () => {
         desktopDrawing?.clear();
         screenActions?.clearPointer();
@@ -1118,13 +1157,13 @@ function createBridge(
       },
       completed: () => {
         if (isGemini()) cost.taskCompleted();
-        capture?.refresh();
+        share.refresh();
       },
       ending: () => {
         stopKeys.disarm();
         desktopDrawing?.clear();
         screenActions?.clearPointer();
-        closeMedia();
+        endMedia();
       },
       // Never sent to the renderer: the token is a session secret.
       media: ({ port, token }) => openMedia(port, token),
@@ -1134,6 +1173,7 @@ function createBridge(
   });
   return {
     bridge,
+    share,
     setScreenPaused,
     clearAudioQueue: () => {
       // Called when the mic is muted or fails.
@@ -1159,6 +1199,8 @@ function registerIpc(
 ): { bridge: () => WorkerBridge | null; canHide: () => boolean } {
   let handle: BridgeHandle | null = null;
   let starting: Promise<void> | null = null;
+  let startCancel: AbortController | null = null;
+  let keepForeground = false;
   let consent: Consent = { screen: false, mic: false };
   // The actions grant (#31) lasts for one session and is never saved.
   let actionsConsent = false;
@@ -1166,11 +1208,16 @@ function registerIpc(
   let browserConsent = false;
   let workspaceRoot: string | null = null;
   let screenPaused = false;
-  let screenState: ScreenState = "off";
-  const screenStatus = (): ScreenStatus => ({ state: screenState, to: destination() });
-  const setScreenState = (state: ScreenState) => {
-    if (screenState === state) return;
-    screenState = state;
+  let screenShare: ScreenShareStatus = { state: "off" };
+  const screenStatus = (): ScreenStatus => ({ ...screenShare, to: destination() });
+  const setScreenState = (status: ScreenShareStatus) => {
+    if (
+      screenShare.state === status.state &&
+      screenShare.reason === status.reason &&
+      screenShare.window === status.window
+    )
+      return;
+    screenShare = status;
     if (bar.isDestroyed()) return;
     bar.webContents.send(EVENTS.screen, screenStatus());
   };
@@ -1184,6 +1231,11 @@ function registerIpc(
     sessions.end();
     publishDestinations();
   };
+  const windowPicker = new WindowPicker({
+    sources: () =>
+      desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } }),
+    own: () => BrowserWindow.getAllWindows().map((win) => win.getMediaSourceId()),
+  });
   const launcher = new AppLauncher({
     listApps: listInstalledApps,
     spawn,
@@ -1204,7 +1256,7 @@ function registerIpc(
     editor,
   });
   const browserTools = new BrowserTools({
-    allowed: () => browserConsent && screenState === "active" && !screenPaused,
+    allowed: () => browserConsent && screenShare.state === "active" && !screenPaused,
     launch: launchBrowser,
     confirm: async (action, signal, description) => {
       const closeOn = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
@@ -1270,7 +1322,9 @@ function registerIpc(
     electron: process.versions.electron ?? "",
     platform: process.platform,
   }));
-  const startSession = async () => {
+  const reportStart = (message: string) =>
+    bar.webContents.send(EVENTS.error, { code: "session_failed", message, recoverable: true });
+  const startSession = async (signal: AbortSignal) => {
     if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
     // What the user is asked about is what runs, whatever changes meanwhile.
     const chosen = sessions.selected;
@@ -1303,24 +1357,48 @@ function registerIpc(
       return;
     }
     const offline = chosen.kind === "ollama";
-    let answer: Consent = { screen: false, mic: !gemini && !offline && smokeMicOn() };
-    const prompt = consentPrompt(screenShareTarget(chosen.kind), gemini, {
+    const target = screenShareTarget(chosen.kind);
+    // Looking the window up can take seconds. Say so, and let End cancel it.
+    if (target && windowPicker.chosen) bar.webContents.send(EVENTS.state, "starting");
+    const asked = await askToShare({
+      target,
+      picked: windowPicker.chosen,
+      gemini,
       offline,
       memory: memory.enabled,
+      silent: { screen: false, mic: !gemini && !offline && smokeMicOn() },
+      signal,
+      identify: (id) => identifyWindow(id, (windowId) => foreground.observe(windowId)),
+      ask: async (prompt) => {
+        if (bar.isDestroyed()) return 0;
+        const { response } = await dialog.showMessageBox(bar, {
+          type: "question",
+          message: prompt.message,
+          detail: prompt.detail,
+          buttons: prompt.buttons,
+          defaultId: 0,
+          cancelId: 0,
+        });
+        return response;
+      },
     });
-    if (prompt) {
-      const { response } = await dialog.showMessageBox(bar, {
-        type: "question",
-        message: prompt.message,
-        detail: prompt.detail,
-        buttons: prompt.buttons,
-        defaultId: 0,
-        cancelId: 0,
-      });
-      const choice = prompt.choices[response];
-      if (!choice || bar.isDestroyed()) return;
-      answer = choice;
+    if (bar.isDestroyed()) return;
+    if (!asked.ok) {
+      if (asked.reason === "window_gone")
+        reportStart(
+          "The window you chose to share is closed or could not be checked, so no session was started. Choose what to share again.",
+        );
+      if (asked.reason === "lookup_timeout") {
+        // The host keeps starting, so the next try is quicker.
+        keepForeground = true;
+        reportStart(
+          "Windows took too long to check the window you chose, so no session was started. Try again in a minute, or choose what to share again.",
+        );
+      }
+      return;
     }
+    let answer = asked.consent;
+    const sharedWindow = asked.window;
     try {
       const validators = await loadContracts();
       if (bar.isDestroyed()) return;
@@ -1329,7 +1407,7 @@ function registerIpc(
         validators,
         screenShareTarget,
         sessionEnded,
-        () => screenState,
+        () => screenShare.state,
         setScreenState,
         () => screenPaused,
         (paused) => {
@@ -1397,7 +1475,7 @@ function registerIpc(
           "BitBot may navigate to web pages, read visible page content and propose clicks, text entry, scrolling and tab actions in a new isolated browser. Each interactive action requires approval. Your personal browser profile is not connected.",
         buttons: ["Keep browser tools off", "Allow isolated browser"],
       }));
-    if (bar.isDestroyed()) return;
+    if (bar.isDestroyed() || signal.aborted) return;
     actionsConsent = grant.actionsConsent;
     workspaceRoot = grant.workspaceRoot;
     screenTools.resetLaunchCount();
@@ -1407,6 +1485,7 @@ function registerIpc(
     timingLog.setProvider(timingProvider());
     publishDestinations();
     handle.cost.reset(limitUsd);
+    if (answer.screen) handle.share.grant(sharedWindow);
     mic.begin(answer.mic);
     handle.bridge.start();
   };
@@ -1435,11 +1514,51 @@ function registerIpc(
   ipcMain.handle(CHANNELS.removeApiKey, (event) => {
     if (fromBar(event)) keyStore?.remove();
   });
+  ipcMain.handle(CHANNELS.blockList, (event): BlockList => {
+    const entries = fromBar(event) ? blockListStore?.entries() : [];
+    return entries ? [...entries] : null;
+  });
+  ipcMain.handle(CHANNELS.setBlockList, (event, entries: unknown): SetBlockListResult => {
+    if (!fromBar(event) || !blockListStore)
+      return { ok: false, reason: "BitBot could not save the block list." };
+    // The next check, before the next frame, uses the new list.
+    return blockListStore.set(entries);
+  });
+  // What is shared is fixed once a session starts, so its consent stays true.
+  const sessionOpen = () =>
+    starting !== null ||
+    (handle !== null && handle.bridge.state !== "idle" && handle.bridge.state !== "error");
+  /** Follows the session kind chosen for the next session: the demo shares nothing. */
+  const canShare = () => screenShareTarget(sessions.selected.kind) !== null;
+  const windowShare = (): WindowShareStatus => ({
+    available: canShare(),
+    chosen: canShare() ? windowPicker.chosen : null,
+  });
+  ipcMain.handle(CHANNELS.windowShare, (event): WindowShareStatus =>
+    fromBar(event) ? windowShare() : { available: false, chosen: null },
+  );
+  ipcMain.handle(CHANNELS.shareableWindows, async (event): Promise<ShareableWindow[]> => {
+    if (!fromBar(event) || !canShare() || sessionOpen()) return [];
+    return windowPicker.list();
+  });
+  ipcMain.handle(CHANNELS.chooseWindow, (event, id: unknown): WindowShareStatus => {
+    if (!fromBar(event)) return { available: false, chosen: null };
+    if (canShare() && !sessionOpen()) windowPicker.choose(id);
+    return windowShare();
+  });
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
-    starting ??= startSession().finally(() => {
-      starting = null;
-    });
+    if (!starting) {
+      startCancel = new AbortController();
+      keepForeground = false;
+      starting = startSession(startCancel.signal).finally(() => {
+        starting = null;
+        if (sessionOpen()) return;
+        // Asking about the chosen window started it; no session needs it now.
+        if (!keepForeground) foreground.close();
+        if (!bar.isDestroyed()) bar.webContents.send(EVENTS.state, handle?.bridge.state ?? "idle");
+      });
+    }
     await starting;
   });
   ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
@@ -1462,6 +1581,8 @@ function registerIpc(
   });
   ipcMain.handle(CHANNELS.endSession, async (event) => {
     if (!fromBar(event)) return;
+    startCancel?.abort();
+    consent = { screen: false, mic: false };
     actionsConsent = false;
     clickConsent = false;
     browserConsent = false;
@@ -1536,7 +1657,7 @@ function registerIpc(
         playbackPending: handle?.playbackPending() ?? false,
         bridgeState: handle?.bridge.state ?? "idle",
         mic: mic.state,
-        screen: screenState,
+        screen: screenShare.state,
       }),
   };
 }
@@ -1564,6 +1685,9 @@ if (handleSquirrelEvent(() => app.quit())) {
     keyStore = new KeyStore(
       path.join(app.getPath("userData"), "gemini-key.bin"),
       safeStorageCipher(safeStorage),
+    );
+    blockListStore = new BlockListStore(
+      path.join(app.getPath("userData"), "privacy-block-list.json"),
     );
     sessions = new SessionSettings({
       file: path.join(app.getPath("userData"), "session.json"),

@@ -29,6 +29,11 @@ export const CHANNELS = {
   apiKeyStatus: "bitbot:api-key-status",
   setApiKey: "bitbot:set-api-key",
   removeApiKey: "bitbot:remove-api-key",
+  blockList: "bitbot:block-list",
+  setBlockList: "bitbot:set-block-list",
+  windowShare: "bitbot:window-share",
+  shareableWindows: "bitbot:shareable-windows",
+  chooseWindow: "bitbot:choose-window",
   sessionChoice: "bitbot:session-choice",
   setSessionChoice: "bitbot:set-session-choice",
 } as const;
@@ -90,11 +95,45 @@ export type ScreenSharing = "local" | "ollama" | "gemini" | null;
 
 export type ScreenDestination = "gemini" | "ollama" | "local";
 export type ScreenState = "off" | "active" | "paused";
+/** Why the privacy guard is holding sharing back (docs/privacy.md). */
+export type PrivacyReason =
+  | "checking"
+  | "check_failed"
+  | "window_unseen"
+  | "password"
+  | "sensitive_window"
+  | "blocked_window"
+  | "list_unreadable"
+  | "window_closed"
+  | "window_minimized";
 /** Screen sharing state and where frames go. */
 export interface ScreenStatus {
   state: ScreenState;
   to: ScreenDestination;
+  /** Set only when the privacy guard paused sharing; absent when the user did. */
+  reason?: PrivacyReason;
+  /** The title of the one window being shared; absent for the whole desktop. */
+  window?: string;
 }
+
+/** An open window the user can choose to share. */
+export interface ShareableWindow {
+  id: string;
+  title: string;
+}
+/** What the next session will ask to share. Null chosen means the whole desktop. */
+export interface WindowShareStatus {
+  /** False when this computer or session cannot share its screen at all. */
+  available: boolean;
+  chosen: ShareableWindow | null;
+}
+
+/**
+ * The user's own list of windows that pause sharing. Null means the saved list
+ * could not be read, so sharing stays paused until it is saved again.
+ */
+export type BlockList = string[] | null;
+export type SetBlockListResult = { ok: true; entries: string[] } | { ok: false; reason: string };
 
 export type MediaNoticeEvent =
   "audio_dropped" | "frame_dropped" | "discontinuity" | "reconnecting" | "reconnected";
@@ -202,6 +241,14 @@ export interface BitBotApi {
   /** Save the key in the OS key store. There is no way to read it back. */
   setApiKey(key: string): Promise<SetApiKeyResult>;
   removeApiKey(): Promise<void>;
+  /** Windows that pause sharing, by part of a title or program name. */
+  blockList(): Promise<BlockList>;
+  setBlockList(entries: string[]): Promise<SetBlockListResult>;
+  windowShare(): Promise<WindowShareStatus>;
+  /** Open windows other than BitBot's. Empty while a session runs. */
+  shareableWindows(): Promise<ShareableWindow[]>;
+  /** Choose one window from the last list, or null for the whole desktop. Ignored while a session runs. */
+  chooseWindow(id: string | null): Promise<WindowShareStatus>;
   sessionChoice(): Promise<SessionChoiceStatus>;
   /** Applies to the next session. `ollamaModel` is checked by main. */
   setSessionChoice(kind: SessionKind, ollamaModel?: string): Promise<SetSessionResult>;
