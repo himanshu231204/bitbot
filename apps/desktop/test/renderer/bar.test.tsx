@@ -1117,3 +1117,14 @@ test("dry run shows a badge until main says it is off", async () => {
   await act(async () => onControlCb!({ review: null, takenOver: false, dryRun: false }));
   expect(document.getElementById("dry-run-badge")).toBeNull();
 });
+
+test("no two parts of the bar share a React key, so none is drawn twice", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  render(<Bar />);
+  await act(async () => fireEvent.click(document.getElementById("bar-expand")!));
+  await act(async () => onControlCb!({ review: null, takenOver: false, dryRun: true }));
+  await act(async () => onControlCb!({ review: null, takenOver: false, dryRun: false }));
+  const messages = errors.mock.calls.map((call) => String(call[0]));
+  errors.mockRestore();
+  expect(messages.filter((m) => /same key/.test(m))).toEqual([]);
+});

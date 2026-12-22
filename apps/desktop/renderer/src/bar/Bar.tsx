@@ -318,7 +318,7 @@ export function Bar() {
 
   return (
     <main aria-label="BitBot" className="flex h-full flex-col gap-2 overflow-y-auto bg-card p-2">
-      <div className="sticky top-0 z-10 flex shrink-0 flex-col gap-1 bg-card">
+      <div className="sticky -top-2 z-10 -mt-2 flex shrink-0 flex-col gap-1 bg-card pt-2">
         <BarHeader
           status={status}
           isExpanded={isExpanded}
@@ -386,18 +386,24 @@ export function Bar() {
           />
         )}
 
-        <SessionPicker key={welcomed} inSession={inSession} onChanged={sessionChanged} />
+        <SessionPicker
+          key={`session-${welcomed}`}
+          inSession={inSession}
+          onChanged={sessionChanged}
+        />
 
         <AskForm text={text} onTextChange={setText} running={running} onSubmit={submit} />
 
         <Transcript events={transcriptEvents} />
 
-        {diagram && <DiagramCanvas key={diagram.version} diagram={diagram.event.diagram} />}
+        {diagram && (
+          <DiagramCanvas key={`diagram-${diagram.version}`} diagram={diagram.event.diagram} />
+        )}
 
         <MemoryControls memory={memory} onToggle={toggleMemory} onForget={forgetMemory} />
 
         <ConnectorControls />
-        <SharePicker key={sessionChanges} inSession={inSession} />
+        <SharePicker key={`share-${sessionChanges}`} inSession={inSession} />
         <PrivacyControls />
         <DryRunControl on={control.dryRun} />
         <PointerSpeedPicker />
