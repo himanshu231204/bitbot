@@ -1146,6 +1146,8 @@ function registerIpc(
 ): { bridge: () => WorkerBridge | null; canHide: () => boolean } {
   let handle: BridgeHandle | null = null;
   let starting: Promise<void> | null = null;
+  let startCancel: AbortController | null = null;
+  let keepForeground = false;
   let consent: Consent = { screen: false, mic: false };
   // The actions grant (#31) lasts for one session and is never saved.
   let actionsConsent = false;
@@ -1267,7 +1269,9 @@ function registerIpc(
     electron: process.versions.electron ?? "",
     platform: process.platform,
   }));
-  const startSession = async () => {
+  const reportStart = (message: string) =>
+    bar.webContents.send(EVENTS.error, { code: "session_failed", message, recoverable: true });
+  const startSession = async (signal: AbortSignal) => {
     if (handle && handle.bridge.state !== "idle" && handle.bridge.state !== "error") return;
     // What the user is asked about is what runs, whatever changes meanwhile.
     const chosen = sessions.selected;
@@ -1300,13 +1304,17 @@ function registerIpc(
       return;
     }
     const offline = chosen.kind === "ollama";
+    const target = screenShareTarget(chosen.kind);
+    // Looking the window up can take seconds. Say so, and let End cancel it.
+    if (target && windowPicker.chosen) bar.webContents.send(EVENTS.state, "starting");
     const asked = await askToShare({
-      target: screenShareTarget(chosen.kind),
+      target,
       picked: windowPicker.chosen,
       gemini,
       offline,
       memory: memory.enabled,
       silent: { screen: false, mic: !gemini && !offline && smokeMicOn() },
+      signal,
       identify: (id) => identifyWindow(id, (windowId) => foreground.observe(windowId)),
       ask: async (prompt) => {
         if (bar.isDestroyed()) return 0;
@@ -1324,12 +1332,16 @@ function registerIpc(
     if (bar.isDestroyed()) return;
     if (!asked.ok) {
       if (asked.reason === "window_gone")
-        bar.webContents.send(EVENTS.error, {
-          code: "session_failed",
-          message:
-            "The window you chose to share is closed or could not be checked, so no session was started. Choose what to share again.",
-          recoverable: true,
-        });
+        reportStart(
+          "The window you chose to share is closed or could not be checked, so no session was started. Choose what to share again.",
+        );
+      if (asked.reason === "lookup_timeout") {
+        // The host keeps starting, so the next try is quicker.
+        keepForeground = true;
+        reportStart(
+          "Windows took too long to check the window you chose, so no session was started. Try again in a minute, or choose what to share again.",
+        );
+      }
       return;
     }
     let answer = asked.consent;
@@ -1405,7 +1417,7 @@ function registerIpc(
           "BitBot may navigate to web pages, read visible page content and propose clicks, text entry, scrolling and tab actions in a new isolated browser. Each interactive action requires approval. Your personal browser profile is not connected.",
         buttons: ["Keep browser tools off", "Allow isolated browser"],
       }));
-    if (bar.isDestroyed()) return;
+    if (bar.isDestroyed() || signal.aborted) return;
     actionsConsent = grant.actionsConsent;
     workspaceRoot = grant.workspaceRoot;
     screenTools.resetLaunchCount();
@@ -1478,11 +1490,17 @@ function registerIpc(
   });
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
-    starting ??= startSession().finally(() => {
-      starting = null;
-      // Asking about the chosen window started it; no session needs it now.
-      if (!sessionOpen()) foreground.close();
-    });
+    if (!starting) {
+      startCancel = new AbortController();
+      keepForeground = false;
+      starting = startSession(startCancel.signal).finally(() => {
+        starting = null;
+        if (sessionOpen()) return;
+        // Asking about the chosen window started it; no session needs it now.
+        if (!keepForeground) foreground.close();
+        if (!bar.isDestroyed()) bar.webContents.send(EVENTS.state, handle?.bridge.state ?? "idle");
+      });
+    }
     await starting;
   });
   ipcMain.handle(CHANNELS.sessionState, (event): BridgeState =>
@@ -1505,6 +1523,7 @@ function registerIpc(
   });
   ipcMain.handle(CHANNELS.endSession, async (event) => {
     if (!fromBar(event)) return;
+    startCancel?.abort();
     consent = { screen: false, mic: false };
     actionsConsent = false;
     clickConsent = false;
