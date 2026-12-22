@@ -118,8 +118,25 @@ export interface MemoryContext {
   items: { kind: "recap" | "preference"; text: string }[];
 }
 
+/** The user's spoken words, recognised by the provider or on this machine (#97). */
+export interface HeardSpeech {
+  /** The task they belong to, or null when no task has taken them. */
+  taskId: string | null;
+  /** The whole utterance so far. */
+  text: string;
+  final: boolean;
+  source: "provider" | "local";
+}
+
+/** Why the current task changed; "ended" is the end of the session. */
+export type TaskChange = "text" | "voice" | "stop" | "ended";
+
 export interface BridgeEvents {
   state(state: BridgeState): void;
+  /** Spoken words of the current task, before the renderer sees them. */
+  heard(speech: HeardSpeech): void;
+  /** Called once the old task is invalid, with the task that replaced it. */
+  taskChanged(change: TaskChange, taskId: string | null): void;
   transcript(event: TranscriptEvent): void;
   speech(event: TextEvent): void;
   diagram(event: DiagramEvent): void;
@@ -253,6 +270,12 @@ export class WorkerBridge {
   private finished: string | null = null;
   /** The task that Stop most recently cancelled, until playbackFlushed() records its silence. */
   private lastStoppedTask: string | null = null;
+  /** The task whose reply a local barge-in silenced: it still runs, but is not heard. */
+  private silenced: string | null = null;
+  /** Stops sent with no task that the worker has not answered yet. */
+  private idleStops = 0;
+  /** The latest typed request; the worker echoes its text as a user transcript. */
+  private typed: { taskId: string; text: string } | null = null;
   private nextTask = 1;
   private stopping = false;
   private exited: Promise<void> = Promise.resolve();
@@ -287,6 +310,11 @@ export class WorkerBridge {
    * pipes; a stopped or replaced task never plays.
    */
   canPlay(taskId: string): boolean {
+    return taskId !== this.silenced && this.ownsSpeech(taskId);
+  }
+
+  /** As canPlay, but also true for a reply that a local barge-in has silenced. */
+  private ownsSpeech(taskId: string): boolean {
     if (this.stopping || (this.stateValue !== "listening" && this.stateValue !== "working"))
       return false;
     return taskId !== "" && (taskId === this.active || taskId === this.finished);
@@ -391,6 +419,8 @@ export class WorkerBridge {
     this.lastStoppedTask = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
+    this.typed = { taskId, text: trimmed };
+    this.options.events.taskChanged?.("text", taskId);
     this.setState("working");
     const tsMs = this.now();
     if (this.write("request", taskId, { input: { kind: "text", text: trimmed } })) {
@@ -468,6 +498,20 @@ export class WorkerBridge {
     });
   }
 
+  /**
+   * The user started talking over a reply: silence it now, including speech
+   * still on its way, and leave the task running. What the user says decides
+   * what happens to it. Returns the silenced task, or null if none can speak.
+   */
+  silenceSpeech(): string | null {
+    const taskId = this.active ?? this.finished;
+    if (!taskId || !this.canPlay(taskId)) return null;
+    this.silenced = taskId;
+    this.lastStoppedTask = taskId;
+    this.options.events.flush?.();
+    return taskId;
+  }
+
   /** Stop the active or just-completed task. It is invalid at once; main does not wait for cancel_ack. */
   stopTask(): void {
     // Stop also silences the last completed task's speech that is still arriving,
@@ -482,11 +526,16 @@ export class WorkerBridge {
     this.options.events.flush?.();
     this.options.events.clearDrawing?.();
     this.abortScreen();
-    if (!taskId) return;
-    if (wasActive) {
-      this.active = null;
-      this.setState("listening");
+    if (wasActive) this.active = null;
+    this.options.events.taskChanged?.("stop", null);
+    if (!taskId) {
+      // Words said before Stop may still be on their way from the worker's own
+      // recogniser with no task to tell them apart; its answer marks where they end.
+      const running = this.stateValue === "listening" && !this.stopping;
+      if (running && this.write("cancel", null, { reason: "stop" })) this.idleStops++;
+      return;
     }
+    if (wasActive) this.setState("listening");
     this.write("cancel", taskId, { reason: "stop" });
   }
 
@@ -525,6 +574,7 @@ export class WorkerBridge {
     this.active = null;
     this.finished = null;
     this.lastStoppedTask = null;
+    this.options.events.taskChanged?.("ended", null);
     this.options.events.ending?.();
     this.options.events.flush?.();
     this.write("shutdown", null, {});
@@ -607,12 +657,15 @@ export class WorkerBridge {
           return;
         }
         if (media) this.options.events.media?.(media);
+        this.idleStops = 0;
         this.setState("listening");
         this.sendMemoryContext();
         return;
       }
       case "cancel_ack":
-        return; // Main already invalidated the task when it sent cancel.
+        // Main already invalidated the task when it sent cancel.
+        if (msg.task_id === null && this.idleStops > 0) this.idleStops--;
+        return;
       case "voice_turn":
         return this.onVoiceTurn(msg);
       case "media_status":
@@ -629,12 +682,23 @@ export class WorkerBridge {
         return this.onError(msg);
       case "memory_recap":
         return this.onMemoryRecap(msg);
+      case "transcript":
+        if (p.source === "local") return this.onLocalTranscript(msg);
     }
     if (msg.task_id === null || msg.task_id !== this.active)
       return this.drop(msg, "not the active task");
     const taskId = msg.task_id;
     switch (msg.type) {
       case "transcript":
+        if (p.role === "user" && !(this.typed?.taskId === taskId && this.typed.text === p.text)) {
+          this.options.events.heard?.({
+            taskId,
+            text: p.text as string,
+            final: p.final as boolean,
+            source: "provider",
+          });
+          if (this.active !== taskId) return; // Those words stopped it.
+        }
         this.options.events.transcript?.({
           taskId,
           role: p.role as "user" | "model",
@@ -1038,6 +1102,28 @@ export class WorkerBridge {
     return this.write("memory_forget", null, {});
   }
 
+  /**
+   * Words recognised on this machine. The worker tags them with the task it had
+   * when it heard them, so words said before a newer request never reach it. The
+   * renderer does not get them: a provider sends its own transcript.
+   */
+  private onLocalTranscript(msg: Message): void {
+    const taskId = msg.task_id;
+    const current =
+      this.active !== null ? taskId === this.active : taskId === null || taskId === this.finished;
+    if (!current || this.stopping) return this.drop(msg, "local speech for another task");
+    if (this.idleStops > 0) return this.drop(msg, "local speech from before Stop");
+    if (this.stateValue !== "listening" && this.stateValue !== "working")
+      return this.drop(msg, "local speech outside active session");
+    if (!this.options.canAcceptVoiceTurn?.()) return this.drop(msg, "microphone is not live");
+    this.options.events.heard?.({
+      taskId,
+      text: msg.payload.text as string,
+      final: msg.payload.final as boolean,
+      source: "local",
+    });
+  }
+
   private onVoiceTurn(msg: Message): void {
     const turnSeq = msg.payload.turn_seq as number;
     const reason = msg.payload.reason as "speech" | "barge_in";
@@ -1047,7 +1133,7 @@ export class WorkerBridge {
     if (!this.options.canAcceptVoiceTurn?.()) return this.drop(msg, "voice_turn not allowed");
     if (reason === "speech" && this.stateValue !== "listening")
       return this.drop(msg, "speech voice_turn while working");
-    if (reason === "barge_in" && !this.canPlay(msg.payload.interrupted_task_id as string))
+    if (reason === "barge_in" && !this.ownsSpeech(msg.payload.interrupted_task_id as string))
       return this.drop(msg, "barge-in for a stopped or superseded task");
     this.options.events.flush?.();
     this.abortScreen();
@@ -1056,6 +1142,7 @@ export class WorkerBridge {
     this.lastStoppedTask = null;
     const taskId = `t-${this.nextTask++}`;
     this.active = taskId;
+    this.options.events.taskChanged?.("voice", taskId);
     this.setState("working");
     const tsMs = this.now();
     if (this.write("request", taskId, { input: { kind: "voice", turn_seq: turnSeq } })) {
@@ -1125,6 +1212,7 @@ export class WorkerBridge {
     this.active = null;
     this.finished = null;
     this.lastStoppedTask = null;
+    this.options.events.taskChanged?.("ended", null);
     this.options.events.flush?.();
     this.options.events.clearDrawing?.();
     this.setState("error");

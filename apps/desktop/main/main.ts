@@ -134,6 +134,8 @@ import {
   SessionSettings,
 } from "./session/session-settings";
 import { workerCommand, workerEnv } from "./session/worker-config";
+import { FastPath } from "./voice/fast-path";
+import { VoiceControl } from "./voice/voice-control";
 import {
   allowsPermission,
   CONTENT_SECURITY_POLICY,
@@ -586,6 +588,13 @@ const DESKTOP_ACTIONS = process.env.BITBOT_DESKTOP_ACTIONS === "1" && process.pl
  */
 const asksForActions = (kind: SessionKind) => kind === "gemini_live" || DESKTOP_ACTIONS;
 
+/**
+ * Opening an app straight from the user's words, before the model answers
+ * (#96), is off by default. It uses the same open_app path, so it opens nothing
+ * without the actions grant above.
+ */
+const FAST_PATH = process.env.BITBOT_FAST_PATH === "1";
+
 // Fixed, trusted targets. Without an absolute SystemRoot none of the Windows
 // ones is listed, so a relative path can never resolve against cwd.
 const systemRoot = process.env.SystemRoot ?? "";
@@ -722,6 +731,8 @@ function createTimingLog(): TimingLog {
 
 interface BridgeHandle {
   bridge: WorkerBridge;
+  /** For the dispatch gate: whether this task may act now. */
+  mayAct: (taskId: string, kind: string) => boolean;
   share: ScreenShare;
   setScreenPaused(paused: boolean): void;
   clearAudioQueue(): void;
@@ -751,6 +762,7 @@ function createBridge(
   screenTools: ScreenToolsHandler,
   closeBrowser: () => void,
   gate: DispatchGate,
+  resolveApp: (app: string) => Promise<string | null>,
 ): BridgeHandle {
   const send = (channel: string, value: unknown) => {
     if (!bar.isDestroyed()) bar.webContents.send(channel, value);
@@ -772,14 +784,41 @@ function createBridge(
     log: (line) => console.error(`[bitbot] ${line}`),
   });
 
+  // Barge-in and spoken Stop are decided here, not by the model or the network (#97).
+  const voice = new VoiceControl({
+    silence: () => bridge.silenceSpeech(),
+    stop: () => bridge.stopTask(),
+    spoken: (speech) => fastPath?.spoken(speech),
+    record: (event) => timingLog.record(event),
+  });
+  const fastPath = FAST_PATH
+    ? new FastPath({
+        openApp: ({ app: name, ...request }) =>
+          screenTools({ ...request, type: "open_app", payload: { app: name } }),
+        currentTask: () => bridge.activeTask,
+        resolveApp,
+        onBusy: (busy) => {
+          fastOpening = busy;
+          stopKeys.setActive(busy || lastState === "working");
+          sendState();
+        },
+        micLive: () => mic.state === "live",
+        speechEndMs: () => voice.speechEndMs,
+        record: (event) => timingLog.record(event),
+      })
+    : null;
+
   let playbackPending = false;
   const sendSpeechAudio = (event: SpeechAudioEvent) => {
     if (event.kind === "chunk") {
       playbackPending = true;
       // 16-bit mono PCM: keep Stop reachable until this chunk has played.
-      stopKeys.speaking((event.pcm.byteLength / 2 / SPEECH_SAMPLE_RATE) * 1000);
+      const durationMs = (event.pcm.byteLength / 2 / SPEECH_SAMPLE_RATE) * 1000;
+      stopKeys.speaking(durationMs);
+      voice.playing(durationMs);
     } else {
       stopKeys.speechFlushed();
+      voice.playbackFlushed();
     }
     send(EVENTS.speechAudio, event);
   };
@@ -788,6 +827,11 @@ function createBridge(
   // The media channel for the current session. Its port and token stay in main.
   let media: MediaClient | null = null;
   let lastState: BridgeState = "idle";
+  // Opening an app from the user's words is work too, before any task has it:
+  // the bar offers Stop, and the Stop keys are armed.
+  let fastOpening = false;
+  const sendState = () =>
+    send(EVENTS.state, fastOpening && lastState === "listening" ? "working" : lastState);
 
   const sendMediaState = () => {
     bridge.sendMediaState({
@@ -921,6 +965,7 @@ function createBridge(
         if (media !== client) return;
         mic.connect((pcm) => {
           if (smokeMicOn()) measureSmokeChunk(pcm);
+          voice.micChunk(pcm);
           return client.sendAudio(pcm);
         });
         // Windows says up front when its privacy setting blocks the mic. The smoke
@@ -1059,6 +1104,8 @@ function createBridge(
     timing: timingLog,
     ...(screenActions ? { screen: guardScreenHooks(screenActions, share) } : {}),
     screenTools: async (req) => {
+      if (req.type === "open_app" && fastPath)
+        return fastPath.modelOpenApp(String(req.payload.app), () => screenTools(req));
       if (req.type !== "desktop_action") return screenTools(req);
       if (!desktopControl) return { ok: false, detail: "Visual desktop control is disabled." };
       const detail = share.positionRefusal() ?? (await share.refusal());
@@ -1080,14 +1127,19 @@ function createBridge(
       state: (state) => {
         const wasStarting = lastState === "starting";
         lastState = state;
-        stopKeys.setActive(state === "working");
+        stopKeys.setActive(state === "working" || fastOpening);
         // The media channel lives only as long as the session.
         if (state === "idle" || state === "error") {
           endMedia();
           sessionEnded();
         }
-        send(EVENTS.state, state);
+        sendState();
         if (state === "listening" && wasStarting) sendMediaState();
+      },
+      heard: (speech) => voice.heard(speech),
+      taskChanged: (change, taskId) => {
+        voice.taskChanged(change);
+        fastPath?.taskChanged(change, taskId);
       },
       transcript: (event) => send(EVENTS.transcript, event),
       speech: (event) => send(EVENTS.speech, event),
@@ -1147,9 +1199,15 @@ function createBridge(
   });
   return {
     bridge,
+    // An app the user asked for by voice can open before any task runs.
+    mayAct: (taskId, kind) =>
+      bridge.mayAct(taskId, kind) || (kind === "open_app" && !!fastPath?.owns(taskId)),
     share,
     setScreenPaused,
     clearAudioQueue: () => {
+      // Called when the mic is muted or fails.
+      voice.micStopped();
+      fastPath?.micStopped();
       media?.clearAudioQueue();
     },
     sendMediaState,
@@ -1213,7 +1271,7 @@ function registerIpc(
     log: (line) => console.error(`[bitbot] ${line}`),
   });
   const gate = new DispatchGate({
-    isActive: (taskId, kind) => handle?.bridge.mayAct(taskId, kind) ?? false,
+    isActive: (taskId, kind) => handle?.mayAct(taskId, kind) ?? false,
     targetChanged: () => handle?.clearOverlays(),
     log: actionLog,
   });
@@ -1415,6 +1473,11 @@ function registerIpc(
           void browserTools.close();
         },
         gate,
+        async (name) => {
+          if (!actionsConsent) return null;
+          const found = await launcher.resolve(name);
+          return found.kind === "one" ? found.app.targetPath.toLowerCase() : null;
+        },
       );
     } catch (err) {
       console.error(`[bitbot] could not load the message contract: ${(err as Error).message}`);

@@ -40,6 +40,29 @@ const DESKTOP_SPANS = [
     endStage: "playback_silenced",
     keyField: "task_id",
   },
+  {
+    // Commands dispatched while the user was still talking have no speech_end.
+    name: "speech_end -> fast_dispatch",
+    domain: "desktop",
+    startStage: "speech_end",
+    endStage: "fast_dispatch",
+    keyField: "task_id",
+  },
+  {
+    name: "barge_in -> playback_silenced",
+    domain: "desktop",
+    startStage: "barge_in",
+    endStage: "playback_silenced",
+    keyField: "task_id",
+  },
+  {
+    // From the first sound of the user's voice, so it includes the detection time.
+    name: "speech_start -> playback_silenced",
+    domain: "desktop",
+    startStage: "speech_start",
+    endStage: "playback_silenced",
+    keyField: "task_id",
+  },
 ];
 
 const WORKER_SPANS = [
@@ -284,9 +307,7 @@ function fmtFps(value) {
 function formatSpanLines(sectionTitle, spans) {
   const lines = [sectionTitle];
   for (const [name, stats] of Object.entries(spans)) {
-    lines.push(
-      `  ${name}: n=${stats.n} p50=${fmtMs(stats.p50Ms)} p95=${fmtMs(stats.p95Ms)}`,
-    );
+    lines.push(`  ${name}: n=${stats.n} p50=${fmtMs(stats.p50Ms)} p95=${fmtMs(stats.p95Ms)}`);
   }
   return lines;
 }
