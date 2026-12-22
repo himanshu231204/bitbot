@@ -226,12 +226,16 @@ test("a submodule's own configuration is never consulted", { skip: !posix }, asy
   run(root, "-c", "advice.addEmbeddedRepo=false", "add", "sub");
   const pwned = join(base, "pwned");
   const script = join(base, "evil.sh");
-  writeFileSync(script, `#!/bin/sh\necho x >> ${pwned}\n`);
+  writeFileSync(script, `#!/bin/sh\necho x >> ${pwned}\ncat\n`);
   chmodSync(script, 0o755);
-  run(sub, "config", "core.fsmonitor", script);
+  // Only the submodule names this filter, so the overrides above cannot know it.
+  run(sub, "config", "filter.sub.clean", script);
+  writeFileSync(join(sub, ".git", "info", "attributes"), "a.txt filter=sub\n");
   touch(sub);
   await gitStatus({ root });
   assert.equal(existsSync(pwned), false);
+  run(root, "status");
+  assert.equal(existsSync(pwned), true, "plain git does run it, so the test is real");
 });
 
 test("status leaves the index untouched", async () => {
