@@ -88,6 +88,28 @@ test("a failed or malformed answer is null", async () => {
   foreground.close();
 });
 
+test("asks about one shared window by its handle and checks that part too", async () => {
+  const { foreground, children } = setup();
+  const shared = { processId: 8, processName: "code.exe", title: "Editor", minimized: false };
+  const answer = foreground.observe("77");
+  assert.deepEqual(children[0].requests, ["check 1 99 77\n"]);
+  children[0].reply({ seq: 1, ok: true, ...good, shared });
+  assert.deepEqual((await answer).shared, shared);
+  const gone = foreground.observe("77");
+  children[0].reply({ seq: 2, ok: true, ...good, shared: null });
+  assert.equal((await gone).shared, null);
+  let seq = 2;
+  for (const bad of [undefined, { ...shared, minimized: "no" }, { ...shared, processId: 0 }]) {
+    const odd = foreground.observe("77");
+    children[0].reply({ seq: ++seq, ok: true, ...good, shared: bad });
+    assert.equal(await odd, null);
+  }
+  // A handle that is not a number never reaches the host.
+  assert.equal(await foreground.observe("77\ncheck 9 9 9"), null);
+  assert.equal(children[0].requests.length, 5);
+  foreground.close();
+});
+
 test("a host that prints something else is stopped, and the next request starts a new one", async () => {
   const { foreground, children } = setup();
   const answer = foreground.observe();

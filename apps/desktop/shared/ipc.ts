@@ -31,6 +31,9 @@ export const CHANNELS = {
   removeApiKey: "bitbot:remove-api-key",
   blockList: "bitbot:block-list",
   setBlockList: "bitbot:set-block-list",
+  windowShare: "bitbot:window-share",
+  shareableWindows: "bitbot:shareable-windows",
+  chooseWindow: "bitbot:choose-window",
 } as const;
 
 /** Main → renderer events. */
@@ -83,13 +86,29 @@ export type PrivacyReason =
   | "password"
   | "sensitive_window"
   | "blocked_window"
-  | "list_unreadable";
+  | "list_unreadable"
+  | "window_closed"
+  | "window_minimized";
 /** Screen sharing state and where frames go. */
 export interface ScreenStatus {
   state: ScreenState;
   to: ScreenDestination;
   /** Set only when the privacy guard paused sharing; absent when the user did. */
   reason?: PrivacyReason;
+  /** The title of the one window being shared; absent for the whole desktop. */
+  window?: string;
+}
+
+/** An open window the user can choose to share. */
+export interface ShareableWindow {
+  id: string;
+  title: string;
+}
+/** What the next session will ask to share. Null chosen means the whole desktop. */
+export interface WindowShareStatus {
+  /** False when this computer or session cannot share its screen at all. */
+  available: boolean;
+  chosen: ShareableWindow | null;
 }
 
 /**
@@ -208,6 +227,11 @@ export interface BitBotApi {
   /** Windows that pause sharing, by part of a title or program name. */
   blockList(): Promise<BlockList>;
   setBlockList(entries: string[]): Promise<SetBlockListResult>;
+  windowShare(): Promise<WindowShareStatus>;
+  /** Open windows other than BitBot's. Empty while a session runs. */
+  shareableWindows(): Promise<ShareableWindow[]>;
+  /** Choose one window from the last list, or null for the whole desktop. Ignored while a session runs. */
+  chooseWindow(id: string | null): Promise<WindowShareStatus>;
   startSession(): Promise<void>;
   endSession(): Promise<void>;
   stopTask(): Promise<void>;

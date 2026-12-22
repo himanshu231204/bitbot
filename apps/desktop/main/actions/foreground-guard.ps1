@@ -30,7 +30,8 @@ public static class BitBotPrivacy {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int max);
@@ -102,10 +103,19 @@ public static class BitBotPrivacy {
         if ($line -notmatch '^check (\d{1,9}) (\d{1,10}) (\d{1,20})$') { exit 1 }
         $seq = [int]$Matches[1]
         $bitbot = [uint32]$Matches[2]
+        $chosen = $Matches[3]
         try {
             $result = $null
             for ($try = 0; $null -eq $result -and $try -lt 3; $try++) { $result = Read-BitBotForeground $bitbot }
             if ($null -eq $result) { throw 'Unavailable' }
+            if ($chosen -ne '0') {
+                $chosen = [IntPtr][int64]$chosen
+                $result.shared = $null
+                if ([BitBotPrivacy]::IsWindow($chosen)) {
+                    $result.shared = Get-BitBotWindow $chosen
+                    $result.shared.minimized = [BitBotPrivacy]::IsIconic($chosen)
+                }
+            }
             $result.seq = $seq
             $result.ok = $true
             $json = $result | ConvertTo-Json -Depth 3 -Compress

@@ -32,6 +32,9 @@ type BitBot = {
   removeApiKey: ReturnType<typeof vi.fn>;
   blockList: ReturnType<typeof vi.fn>;
   setBlockList: ReturnType<typeof vi.fn>;
+  windowShare: ReturnType<typeof vi.fn>;
+  shareableWindows: ReturnType<typeof vi.fn>;
+  chooseWindow: ReturnType<typeof vi.fn>;
   startSession: ReturnType<typeof vi.fn>;
   endSession: ReturnType<typeof vi.fn>;
   stopTask: ReturnType<typeof vi.fn>;
@@ -80,6 +83,9 @@ function makeBitbot(): BitBot {
     removeApiKey: vi.fn().mockResolvedValue(undefined),
     blockList: vi.fn().mockResolvedValue([]),
     setBlockList: vi.fn().mockImplementation(async (entries: string[]) => ({ ok: true, entries })),
+    windowShare: vi.fn().mockResolvedValue({ available: false, chosen: null }),
+    shareableWindows: vi.fn().mockResolvedValue([]),
+    chooseWindow: vi.fn().mockResolvedValue({ available: true, chosen: null }),
     startSession: vi.fn().mockResolvedValue(undefined),
     endSession: vi.fn().mockResolvedValue(undefined),
     stopTask: vi.fn().mockResolvedValue(undefined),
@@ -835,4 +841,58 @@ test("a block list that could not be read says so", async () => {
   bitbot.blockList.mockResolvedValue(null);
   await openBlockList();
   expect(document.getElementById("block-list-status")).toHaveTextContent("could not be read");
+});
+
+test("the window picker is hidden when this computer cannot share its screen", async () => {
+  render(<Bar />);
+  await act(async () => {});
+  expect(document.getElementById("share-target")).toBeNull();
+});
+
+test("one window can be chosen before a session, and the whole desktop again", async () => {
+  const notes = { id: "22", title: "Notes" };
+  bitbot.windowShare.mockResolvedValue({ available: true, chosen: null });
+  bitbot.shareableWindows.mockResolvedValue([notes, { id: "33", title: "Mail" }]);
+  bitbot.chooseWindow.mockImplementation(async (id: string | null) => ({
+    available: true,
+    chosen: id ? notes : null,
+  }));
+  render(<Bar />);
+  await act(async () => {});
+  const select = document.getElementById("share-target") as HTMLSelectElement;
+  expect(select.value).toBe("");
+  await act(async () => {
+    fireEvent.focus(select);
+  });
+  expect([...select.options].map((o) => o.text)).toEqual(["Whole desktop", "Notes", "Mail"]);
+  await act(async () => {
+    fireEvent.change(select, { target: { value: "22" } });
+  });
+  expect(bitbot.chooseWindow).toHaveBeenLastCalledWith("22");
+  expect(select.value).toBe("22");
+  await act(async () => {
+    fireEvent.change(select, { target: { value: "" } });
+  });
+  expect(bitbot.chooseWindow).toHaveBeenLastCalledWith(null);
+  expect(select.value).toBe("");
+});
+
+test("a chosen window that is no longer listed stays chosen", async () => {
+  const gone = { id: "22", title: "Notes" };
+  bitbot.windowShare.mockResolvedValue({ available: true, chosen: gone });
+  render(<Bar />);
+  await act(async () => {});
+  const select = document.getElementById("share-target") as HTMLSelectElement;
+  await act(async () => {
+    fireEvent.focus(select);
+  });
+  expect(select.value).toBe("22");
+});
+
+test("the choice is locked during a session", async () => {
+  bitbot.windowShare.mockResolvedValue({ available: true, chosen: null });
+  render(<Bar />);
+  await act(async () => {});
+  actState("listening");
+  expect(document.getElementById("share-target")).toBeDisabled();
 });

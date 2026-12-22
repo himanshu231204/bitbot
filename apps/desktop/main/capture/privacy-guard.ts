@@ -7,8 +7,9 @@
  * each one.
  */
 import type { PrivacyReason } from "../../shared/ipc";
-import type { ForegroundObservation } from "./foreground-watch";
+import type { ForegroundObservation, WindowDetails } from "./foreground-watch";
 import { isBuiltInSensitive, matchesBlockList } from "./sensitive-windows";
+import type { SharedWindow } from "./window-share";
 
 export interface PrivacyGuardOptions {
   /** A fresh look at the window in front, or null when it is not known. */
@@ -23,12 +24,16 @@ export class PrivacyGuard {
   /** Null while not running. A new run makes every earlier check worthless. */
   private run: object | null = null;
   private blocked: PrivacyReason | null = "checking";
+  /** The one window this session shares, or null for the whole desktop. */
+  private target: SharedWindow | null = null;
+  private closed = false;
   private asked = 0;
   private applied = 0;
   /**
    * Windows last seen with a focused password field. When BitBot's bar takes
    * the focus the field is still on screen behind it, so such a window stays
-   * blocked until it is itself in front without one.
+   * blocked until it is itself in front without one. Kept while sharing is
+   * paused, because the user pauses and resumes from that bar.
    */
   private readonly withPassword = new Set<string>();
 
@@ -43,15 +48,17 @@ export class PrivacyGuard {
     return this.run === null ? "checking" : this.blocked;
   }
 
-  start(): void {
+  start(target: SharedWindow | null = null): void {
     this.run = {};
+    // The same target object is the same consent, so pausing does not reopen a closed window.
+    if (target !== this.target) this.closed = false;
+    this.target = target;
     this.blocked = "checking";
   }
 
   stop(): void {
     this.run = null;
     this.blocked = "checking";
-    this.withPassword.clear();
   }
 
   /** Look again. Returns what was in front if sharing is allowed, otherwise null. */
@@ -81,10 +88,23 @@ export class PrivacyGuard {
       if (seen.password) this.withPassword.add(seen.windowId);
       else this.withPassword.delete(seen.windowId);
     }
+    const { target } = this;
+    const windows: WindowDetails[] = [seen];
+    if (target) {
+      const { shared } = seen;
+      // Windows can give a closed window's handle to a new one, so closed is final.
+      if (this.closed || !shared || shared.processId !== target.processId) {
+        this.closed = true;
+        return "window_closed";
+      }
+      if (shared.minimized) return "window_minimized";
+      if (this.withPassword.has(target.windowId)) return "password";
+      windows.push(shared);
+    }
     if (this.withPassword.has(seen.windowId)) return "password";
-    if (isBuiltInSensitive(seen)) return "sensitive_window";
+    if (windows.some(isBuiltInSensitive)) return "sensitive_window";
     const list = this.options.blockList();
     if (!list) return "list_unreadable";
-    return matchesBlockList(seen, list) ? "blocked_window" : null;
+    return windows.some((window) => matchesBlockList(window, list)) ? "blocked_window" : null;
   }
 }

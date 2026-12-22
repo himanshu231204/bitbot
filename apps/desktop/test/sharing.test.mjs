@@ -21,6 +21,11 @@ test("screenSharingLine covers active, paused and off for gemini and local", () 
   for (const [status, line] of cases) assert.equal(screenSharingLine(status), line);
 });
 
+test("one shared window is named", () => {
+  const status = { state: "active", to: "gemini", window: "Notes" };
+  assert.equal(screenSharingLine(status), 'Sharing only the window "Notes" with Gemini');
+});
+
 test("a privacy pause says why, and differs from the user's own pause", () => {
   const line = (reason) => screenSharingLine({ state: "paused", to: "gemini", reason });
   assert.equal(line("password"), "Paused for privacy: a password field is in front");
@@ -40,6 +45,11 @@ test("a privacy pause says why, and differs from the user's own pause", () => {
     line("list_unreadable"),
     "Paused for privacy: your block list could not be read. Save it again",
   );
+  assert.equal(
+    line("window_closed"),
+    "Paused: the window you shared was closed. Start a new session to share again",
+  );
+  assert.equal(line("window_minimized"), "Paused: the window you shared is minimized");
   assert.equal(line("checking"), "Checking for private windows before sharing");
 });
 

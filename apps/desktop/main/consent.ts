@@ -1,6 +1,7 @@
 /** What the per-session consent dialog asks, and what each button means. */
 
 import type { ScreenSharing } from "../shared/ipc";
+import { displayTitle, type SharedWindow } from "./capture/window-share";
 
 export interface Consent {
   screen: boolean;
@@ -17,15 +18,27 @@ export interface ConsentPrompt {
   choices: (Consent | null)[];
 }
 
-/** Null when nothing would be captured, so there is nothing to ask. */
-export function consentPrompt(screen: ScreenSharing, gemini: boolean): ConsentPrompt | null {
+/**
+ * Null when nothing would be captured, so there is nothing to ask. With `window`
+ * the session shares only that window; otherwise it shares the whole desktop.
+ */
+export function consentPrompt(
+  screen: ScreenSharing,
+  gemini: boolean,
+  window: SharedWindow | null = null,
+): ConsentPrompt | null {
   if (screen) {
+    const images = window
+      ? `images of one window, "${displayTitle(window.title)}" (${displayTitle(window.processName)}),`
+      : "images of every display, with everything shown on them,";
     return {
-      message: "Share all displays for this session?",
+      message: window
+        ? "Share one window for this session?"
+        : "Share your whole desktop for this session?",
       detail:
         screen === "gemini"
-          ? "BitBot sends images of every display to Google Gemini Live until you end the session. If you share the mic, your microphone audio goes to Google too. Gemini Live usage, including listening time, may be billed while the session is open."
-          : "BitBot sends images of every display, and your microphone audio if you share the mic, to the local test worker on this computer until you end the session.",
+          ? `BitBot sends ${images} to Google Gemini Live until you end the session. If you share the mic, your microphone audio goes to Google too. Gemini Live usage, including listening time, may be billed while the session is open.`
+          : `BitBot sends ${images} and your microphone audio if you share the mic, to the local test worker on this computer until you end the session.`,
       buttons: ["Cancel", "Share screen only", "Share screen and mic"],
       choices: [null, { screen: true, mic: false }, { screen: true, mic: true }],
     };

@@ -16,21 +16,29 @@ import {
 } from "./desktop-capture";
 import type { ForegroundObservation } from "./foreground-watch";
 import { PrivacyGuard } from "./privacy-guard";
+import { displayTitle, type SharedWindow } from "./window-share";
 
 /** Sent to the model, so neither says which window or why. */
 const NOT_SHARED = "The screen is not being shared, so BitBot did not do that.";
 const PRIVATE =
   "The screen is paused for privacy, so BitBot did not do that. Tell the user and wait; do not retry automatically.";
+const NOT_IN_FRONT =
+  "Only one window is shared, and the shared window is not in front, so BitBot did not do that. Ask the user to bring it to the front.";
+const NO_POSITIONS =
+  "Only one window is shared, so BitBot cannot use positions from its image on the desktop. Explain in words, or read the screen and point at a control.";
 
 export interface ScreenShareStatus {
   state: ScreenState;
   /** Set only while the privacy guard, not the user, holds sharing back. */
   reason?: PrivacyReason;
+  /** The title of the one shared window; absent for the whole desktop. */
+  window?: string;
 }
 
 export interface ScreenShareOptions {
-  capture(): Promise<Snapshot | null>;
-  observe(): Promise<ForegroundObservation | null>;
+  /** An image of this window only, or of the whole desktop for null. */
+  capture(window: SharedWindow | null): Promise<Snapshot | null>;
+  observe(windowId?: string): Promise<ForegroundObservation | null>;
   blockList(): readonly string[] | null;
   /** A frame is about to be sent. */
   record(metadata: FrameMetadata): void;
@@ -48,6 +56,7 @@ export interface ScreenShareOptions {
 
 export class ScreenShare {
   private granted = false;
+  private target: SharedWindow | null = null;
   private capture: DesktopCapture | null = null;
   /** The worker has had a frame since start(). */
   private sent = false;
@@ -55,7 +64,7 @@ export class ScreenShare {
 
   constructor(private readonly options: ScreenShareOptions) {
     this.guard = new PrivacyGuard({
-      observe: () => options.observe(),
+      observe: () => options.observe(this.target?.windowId),
       blockList: () => options.blockList(),
       changed: (reason) => this.guardChanged(reason),
     });
@@ -71,20 +80,22 @@ export class ScreenShare {
     return this.capture !== null && !this.guard.clear;
   }
 
-  /** The user agreed to share the screen for the session that is starting. */
-  grant(): void {
+  /** The user agreed to share the whole desktop, or only this window, for the session that is starting. */
+  grant(target: SharedWindow | null = null): void {
     this.granted = true;
+    this.target = target;
   }
 
   /** The session ended. A new one needs a new grant. */
   revoke(): void {
     this.granted = false;
     this.stop("off");
+    this.target = null;
   }
 
   start(): void {
     if (this.capture || !this.granted) return;
-    this.guard.start();
+    this.guard.start(this.target);
     const capture: DesktopCapture = new DesktopCapture({
       capture: () => this.guardedCapture(),
       captureRecorded: (metadata) => this.options.record(metadata),
@@ -100,7 +111,7 @@ export class ScreenShare {
     });
     this.capture = capture;
     this.sent = false;
-    this.options.status({ state: "paused", reason: "checking" });
+    this.report("paused", "checking");
     capture.start();
   }
 
@@ -109,7 +120,7 @@ export class ScreenShare {
     this.capture = null;
     this.guard.stop();
     this.options.discardPending();
-    this.options.status({ state: next });
+    this.report(next);
     if (next === "off") this.options.released();
   }
 
@@ -124,16 +135,34 @@ export class ScreenShare {
     return this.guard.clear ? null : PRIVATE;
   }
 
-  /** The same, after a fresh look at the window in front. */
+  /** The same for tools that use positions in the frame, such as drawing. */
+  positionRefusal(): string | null {
+    return this.refusalNow() ?? (this.target ? NO_POSITIONS : null);
+  }
+
+  /**
+   * The same after a fresh look, for tools that work on the window in front.
+   * When one window is shared, that must be the one, or they would read another.
+   */
   async refusal(): Promise<string | null> {
-    if (this.capture) await this.guard.check();
-    return this.refusalNow();
+    const seen = this.capture ? await this.guard.check() : null;
+    const refusal = this.refusalNow();
+    if (refusal || !this.target) return refusal;
+    return seen && !seen.own && seen.windowId === this.target.windowId ? null : NOT_IN_FRONT;
+  }
+
+  private report(state: ScreenState, reason?: PrivacyReason): void {
+    this.options.status({
+      state,
+      ...(reason && { reason }),
+      ...(this.target && state !== "off" && { window: displayTitle(this.target.title) }),
+    });
   }
 
   private async guardedCapture(): Promise<Snapshot | null> {
     const before = await this.guard.check();
     if (!before) return null;
-    const snapshot = await this.options.capture();
+    const snapshot = await this.options.capture(this.target);
     if (!snapshot) return null;
     const after = await this.guard.check();
     // A different window means something else was on screen part of the time.
@@ -143,12 +172,12 @@ export class ScreenShare {
   private guardChanged(reason: PrivacyReason | null): void {
     if (reason) {
       this.options.discardPending();
-      this.options.status({ state: "paused", reason });
+      this.report("paused", reason);
       this.options.guarded();
     } else {
       // The worker dropped its frames when sharing paused, so it needs a new one.
       if (this.sent) this.refresh();
-      this.options.status({ state: "active" });
+      this.report("active");
     }
   }
 }

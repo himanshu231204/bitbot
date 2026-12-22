@@ -30,13 +30,15 @@ function setup(t, options = {}) {
   const statuses = [];
   const events = [];
   const screen = new ScreenShare({
-    capture: async () => {
+    capture: async (window) => {
       world.captures++;
+      world.captured = window;
       await world.onCapture?.();
       return { displays, jpeg: Buffer.from([0xff, 0xd8, world.captures]) };
     },
-    observe: async () => {
+    observe: async (windowId) => {
       world.observed++;
+      world.asked = windowId;
       return typeof world.front === "function" ? world.front() : world.front;
     },
     blockList: () => world.list,
@@ -333,4 +335,167 @@ test("a hook that main does not offer stays absent", (t) => {
   const guarded = guardScreenHooks({ read, click, cancel }, s.screen);
   assert.equal(guarded.input, undefined);
   assert.equal(guarded.point, undefined);
+});
+
+const target = { windowId: "7", processId: 70, processName: "code.exe", title: "Editor" };
+const editor = { processId: 70, processName: "code.exe", title: "Editor", minimized: false };
+const inFront = { ...plain, windowId: "7", processId: 70, title: "Editor", shared: editor };
+
+test("one window: only that window is captured, and the bar can name it", async (t) => {
+  const s = setup(t);
+  s.world.front = { ...other, shared: editor };
+  s.screen.grant(target);
+  s.screen.start();
+  await s.settle();
+  assert.equal(s.frames.length, 1, "it is shared even while another window is in front");
+  assert.deepEqual(s.world.captured, target);
+  assert.equal(s.world.asked, "7");
+  assert.deepEqual(s.statuses.at(-1), { state: "active", window: "Editor" });
+  s.screen.revoke();
+  assert.deepEqual(s.statuses.at(-1), { state: "off" });
+  s.screen.grant();
+  s.world.front = plain;
+  s.screen.start();
+  await s.settle();
+  assert.equal(s.world.captured, null, "the next session does not inherit the window");
+});
+
+test("one window: minimized pauses, restored resumes", async (t) => {
+  const s = setup(t);
+  s.world.front = inFront;
+  s.screen.grant(target);
+  s.screen.start();
+  await s.settle();
+  s.world.front = { ...other, shared: { ...editor, minimized: true } };
+  const captures = s.world.captures;
+  for (let i = 0; i < 3; i++) await s.tick();
+  assert.equal(s.world.captures, captures, "no fall back to the desktop");
+  assert.deepEqual(s.statuses.at(-1), {
+    state: "paused",
+    reason: "window_minimized",
+    window: "Editor",
+  });
+  s.world.front = inFront;
+  await s.tick();
+  assert.equal(s.frames.length, 2);
+});
+
+test("one window: closed stays paused, even if Windows gives its handle to another window", async (t) => {
+  const s = setup(t);
+  s.world.front = inFront;
+  s.screen.grant(target);
+  s.screen.start();
+  await s.settle();
+  s.world.front = { ...other, shared: null };
+  await s.tick();
+  assert.equal(s.statuses.at(-1).reason, "window_closed");
+  s.world.front = { ...inFront, shared: { ...editor, processId: 71 } };
+  await s.tick();
+  s.world.front = inFront;
+  for (let i = 0; i < 3; i++) await s.tick();
+  assert.equal(s.frames.length, 1);
+  assert.equal(s.statuses.at(-1).reason, "window_closed");
+});
+
+test("one window: a handle that already belongs to another program sends nothing", async (t) => {
+  const s = setup(t);
+  s.world.front = { ...inFront, shared: { ...editor, processId: 71 } };
+  s.screen.grant(target);
+  s.screen.start();
+  for (let i = 0; i < 3; i++) await s.tick();
+  assert.equal(s.frames.length, 0);
+  assert.equal(s.world.captures, 0);
+});
+
+test("one window: a sensitive title in it pauses even when another window is in front", async (t) => {
+  const s = setup(t);
+  s.world.front = { ...other, shared: { ...editor, title: "HDFC Bank NetBanking" } };
+  s.screen.grant(target);
+  s.screen.start();
+  await s.settle();
+  assert.equal(s.frames.length, 0);
+  assert.equal(s.statuses.at(-1).reason, "sensitive_window");
+  s.world.list = ["diary"];
+  s.world.front = { ...other, shared: { ...editor, title: "My diary" } };
+  await s.tick();
+  assert.equal(s.statuses.at(-1).reason, "blocked_window");
+});
+
+test("one window: its password field still counts after another window comes to the front", async (t) => {
+  const s = setup(t);
+  s.world.front = { ...inFront, password: true };
+  s.screen.grant(target);
+  s.screen.start();
+  await s.settle();
+  s.world.front = { ...other, shared: editor };
+  await s.tick();
+  assert.equal(s.frames.length, 0);
+  assert.equal(s.statuses.at(-1).reason, "password");
+});
+
+test("one window: the screen tools work only while that window is in front", async (t) => {
+  const s = setup(t);
+  s.world.front = inFront;
+  s.screen.grant(target);
+  s.screen.start();
+  await s.settle();
+  const inner = hooks();
+  const guarded = guardScreenHooks(inner, s.screen);
+  assert.equal((await guarded.read("t", signal())).ok, true);
+  inner.calls.length = 0;
+  for (const front of [
+    { ...other, shared: editor },
+    { ...inFront, own: true },
+  ]) {
+    s.world.front = front;
+    const read = await guarded.read("t", signal());
+    assert.equal(read.ok, false);
+    assert.match(read.detail, /shared window is not in front/);
+    assert.equal((await guarded.click("t", {}, signal())).outcome, "blocked");
+  }
+  assert.deepEqual(inner.calls, []);
+  assert.equal(s.screen.clear, true, "frames of the shared window keep going");
+});
+
+test("positions in a one-window frame are not desktop positions, so they are refused", async (t) => {
+  const s = setup(t);
+  assert.match(s.screen.positionRefusal(), /not being shared/);
+  s.screen.grant();
+  s.screen.start();
+  await s.settle();
+  assert.equal(s.screen.positionRefusal(), null);
+  s.screen.revoke();
+  s.world.front = inFront;
+  s.screen.grant(target);
+  s.screen.start();
+  await s.settle();
+  assert.match(s.screen.positionRefusal(), /one window/);
+});
+
+test("pausing and resuming from the bar does not forget a password field behind it", async (t) => {
+  const s = setup(t);
+  s.world.front = { ...plain, password: true };
+  s.screen.grant();
+  s.screen.start();
+  await s.settle();
+  s.world.front = { ...plain, own: true };
+  s.screen.stop("paused");
+  s.screen.start();
+  await s.settle();
+  assert.equal(s.frames.length, 0);
+  assert.equal(s.statuses.at(-1).reason, "password");
+});
+
+test("one window: pausing and resuming does not reopen a closed window", async (t) => {
+  const s = setup(t);
+  s.world.front = { ...other, shared: null };
+  s.screen.grant(target);
+  s.screen.start();
+  await s.settle();
+  s.screen.stop("paused");
+  s.world.front = inFront;
+  s.screen.start();
+  await s.settle();
+  assert.equal(s.frames.length, 0);
+  assert.equal(s.statuses.at(-1).reason, "window_closed");
 });

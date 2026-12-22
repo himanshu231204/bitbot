@@ -48,7 +48,9 @@ import {
   type ScreenStatus,
   type SetApiKeyResult,
   type SetBlockListResult,
+  type ShareableWindow,
   type SpeechAudioEvent,
+  type WindowShareStatus,
 } from "../shared/ipc";
 import {
   barBounds,
@@ -76,6 +78,12 @@ import { BlockListStore } from "./capture/block-list-store";
 import { captureDesktop, FRAME_SIZE } from "./capture/desktop-capture";
 import { ForegroundWatch } from "./capture/foreground-watch";
 import { guardScreenHooks, ScreenShare, type ScreenShareStatus } from "./capture/screen-share";
+import {
+  captureWindow,
+  identifyWindow,
+  WindowPicker,
+  type SharedWindow,
+} from "./capture/window-share";
 import { DesktopDrawing } from "./overlay/desktop-drawing";
 import { DesktopOverlay } from "./overlay/desktop-overlay";
 import type { FrameDisplay, OverlayDisplay } from "./overlay/drawing";
@@ -343,6 +351,8 @@ const GEMINI = process.env.BITBOT_SESSION === "gemini_live";
 let keyStore: KeyStore | null = null;
 /** Windows the user never wants shared (#44). Until it is opened nothing is known, so nothing is shared. */
 let blockListStore: BlockListStore | null = null;
+/** The Windows host behind the privacy guard. It runs only while the screen is shared. */
+const foreground = new ForegroundWatch();
 const shellKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
 const hasApiKey = () => Boolean(keyStore?.has() || shellKey());
 const KEY_MISSING_TEXT =
@@ -386,7 +396,7 @@ function screenShareTarget(): ScreenSharing {
 
 let acquiringDesktop = false;
 
-async function captureWindowsDesktop() {
+async function captureWindowsScreen(window: SharedWindow | null) {
   // Electron shares identical in-flight getSources calls. A new session must
   // wait for the previous session's capture to finish before asking for pixels.
   if (acquiringDesktop) return null;
@@ -396,6 +406,15 @@ async function captureWindowsDesktop() {
   }
   acquiringDesktop = true;
   try {
+    if (window)
+      return await captureWindow(window.windowId, {
+        sources: () =>
+          desktopCapturer.getSources({
+            types: ["window"],
+            thumbnailSize: { width: FRAME_SIZE, height: FRAME_SIZE },
+          }),
+        encode: (thumbnail) => thumbnail.toJPEG(80),
+      });
     return await captureDesktop({
       displays: () =>
         screen.getAllDisplays().map((display) => ({
@@ -743,10 +762,9 @@ function createBridge(
     });
   };
   // Every frame passes the privacy guard before and after it is taken (#44).
-  const foreground = new ForegroundWatch();
   const share: ScreenShare = new ScreenShare({
-    capture: captureWindowsDesktop,
-    observe: () => foreground.observe(),
+    capture: captureWindowsScreen,
+    observe: (windowId) => foreground.observe(windowId),
     blockList: () => blockListStore?.entries() ?? null,
     record: (metadata) => {
       getDesktopDrawing().recordFrame(metadata.frame_id, metadata.displays);
@@ -990,7 +1008,7 @@ function createBridge(
     screenTools: async (req) => {
       if (req.type !== "desktop_action") return screenTools(req);
       if (!desktopControl) return { ok: false, detail: "Visual desktop control is disabled." };
-      const detail = await share.refusal();
+      const detail = share.positionRefusal() ?? (await share.refusal());
       if (detail) return { ok: false, detail };
       return desktopControl.invoke(
         req.taskId,
@@ -1028,7 +1046,7 @@ function createBridge(
         send(EVENTS.diagram, { ...event, onDesktop });
       },
       draw: (request) => {
-        const detail = share.refusalNow();
+        const detail = share.positionRefusal();
         return detail ? { ok: false, detail } : getDesktopDrawing().draw(request);
       },
       clearDrawing: () => {
@@ -1092,11 +1110,21 @@ function registerIpc(
   const screenTo: ScreenDestination = shareTarget ?? MIC_TO;
   let screenStatus: ScreenStatus = { state: "off", to: screenTo };
   const setScreenState = (status: ScreenShareStatus) => {
-    if (screenStatus.state === status.state && screenStatus.reason === status.reason) return;
+    if (
+      screenStatus.state === status.state &&
+      screenStatus.reason === status.reason &&
+      screenStatus.window === status.window
+    )
+      return;
     screenStatus = { ...status, to: screenTo };
     if (bar.isDestroyed()) return;
     bar.webContents.send(EVENTS.screen, screenStatus);
   };
+  const windowPicker = new WindowPicker({
+    sources: () =>
+      desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } }),
+    own: () => BrowserWindow.getAllWindows().map((win) => win.getMediaSourceId()),
+  });
   const launcher = new AppLauncher({
     listApps: listInstalledApps,
     spawn,
@@ -1213,7 +1241,23 @@ function registerIpc(
       return;
     }
     let answer: Consent = { screen: false, mic: SMOKE_MIC };
-    const prompt = consentPrompt(shareTarget, GEMINI);
+    let sharedWindow: SharedWindow | null = null;
+    const chosen = shareTarget ? windowPicker.chosen : null;
+    if (chosen) {
+      sharedWindow = await identifyWindow(chosen.id, (id) => foreground.observe(id));
+      if (bar.isDestroyed()) return;
+      if (!sharedWindow) {
+        // Never fall back to the whole desktop: the user asked for one window.
+        bar.webContents.send(EVENTS.error, {
+          code: "session_failed",
+          message:
+            "The window you chose to share is closed or could not be checked, so no session was started. Choose what to share again.",
+          recoverable: true,
+        });
+        return;
+      }
+    }
+    const prompt = consentPrompt(shareTarget, GEMINI, sharedWindow);
     if (prompt) {
       const { response } = await dialog.showMessageBox(bar, {
         type: "question",
@@ -1304,7 +1348,7 @@ function registerIpc(
     consent = answer;
     screenPaused = false;
     handle.cost.reset();
-    if (answer.screen) handle.share.grant();
+    if (answer.screen) handle.share.grant(sharedWindow);
     mic.begin(answer.mic);
     handle.bridge.start();
   };
@@ -1331,10 +1375,32 @@ function registerIpc(
     // The next check, before the next frame, uses the new list.
     return blockListStore.set(entries);
   });
+  // What is shared is fixed once a session starts, so its consent stays true.
+  const sessionOpen = () =>
+    starting !== null ||
+    (handle !== null && handle.bridge.state !== "idle" && handle.bridge.state !== "error");
+  const windowShare = (): WindowShareStatus => ({
+    available: shareTarget !== null,
+    chosen: shareTarget ? windowPicker.chosen : null,
+  });
+  ipcMain.handle(CHANNELS.windowShare, (event): WindowShareStatus =>
+    fromBar(event) ? windowShare() : { available: false, chosen: null },
+  );
+  ipcMain.handle(CHANNELS.shareableWindows, async (event): Promise<ShareableWindow[]> => {
+    if (!fromBar(event) || !shareTarget || sessionOpen()) return [];
+    return windowPicker.list();
+  });
+  ipcMain.handle(CHANNELS.chooseWindow, (event, id: unknown): WindowShareStatus => {
+    if (!fromBar(event)) return { available: false, chosen: null };
+    if (shareTarget && !sessionOpen()) windowPicker.choose(id);
+    return windowShare();
+  });
   ipcMain.handle(CHANNELS.startSession, async (event) => {
     if (!fromBar(event)) return;
     starting ??= startSession().finally(() => {
       starting = null;
+      // Asking about the chosen window started it; no session needs it now.
+      if (!sessionOpen()) foreground.close();
     });
     await starting;
   });

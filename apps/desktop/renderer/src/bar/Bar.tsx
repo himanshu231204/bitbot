@@ -23,6 +23,7 @@ import { useDoubleEscapeStop, useMicCapture, useMuteShortcut, useSpeechPlayback 
 import { MemoryControls } from "./MemoryControls";
 import { PrivacyControls } from "./PrivacyControls";
 import { SessionControls } from "./SessionControls";
+import { SharePicker } from "./SharePicker";
 
 declare global {
   interface Window {
@@ -327,6 +328,7 @@ export function Bar() {
 
         <MemoryControls memory={memory} onToggle={toggleMemory} onForget={forgetMemory} />
 
+        <SharePicker inSession={inSession} />
         <PrivacyControls />
 
         <footer

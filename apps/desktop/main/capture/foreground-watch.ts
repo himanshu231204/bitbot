@@ -24,6 +24,8 @@ export interface ForegroundObservation extends WindowDetails {
   password: boolean;
   /** BitBot's own window is in front, so this describes the window behind it. */
   own: boolean;
+  /** The window asked about, if any: null when it is closed. */
+  shared?: (WindowDetails & { minimized: boolean }) | null;
 }
 
 /** PowerShell hosts are built into dist/main/actions and unpacked from the ASAR there. */
@@ -33,6 +35,8 @@ const TIMEOUT_MS = 1500;
 /** Loading UI Automation is slow the first time, above all on a busy machine. */
 const START_TIMEOUT_MS = 15_000;
 const MAX_TITLE = 4096;
+/** A window handle as a decimal number. */
+const WINDOW_ID = /^[1-9]\d{0,19}$(?![\s\S])/;
 const MAX_LINE = 64 * 1024;
 
 interface HostChild {
@@ -83,13 +87,18 @@ function details(value: unknown): WindowDetails | null {
   return { processId: processId as number, processName, title };
 }
 
-function parse(value: Record<string, unknown>): ForegroundObservation | null {
+function parse(value: Record<string, unknown>, asked: boolean): ForegroundObservation | null {
   const window = details(value);
   const { windowId, password, own } = value;
   if (!window || value.ok !== true) return null;
-  if (typeof windowId !== "string" || !/^[1-9]\d{0,19}$/.test(windowId)) return null;
+  if (typeof windowId !== "string" || !WINDOW_ID.test(windowId)) return null;
   if (typeof password !== "boolean" || typeof own !== "boolean") return null;
-  return { windowId, ...window, password, own };
+  if (!asked) return { windowId, ...window, password, own };
+  if (value.shared === null) return { windowId, ...window, password, own, shared: null };
+  const found = details(value.shared);
+  const minimized = (value.shared as { minimized?: unknown } | undefined)?.minimized;
+  if (!found || typeof minimized !== "boolean") return null;
+  return { windowId, ...window, password, own, shared: { ...found, minimized } };
 }
 
 export class ForegroundWatch {
@@ -97,12 +106,18 @@ export class ForegroundWatch {
   private sequence = 0;
   private readonly pending = new Map<
     number,
-    { resolve(value: ForegroundObservation | null): void; timer: NodeJS.Timeout }
+    {
+      resolve(value: ForegroundObservation | null): void;
+      timer: NodeJS.Timeout;
+      asked: boolean;
+    }
   >();
 
   constructor(private readonly options: ForegroundWatchOptions = {}) {}
 
-  observe(): Promise<ForegroundObservation | null> {
+  /** Look at the window in front and, when given, at one window by its handle. */
+  observe(windowId?: string): Promise<ForegroundObservation | null> {
+    if (windowId !== undefined && !WINDOW_ID.test(windowId)) return Promise.resolve(null);
     const host = this.host ?? this.launch();
     if (!host) return Promise.resolve(null);
     const seq = ++this.sequence;
@@ -112,8 +127,9 @@ export class ForegroundWatch {
         : (this.options.startTimeoutMs ?? START_TIMEOUT_MS);
       // A stuck host answers nothing, so replace it instead of queueing behind it.
       const timer = setTimeout(() => this.close(), limit);
-      this.pending.set(seq, { resolve, timer });
-      host.child.stdin?.write(`check ${seq} ${this.options.ownProcessId ?? process.pid} 0\n`);
+      this.pending.set(seq, { resolve, timer, asked: windowId !== undefined });
+      const own = this.options.ownProcessId ?? process.pid;
+      host.child.stdin?.write(`check ${seq} ${own} ${windowId ?? 0}\n`);
     });
   }
 
@@ -185,7 +201,7 @@ export class ForegroundWatch {
       this.pending.delete(answer.seq as number);
       clearTimeout(waiting.timer);
       host.answered = true;
-      waiting.resolve(parse(answer));
+      waiting.resolve(parse(answer, waiting.asked));
     }
   }
 }

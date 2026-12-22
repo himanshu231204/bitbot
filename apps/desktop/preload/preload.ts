@@ -21,8 +21,10 @@ import type {
   ScreenStatus,
   SetApiKeyResult,
   SetBlockListResult,
+  ShareableWindow,
   SpeechAudioEvent,
   Unsubscribe,
+  WindowShareStatus,
 } from "../shared/ipc";
 
 const SET_BAR_VIEW = "bitbot:set-bar-view";
@@ -48,6 +50,9 @@ const SET_API_KEY = "bitbot:set-api-key";
 const REMOVE_API_KEY = "bitbot:remove-api-key";
 const BLOCK_LIST = "bitbot:block-list";
 const SET_BLOCK_LIST = "bitbot:set-block-list";
+const WINDOW_SHARE = "bitbot:window-share";
+const SHAREABLE_WINDOWS = "bitbot:shareable-windows";
+const CHOOSE_WINDOW = "bitbot:choose-window";
 
 const STATE = "bitbot:state";
 const SCREEN = "bitbot:screen";
@@ -82,6 +87,9 @@ const api: BitBotApi = {
   blockList: () => ipcRenderer.invoke(BLOCK_LIST) as Promise<BlockList>,
   setBlockList: (entries) =>
     ipcRenderer.invoke(SET_BLOCK_LIST, entries) as Promise<SetBlockListResult>,
+  windowShare: () => ipcRenderer.invoke(WINDOW_SHARE) as Promise<WindowShareStatus>,
+  shareableWindows: () => ipcRenderer.invoke(SHAREABLE_WINDOWS) as Promise<ShareableWindow[]>,
+  chooseWindow: (id) => ipcRenderer.invoke(CHOOSE_WINDOW, id) as Promise<WindowShareStatus>,
   startSession: () => ipcRenderer.invoke(START_SESSION) as Promise<void>,
   endSession: () => ipcRenderer.invoke(END_SESSION) as Promise<void>,
   stopTask: () => ipcRenderer.invoke(STOP_TASK) as Promise<void>,
