@@ -65,7 +65,6 @@ import { CostMeter, parseSpendLimit } from "./session/cost-meter";
 import { KeyStore, redactSecrets, safeStorageCipher } from "./session/key-store";
 import {
   actionsPrompt,
-  consentPrompt,
   desktopClickPrompt,
   memoryEnablePrompt,
   memoryForgetPrompt,
@@ -80,6 +79,7 @@ import { BlockListStore } from "./capture/block-list-store";
 import { captureDesktop, FRAME_SIZE } from "./capture/desktop-capture";
 import { ForegroundWatch } from "./capture/foreground-watch";
 import { guardScreenHooks, ScreenShare, type ScreenShareStatus } from "./capture/screen-share";
+import { askToShare } from "./session/ask-to-share";
 import {
   captureWindow,
   identifyWindow,
@@ -1300,42 +1300,40 @@ function registerIpc(
       return;
     }
     const offline = chosen.kind === "ollama";
-    const shareTarget = screenShareTarget(chosen.kind);
-    let answer: Consent = { screen: false, mic: !gemini && !offline && smokeMicOn() };
-    let sharedWindow: SharedWindow | null = null;
-    const pickedWindow = shareTarget ? windowPicker.chosen : null;
-    if (pickedWindow) {
-      sharedWindow = await identifyWindow(pickedWindow.id, (id) => foreground.observe(id));
-      if (bar.isDestroyed()) return;
-      if (!sharedWindow) {
-        // Never fall back to the whole desktop: the user asked for one window.
+    const asked = await askToShare({
+      target: screenShareTarget(chosen.kind),
+      picked: windowPicker.chosen,
+      gemini,
+      offline,
+      memory: memory.enabled,
+      silent: { screen: false, mic: !gemini && !offline && smokeMicOn() },
+      identify: (id) => identifyWindow(id, (windowId) => foreground.observe(windowId)),
+      ask: async (prompt) => {
+        if (bar.isDestroyed()) return 0;
+        const { response } = await dialog.showMessageBox(bar, {
+          type: "question",
+          message: prompt.message,
+          detail: prompt.detail,
+          buttons: prompt.buttons,
+          defaultId: 0,
+          cancelId: 0,
+        });
+        return response;
+      },
+    });
+    if (bar.isDestroyed()) return;
+    if (!asked.ok) {
+      if (asked.reason === "window_gone")
         bar.webContents.send(EVENTS.error, {
           code: "session_failed",
           message:
             "The window you chose to share is closed or could not be checked, so no session was started. Choose what to share again.",
           recoverable: true,
         });
-        return;
-      }
+      return;
     }
-    const prompt = consentPrompt(shareTarget, gemini, {
-      offline,
-      memory: memory.enabled,
-      window: sharedWindow,
-    });
-    if (prompt) {
-      const { response } = await dialog.showMessageBox(bar, {
-        type: "question",
-        message: prompt.message,
-        detail: prompt.detail,
-        buttons: prompt.buttons,
-        defaultId: 0,
-        cancelId: 0,
-      });
-      const choice = prompt.choices[response];
-      if (!choice || bar.isDestroyed()) return;
-      answer = choice;
-    }
+    let answer = asked.consent;
+    const sharedWindow = asked.window;
     try {
       const validators = await loadContracts();
       if (bar.isDestroyed()) return;
